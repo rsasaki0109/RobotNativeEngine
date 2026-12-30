@@ -26,6 +26,7 @@
     --loop: #e05ad0;
     --scan: #ff5d8f;
     --moving: #ffe14d;
+    --spoofed: #ff8a1f;
     --mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
     color-scheme: dark;
   }
@@ -133,6 +134,19 @@
   <div class="row"><label for="range" data-i18n="range_noise">LiDAR range noise (1σ)</label><output id="range-out"></output><input id="range" type="range" min="0" max="5" step="0.5" value="1"></div>
   <div class="row"><label for="seed" data-i18n="seed">Random seed</label><input id="seed" type="number" min="0" max="999999" value="1"></div>
 
+  <h2 data-i18n="h_window">Scan range and spoofing (live)</h2>
+  <p class="note" data-i18n="window_hint">These take effect at once, also while a run goes on. As they are set here, the sensor is the plain Mid-360.</p>
+  <div class="row"><label for="fov" data-i18n="fov">Horizontal field of view</label><output id="fov-out"></output><input id="fov" type="range" min="30" max="360" step="10" value="360"></div>
+  <div class="row" id="fov-at-row" hidden><label for="fov-at" data-i18n="fov_at">Its direction</label><output id="fov-at-out"></output><input id="fov-at" type="range" min="-180" max="180" step="15" value="0"></div>
+  <div class="row"><label for="fov-low" data-i18n="fov_low">Lowest elevation</label><output id="fov-low-out"></output><input id="fov-low" type="range" min="-7" max="52" step="1" value="-7"></div>
+  <div class="row"><label for="fov-high" data-i18n="fov_high">Highest elevation</label><output id="fov-high-out"></output><input id="fov-high" type="range" min="-7" max="52" step="1" value="52"></div>
+  <div class="row"><label for="max-range" data-i18n="max_range">Longest range</label><output id="max-range-out"></output><input id="max-range" type="range" min="2" max="70" step="1" value="70"></div>
+  <div class="row"><label for="spoof" data-i18n="spoof">LiDAR spoofing</label>
+    <select id="spoof"><option value="" data-i18n="spoof_none">None</option><option value="phantom" data-i18n="spoof_phantom">Phantom: a panel that is not there</option><option value="remove" data-i18n="spoof_remove">Removal: what is there disappears</option><option value="shift" data-i18n="spoof_shift">Shift: real returns, farther away</option></select>
+    <span class="hint" data-i18n="spoof_hint">A simulated transmitter keeps pace with the platform, up to 5 m from it, and falsifies the returns within 30° of its direction. The SLAM is not told. The spoofed points are drawn in orange.</span></div>
+  <div class="row" id="spoof-at-row" hidden><label for="spoof-at" data-i18n="spoof_at">The spoofer's direction</label><output id="spoof-at-out"></output><input id="spoof-at" type="range" min="-180" max="180" step="15" value="0"></div>
+  <div class="row" id="spoof-range-row" hidden><label for="spoof-range" data-i18n="spoof_range">Distance of the phantom, or shift</label><output id="spoof-range-out"></output><input id="spoof-range" type="range" min="1" max="20" step="0.5" value="5"></div>
+
   <h2 data-i18n="h_slam">SLAM</h2>
   <div class="row"><label for="estimator" data-i18n="estimator">Odometry</label>
     <select id="estimator"><option value="rko_lio">RKO-LIO</option><option value="bridge" data-i18n="est_bridge">Your own estimator (WebSocket)</option></select></div>
@@ -203,6 +217,7 @@
     <div><i style="background:var(--slam)"></i><span data-i18n="l_slam">SLAM</span></div>
     <div><i style="background:var(--loop)"></i><span data-i18n="l_loop">Loop edge</span></div>
     <div><i style="background:var(--scan)"></i><span data-i18n="l_scan">Current scan</span></div>
+    <div id="legend-spoofed" hidden><i style="background:var(--spoofed)"></i><span data-i18n="l_spoofed">Spoofed</span></div>
     <div id="legend-moving" hidden><i style="background:var(--moving)"></i><span data-i18n="l_moving">Left out: it moves</span></div>
   </div>
   <div class="keys" id="keys" hidden data-i18n="keys">W/↑ forward · S/↓ back · A D/← → turn</div>
@@ -212,6 +227,7 @@
 <script src="scenes.js"></script>
 <script src="bodies.js"></script>
 <script src="movers.js"></script>
+<script src="interference.js"></script>
 <script src="gltf.js"></script>
 <script src="pipeline.js"></script>
 <script type="module" src="app.js"></script>

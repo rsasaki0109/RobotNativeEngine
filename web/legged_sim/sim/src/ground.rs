@@ -159,7 +159,7 @@ const SIDE_POINTS: usize = 200;
 /// A side where the map has even ground counts as so far off, in metres.
 const NO_SIDE_M: f64 = 0.06;
 /// A point counts as no further off than this, in metres, and one on ground not known as so far off.
-const MOST_OFF_M: f64 = 0.1;
+pub const MOST_OFF_M: f64 = 0.1;
 /// It has often turned towards ground it never saw.
 const NOT_KNOWN_M: f64 = 0.012;
 /// How far off its lean may be when it stands up, in radians.

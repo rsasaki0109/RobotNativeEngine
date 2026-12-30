@@ -1085,6 +1085,51 @@ fn it_finds_a_cup_that_it_long_saw_before_a_wall_of_the_same_colour() {
     });
 }
 
+#[test]
+fn it_does_not_push_a_box_over_high_up() {
+    // The box's narrow sides are out of reach, and the map has the desk 2.5 cm too high around it, so
+    // that the arm only has room to push it round 6.5 cm above the desk. A push may go wrong; pushed
+    // further in from its end, as it is low down, 6 of the 20 boxes fell over.
+    let fell = |seed: u64| {
+        let mut sim = household(seed, [8.0, 2.8, 0.0]);
+        let item = sim.perception.index("snack box").unwrap();
+        let handle = sim.world.items[item].body;
+        let body = &mut sim.physics.bodies[handle];
+        let at = vector![9.03, 3.45, body.translation().z];
+        let turned = Isometry::rotation(Vector::z() * 150_f32.to_radians());
+        body.set_position(Isometry::from(at) * turned, true);
+        settle(&mut sim, 0.5);
+        sim.start_job(Job::Pick { item });
+        while sim.held_item().is_none() && sim.time_s() < 40.0 {
+            let base = sim.truth();
+            let high = (0..13).flat_map(|i| (0..13).map(move |k| (i, k)));
+            let high = high.map(|(i, k)| {
+                let (x, y) = (0.05 * i as f64 - 0.3, 0.05 * k as f64 - 0.3);
+                let p = Vec3::new(at.x as f64 + x, at.y as f64 + y, 0.0);
+                let p = base.inverse_transform_point(p);
+                [p.x as f32, p.y as f32, 0.745 - BASE_Z]
+            });
+            let high = seen_at(high.collect());
+            sim.autonomy.on_depth(&high);
+            settle(&mut sim, 0.1);
+            let up = sim.physics.bodies[handle].rotation() * Vector::z();
+            if up.z < 0.8 {
+                println!("seed {seed}: over at {:.0} s", sim.time_s());
+                return true;
+            }
+        }
+        false
+    };
+    let fallen: usize = std::thread::scope(|scope| {
+        let runs = [0, 1, 2, 3].map(|k| {
+            let seeds = (1..=20).filter(move |seed| seed % 4 == k);
+            scope.spawn(move || seeds.filter(|&seed| fell(seed)).count())
+        });
+        runs.map(|run| run.join().unwrap()).iter().sum()
+    });
+    assert!(fallen <= 2, "{fallen} of 20 fell over");
+}
+
 /// Lays the thing called `name` on the open floor of the living room, its axis level and turned by
 /// `yaw`, moving on at `speed` across it.
 fn lay_down(sim: &mut Sim, name: &str, yaw: f32, speed: f32) {

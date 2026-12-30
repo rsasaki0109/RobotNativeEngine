@@ -13,6 +13,8 @@
 //              worker, with backend), model (optional: { name, buffer (a GLB's ArrayBuffer),
 //              keepScene (bool: also keep the scene's boxes and cylinders) }) }
 //      bag                     (the recording as an MCAP Blob; ends the recording)
+//      sensor { settings }     (the scan window and the spoofer from the next frame on,
+//              interference.js; also in start, as interference)
 //      control { v, w }        (manual driving: m/s, rad/s)
 //      speed { factor }        (simulated seconds per second; 0: as fast as it goes)
 //      pause { paused }, stop
@@ -22,9 +24,9 @@
 //      frame { run, ... see below },
 //      done { run }, bag { blob, frames, truncated } | bag { none: true }, error { message }
 /* global importScripts, wasm_bindgen, createSlamModule, LidarSimScenes, LidarSimAutopilot,
-   LidarSimPipeline, RneBridgeClient, LidarSimBridge, LidarSimGltf, LidarSimBag, LidarSimMovers, LidarSimMoving */
+   LidarSimPipeline, RneBridgeClient, LidarSimBridge, LidarSimGltf, LidarSimBag, LidarSimMovers, LidarSimMoving, LidarSimInterference */
 'use strict';
-importScripts('pkg/rne_lidar_sim.js', 'pkg/slam_web.js', 'tunnel.js', 'scenes.js', 'autopilot.js', 'pipeline.js', 'bridge_client.js', 'bridge.js', 'rosbag.js', 'gltf.js', 'bodies.js', 'movers.js', 'moving.js');
+importScripts('pkg/rne_lidar_sim.js', 'pkg/slam_web.js', 'tunnel.js', 'scenes.js', 'autopilot.js', 'pipeline.js', 'bridge_client.js', 'bridge.js', 'rosbag.js', 'gltf.js', 'bodies.js', 'movers.js', 'moving.js', 'interference.js');
 
 const MAX_AHEAD = 50;
 const SLOW_ANSWER_MS = 2000;
@@ -45,6 +47,7 @@ let run = 0;  // the current run; a newer start or a stop ends the older loop
 let paused = false;
 let speed = 1;
 let manual = [0, 0];
+let interference = null;  // settings for the next frame, or null while they hold
 let acked = 0;
 let wake = null;
 let client = null;  // the current run's connection to an estimator
@@ -57,6 +60,7 @@ self.onmessage = (e) => {
   const m = e.data;
   if (m.type === 'start') start(m).catch((err) => self.postMessage({ type: 'error', message: text(err) }));
   else if (m.type === 'control') manual = [m.v, m.w];
+  else if (m.type === 'sensor') interference = m.settings;
   else if (m.type === 'speed') speed = m.factor;
   else if (m.type === 'pause') paused = m.paused;
   else if (m.type === 'bag') {
@@ -80,6 +84,7 @@ async function start(m) {
   paused = false;
   speed = m.speed ?? 1;
   manual = [0, 0];
+  interference = m.interference;
   acked = 0;
   const mods = await loadModules();
   if (id !== run) return;
@@ -137,6 +142,8 @@ async function start(m) {
       scene: m.scene, platform: m.platform, seed: String(m.seed), imu_noise_scale: String(m.imuNoise),
       range_noise_m: String(m.rangeNoise), added_drift_deg_per_100m: `${m.drift || 0} (on the page only: the estimate here is without it)`, manual: String(!!m.manual), laps: String(m.laps || scene.laps),
       rko_lio_preset: estimator ? 'none' : platform.preset, sensor_options: options,
+      scan_window_at_start: JSON.stringify(LidarSimInterference.windowOf(m.interference)),
+      spoofers_at_start: JSON.stringify(LidarSimInterference.spoofersOf(m.interference)),
       movers: String(movers ? movers.movers.length : 0),
       moving_points_kept_from_rko_lio: String(!estimator && !!m.skipMoving),
       ...(scene.fittings !== undefined && { fittings: String(scene.fittings) }),
@@ -193,6 +200,10 @@ async function start(m) {
         if (done) break;
         command = [v, w];
       }
+      if (interference) {
+        LidarSimInterference.applyTo(sim, interference);
+        interference = null;
+      }
       const slow = estimator && setTimeout(() => self.postMessage({ type: 'waiting', run: m.run }), SLOW_ANSWER_MS);
       let r;
       try {
@@ -217,7 +228,7 @@ async function start(m) {
       }
       self.postMessage({
         type: 'frame', run: m.run, frame, t, truth: r.truth, state: sim.state(), collided: r.collided,
-        movers: sim.movers(), scan: r.scan, left: r.left || null, outputs, map, ms: { sim: r.simMs, odometry: r.odometryMs },
+        movers: sim.movers(), scan: r.scan, left: r.left || null, spoofed: r.spoofed.length ? r.spoofed : null, outputs, map, ms: { sim: r.simMs, odometry: r.odometryMs },
         behind: sent - acked, lap: autopilot.lap, warnings: odometry.warnings.splice(0),
         rec: recorder && { frames: recorder.frames, bytes: recorder.bytes, full: recorder.full, finished: !!recorder.finished },
       }, transfer);

@@ -34,8 +34,9 @@
 //! own emission time, and every point carries that time in
 //! [`rne_data::PointCloud::timestamps_s`].
 
+use crate::lidar_interference::{apply_lidar_interference, lidar_spoof_sources, LidarInterference};
 use crate::noise::gaussian_pair;
-use crate::{LidarMaterial, SensorNoiseKey};
+use crate::{LidarMaterial, LidarScanWindow, SensorNoiseKey};
 use rne_core::{mix64, KeyedRandom};
 use rne_data::PointCloud;
 use rne_ecs::{Entity, World};
@@ -415,6 +416,21 @@ impl LidarSpec {
     pub fn rays_per_scan(&self) -> u64 {
         u64::from(self.ray_count) * u64::from(self.effective_channel_count())
     }
+
+    /// Returns every ray of the azimuth/channel grid in emission order.
+    pub fn grid_rays(&self) -> Vec<LidarRay> {
+        (0..self.ray_count)
+            .flat_map(|column| {
+                (0..self.effective_channel_count()).map(move |channel| LidarRay {
+                    azimuth_rad: column_azimuth_rad(self, column),
+                    elevation_rad: self.channel_elevation_rad(channel),
+                    time_s: self.column_time_s(column),
+                    channel,
+                    column,
+                })
+            })
+            .collect()
+    }
 }
 
 /// Samples a horizontal `LiDAR` scan using default materials and no keyed variation.
@@ -494,7 +510,8 @@ pub fn sample_lidar_at_entity<B: PhysicsBackend>(
 /// Convenience mount lookup with deterministic scan coordinates.
 ///
 /// The scan starts from the entity's world pose, so a sensor that has a
-/// [`rne_ecs::Parent`] follows it. See also [`LidarSelfFilter`].
+/// [`rne_ecs::Parent`] follows it. See also [`LidarSelfFilter`], [`LidarScanWindow`]
+/// and [`crate::LidarSpoofer`].
 pub fn sample_lidar_at_entity_keyed<B: PhysicsBackend>(
     backend: &B,
     physics_world: PhysicsWorldId,
@@ -503,23 +520,67 @@ pub fn sample_lidar_at_entity_keyed<B: PhysicsBackend>(
     spec: &LidarSpec,
     noise_key: SensorNoiseKey,
 ) -> PointCloud {
-    let transform = world_transform_of(world, entity);
-    let Some(filter) = world.get::<LidarSelfFilter>(entity) else {
-        return sample_lidar_keyed(backend, physics_world, world, &transform, spec, noise_key);
+    let sweep = LidarSweep::stationary(world_transform_of(world, entity));
+    match world.get::<LidarSelfFilter>(entity) {
+        None => scan_at_entity(
+            backend,
+            physics_world,
+            world,
+            entity,
+            &sweep,
+            spec,
+            noise_key,
+        ),
+        Some(filter) => {
+            let others = OtherBodies {
+                backend,
+                world,
+                robot: filter.robot,
+            };
+            scan_at_entity(
+                &others,
+                physics_world,
+                world,
+                entity,
+                &sweep,
+                spec,
+                noise_key,
+            )
+        }
+    }
+}
+
+/// A sensor entity's scan with the optional window and spoofers of the world.
+fn scan_at_entity<R: LidarRaycaster + ?Sized>(
+    backend: &R,
+    physics_world: PhysicsWorldId,
+    world: &World,
+    entity: Entity,
+    sweep: &LidarSweep,
+    spec: &LidarSpec,
+    noise_key: SensorNoiseKey,
+) -> PointCloud {
+    let cloud = sample_lidar_impl(backend, physics_world, Some(world), sweep, spec, noise_key);
+    let window = world.get::<LidarScanWindow>(entity).copied();
+    let spoofers = lidar_spoof_sources(world);
+    if window.is_none() && spoofers.is_empty() {
+        return cloud;
+    }
+    let interference = LidarInterference {
+        window,
+        spoofers: &spoofers,
     };
-    let others = OtherBodies {
+    apply_lidar_interference(
         backend,
-        world,
-        robot: filter.robot,
-    };
-    sample_lidar_impl(
-        &others,
         physics_world,
-        Some(world),
-        &LidarSweep::stationary(transform),
+        sweep,
         spec,
+        &spec.grid_rays(),
+        &interference,
         noise_key,
+        cloud,
     )
+    .cloud
 }
 
 /// Makes a `LiDAR` entity see through the links of the robot that carries it.

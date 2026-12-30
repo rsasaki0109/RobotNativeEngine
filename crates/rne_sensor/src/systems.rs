@@ -1758,6 +1758,74 @@ mod tests {
     }
 
     #[test]
+    fn lidar_window_and_spoofer_come_and_go_while_the_simulation_runs() {
+        let mut world = World::new();
+        world.insert_resource(WorldRandom::new(42));
+        let target = spawn_named(&mut world, "target");
+        let lidar = spawn_named(&mut world, "lidar");
+        world.entity_mut(lidar).insert((
+            Sensor {
+                kind: SensorKind::Lidar(crate::LidarSpec {
+                    ray_count: 361,
+                    ..crate::LidarSpec::default()
+                }),
+                update_rate_hz: 10.0,
+                latency_ticks: 0,
+                frame_id: 3,
+                enabled: true,
+                stream_id: StreamId::new(78),
+            },
+            SensorState::default(),
+            Transform3::IDENTITY,
+        ));
+        let mut bus = InMemoryDataBus::new();
+        let physics = LidarHitPhysics { target };
+        let mut tick = 0;
+        let mut scan = |world: &mut World| {
+            sample_sensors(
+                &mut SensorSampleContext {
+                    world,
+                    sim_time: SimTime::from_seconds(Seconds::new(f64::from(tick) * 0.1)),
+                    physics: &physics,
+                    physics_world: PhysicsWorldId::DEFAULT,
+                    render: None,
+                    scene: None,
+                },
+                &mut bus,
+            );
+            tick += 1;
+            assert_eq!(bus.frame_count(StreamId::new(78)), tick as usize);
+            let frame = bus.latest::<rne_data::PointCloud>(StreamId::new(78));
+            frame.expect("LiDAR frame").payload.points_m.clone()
+        };
+        let full = scan(&mut world);
+        assert_eq!(full.len(), 361);
+
+        let quarter = crate::LidarScanWindow {
+            min_azimuth_rad: -std::f64::consts::FRAC_PI_4,
+            max_azimuth_rad: std::f64::consts::FRAC_PI_4,
+            ..crate::LidarScanWindow::default()
+        };
+        world.entity_mut(lidar).insert(quarter);
+        assert_eq!(scan(&mut world).len(), 91);
+        world.entity_mut(lidar).remove::<crate::LidarScanWindow>();
+        assert_eq!(scan(&mut world), full);
+
+        // 3 m ahead of the sensor, whose origin is 0.2 m up; everything else is 5 m away.
+        let spoofer = spawn_named(&mut world, "spoofer");
+        world.entity_mut(spoofer).insert((
+            Transform3::from_translation_rotation(Vec3::new(3.0, 0.2, 0.0), Quat::IDENTITY),
+            crate::LidarSpoofer::default(),
+        ));
+        let spoofed = scan(&mut world);
+        assert_eq!(spoofed.len(), 361);
+        let on_panel = spoofed.iter().filter(|p| (p.x - 3.0).abs() < 1e-9).count();
+        assert!(on_panel > 25, "{on_panel}");
+        world.entity_mut(spoofer).remove::<crate::LidarSpoofer>();
+        assert_eq!(scan(&mut world), full);
+    }
+
+    #[test]
     fn imu_noise_changes_by_sample_sequence() {
         let mut world = World::new();
         world.insert_resource(WorldRandom::new(123));

@@ -2955,19 +2955,29 @@ before landing does not win the 2 cm back (tried on seeds 96-101): the error
 comes mostly from how true the frame a drone matches was, and late frames are
 farther off.
 
-One full flight at 330 m:
+Going back to frames kept in the first 70 s only does not win them back
+either. The extra revisits (75 m after a meeting) were held to those frames,
+looked for within 75 m instead of 37; with a second change the routine revisit
+takes one within 150 m before a later one within 105. Seeds 102-107 against
+330 m as it is: the frames matched were truer (0.15 and 0.14 m off against
+0.17), the map was not (+0.01 +- 0.01 and 0.00 +- 0.01 m after a joint solve),
+and less was seen when explored (-2.1 and -2.0 +- 1.3). Not adopted.
 
-| | 270 m, 1 full flight | 330 m, 1 full flight |
-| --- | --- | --- |
-| seen at 150 s | 64.5% | 59.6% |
-| seen at 200 s | 74.2% | 76.9% |
-| seen when explored | 80.6% | 88.0% |
-| flown by a drone | 711 m | 718 m |
-| VIO alone off | 0.24 m | 0.23 m |
-| estimate steered on off | 0.16 m | 0.26 m |
-| map after the joint solve | 0.09 m | 0.11 m |
+Full flights at 330 m, the second with the limit on unchecked matches below:
 
-No collision, 5.9 m apart at the closest.
+| | 270 m, 1 full flight | 330 m, first | 330 m, second |
+| --- | --- | --- | --- |
+| seen at 150 s | 64.5% | 59.6% | 60.1% |
+| seen at 200 s | 74.2% | 76.9% | 75.1% |
+| seen when explored | 80.6% | 88.0% | 85.5% |
+| flown by a drone | 711 m | 718 m | 732 m |
+| VIO alone off | 0.24 m | 0.23 m | 0.18 m |
+| estimate steered on off | 0.16 m | 0.26 m | 0.13 m |
+| map after the joint solve | 0.09 m | 0.11 m | 0.09 m |
+
+No collision, 5.9 and 5.8 m apart at the closest. At 150 s both saw less than
+the one flight at 270 m, against what the simulated pairs say; that flight was
+above all 12 simulated ones there (57 to 60%), so it may be the odd one.
 
 **A match nothing could check.** The estimate steered on was worse because of
 one drone: at 279 s, just before it landed, it took a match of 28 inliers
@@ -2976,9 +2986,32 @@ frame next to it had enough inliers to check it. The joint solve gave it next
 to no weight. In the full flights kept so far 97 matches were checked, none
 bad, and 56 were not, only this one bad; the other 55 lay within 0.93 m of the
 estimate. So an unchecked match is now believed only within 1.5 m, a checked
-one within 4 m as before. No full flight has been flown with this limit yet,
-and simulated matches are always true, so only the records and a unit test
-show it.
+one within 4 m as before. In the next full flight all 10 matches were true
+(0.02 to 0.23 m off) and none was dropped, the 4 unchecked ones within 0.24 m
+of the estimate: the limit cost nothing there, but had no bad match to stop.
+
+**The end of the flight** (2026-12-30). In both full flights at 330 m one
+drone set off on a revisit 2 and 6 s before the exploring ended, over 100 m
+away, and kept the others waiting until 262 and 269 s. Solving the last three full
+flights (two at 330 m, one at 270) again without the matches after 228 s moves
+the map by 0.01 m on average at most (the worst drone 0.09 to 0.13 m). So a drone
+no longer starts a revisit it could not reach before the exploring ends.
+12 simulated pairs (seeds 96-107), times since take-off:
+
+| | before | now |
+| --- | --- | --- |
+| seen when explored | 83.1% | +0.1 +- 0.1 |
+| all explored after | 254 s | -5 +- 3 s |
+| all landed after | 267 s | -2 +- 2 s |
+| error after a joint solve | 0.16 m | 0.00 +- 0.00 m |
+
+A small gain: 7 of the 12 pairs change, and another drone's landing is mostly
+what then ends the flight. Three pairs explored 12 to 30 s sooner. No full
+flight has been flown with it yet.
+
+Stopping the exploring at 200 s instead costs much more: 77 and 75% seen
+instead of 87 and 85% in the full flights, 73% instead of 82% in the simulated
+ones, for a map as true (0.10 and 0.09 m) and about 40 s less.
 
 ## Decisions
 

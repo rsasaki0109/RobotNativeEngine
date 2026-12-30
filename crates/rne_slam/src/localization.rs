@@ -125,6 +125,15 @@ impl Amcl {
         self.estimate
     }
 
+    /// Moves the whole particle cloud, and with it the estimate, in the map.
+    pub(crate) fn translate(&mut self, dx_m: f64, dy_m: f64) {
+        let poses = self.particles.iter_mut().map(|p| &mut p.pose);
+        for pose in poses.chain(std::iter::once(&mut self.estimate)) {
+            pose.x_m += dx_m;
+            pose.y_m += dy_m;
+        }
+    }
+
     /// Predicts from odometry, weights against the scan, and resamples.
     pub fn update(
         &mut self,

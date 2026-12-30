@@ -60,6 +60,12 @@ const LIDAR_HANDOVER_MAX_SIGMA_M: f64 = 2.0;
 /// from the EKF re-anchors the EKF there, meters.
 const LIDAR_REANCHOR_M: f64 = 2.0;
 
+/// While RTK fixed solutions correct the LiDAR (`lidar_keeps_charge`), a
+/// particle filter farther than this from the corrected estimate is moved
+/// there, meters. Along a featureless street it drifts with the wheels, and at
+/// the next corner its matches would pull the estimate off the fixes.
+const LIDAR_PARTICLES_OFF_RTK_M: f64 = 0.25;
+
 /// Consecutive scans of such disagreement before the EKF is re-anchored.
 const LIDAR_REANCHOR_SCANS: usize = 10;
 
@@ -68,6 +74,21 @@ const LIDAR_REANCHOR_SCANS: usize = 10;
 /// `lidar_unmapped_min_explained`: they only ever shorten beams, while a wrong
 /// pose also puts returns inside and behind the buildings.
 const LIDAR_MAX_BEYOND_SHARE: f64 = 0.1;
+
+/// Scans in a row with too few returns on the map before a crowd counts as
+/// hiding it (`lidar_yields_below_explained`).
+const LIDAR_HIDDEN_SCANS: usize = 10;
+
+/// How many times the returns below which a crowd hides the map must lie on it
+/// for the LiDAR to count on it again, and over how many scans in a row: a gap
+/// in the crowd closes within seconds.
+const LIDAR_CLEAR_RATIO: f64 = 2.0;
+const LIDAR_CLEAR_SCANS: usize = 30;
+
+/// While a crowd hides the map, matches move the estimate only once the wheels
+/// have moved the robot this far, or turned it by this much.
+const LIDAR_HIDDEN_STILL_M: f64 = 0.1;
+const LIDAR_HIDDEN_STILL_RAD: f64 = 0.05;
 
 /// How far the wheels may have drifted, as a share of the distance covered,
 /// when a run of fixes is held against them while dead reckoning.
@@ -117,6 +138,16 @@ const GYRO_BIAS_MAX_RAD_S: f64 = 0.01;
 /// Time, seconds, after which old gyro-bias samples have lost most of their
 /// weight (the bias drifts with temperature).
 const GYRO_BIAS_MEMORY_S: f64 = 600.0;
+
+/// How much of the map a planar LiDAR sees
+/// ([`HybridLocalizerConfig::lidar_yields_below_explained`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MapView {
+    /// Returns of the last scan on mapped surfaces, seen from the estimate.
+    pub explained_returns: usize,
+    /// Whether a crowd hides the map.
+    pub hidden: bool,
+}
 
 /// A planar absolute position fix from a satellite receiver.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -353,7 +384,6 @@ pub struct HybridLocalizerConfig {
     /// travel (within `LIDAR_LOCK_RELEASE_M`), or for three windows at
     /// most. Zero (off) by default.
     pub lidar_motion_check_scans: usize,
-    /// With point-cloud matches ([`HybridLocalizer::update_lidar_match`]),
     /// LiDAR stays in charge wherever the map covers the robot instead of
     /// trading places with GNSS: while GNSS is in charge, the first match
     /// that agrees with the estimate (within the 99 % gate, against both
@@ -369,6 +399,16 @@ pub struct HybridLocalizerConfig {
     /// street). Off by default (GNSS takes over whenever `enter_gnss_epochs`
     /// healthy solutions arrive in a row).
     pub lidar_keeps_charge: bool,
+    /// With `lidar_keeps_charge` and planar scans, the LiDAR yields to GNSS
+    /// while a crowd hides the map from it: once fewer than this many of a
+    /// scan's returns lie on mapped surfaces, `LIDAR_HIDDEN_SCANS` scans in a
+    /// row, `enter_gnss_epochs` healthy solutions take over, and LiDAR takes
+    /// charge again once `LIDAR_CLEAR_RATIO` times as many do, for a while
+    /// in a row. If no healthy solution comes, the LiDAR keeps tracking on what
+    /// is left, but only moves the estimate as the robot moves: standing in a
+    /// crowd, the few returns left would let it wander. Zero (off) by default.
+    #[serde(default)]
+    pub lidar_yields_below_explained: usize,
     /// Variance of a fused AMCL yaw, in rad².
     pub lidar_yaw_variance_rad2: f64,
     /// Odometry forward-velocity variance.
@@ -458,6 +498,7 @@ impl Default for HybridLocalizerConfig {
             lidar_anisotropic: false,
             lidar_max_variance_m2: 100.0,
             lidar_keeps_charge: false,
+            lidar_yields_below_explained: 0,
             lidar_drop_unmapped_returns: false,
             lidar_unmapped_distance_m: 1.0,
             lidar_unmapped_min_explained: 0,
@@ -544,6 +585,15 @@ pub struct HybridLocalizer {
     /// (`lidar_keeps_charge`): until a match agrees with the estimate again,
     /// a relocalizing match must agree too.
     lidar_distrusted: bool,
+    /// Returns of the last planar scan on mapped surfaces, seen from the
+    /// estimate.
+    explained_returns: Option<usize>,
+    /// Whether a crowd hides the map (`lidar_yields_below_explained`), and
+    /// how many scans in a row have said otherwise.
+    map_hidden: bool,
+    map_hidden_streak: usize,
+    /// The wheels' pose at the last scan matched while a crowd hid the map.
+    hidden_match_at: Option<Pose2d>,
     last_amcl: Option<AmclUpdate>,
     transitions: Vec<SourceTransition>,
     /// Odometry integrated without the calibrated scale.
@@ -601,6 +651,10 @@ impl HybridLocalizer {
             travelled_since_agreed_m: 0.0,
             doubted_run_epochs: 0,
             lidar_distrusted: false,
+            explained_returns: None,
+            map_hidden: false,
+            map_hidden_streak: 0,
+            hidden_match_at: None,
             last_amcl: None,
             transitions: Vec::new(),
             raw_odometry: initial_pose,
@@ -747,11 +801,10 @@ impl HybridLocalizer {
                 self.switch(LocalizationSource::DeadReckoning, time_s);
                 self.lidar_search = true;
             }
-            LocalizationSource::Lidar if self.config.lidar_keeps_charge => {}
+            LocalizationSource::Lidar if self.config.lidar_keeps_charge && !self.map_hidden => {}
             LocalizationSource::Lidar | LocalizationSource::DeadReckoning
                 if self.gnss_good_streak >= self.config.enter_gnss_epochs =>
             {
-                self.amcl = None;
                 self.lidar_search = false;
                 self.switch(LocalizationSource::Gnss, time_s);
             }
@@ -776,6 +829,13 @@ impl HybridLocalizer {
             self.agreed_dead_reckoned = self.ekf.pose();
             self.agreed_slack_m = 0.0;
             self.travelled_since_agreed_m = 0.0;
+            if let (true, Some(amcl)) = (corrects_lidar, self.amcl.as_mut()) {
+                let (estimate, particles) = (self.ekf.pose(), amcl.estimate());
+                let (dx, dy) = (estimate.x_m - particles.x_m, estimate.y_m - particles.y_m);
+                if dx.hypot(dy) > LIDAR_PARTICLES_OFF_RTK_M {
+                    amcl.translate(dx, dy);
+                }
+            }
         }
         self.sample_odometry_calibration();
         Ok(GnssDecision::Fused)
@@ -816,13 +876,23 @@ impl HybridLocalizer {
         sensor_from_base: Pose2d,
         time_s: f64,
     ) -> Result<Option<AmclUpdate>, HybridError> {
+        self.count_explained_returns(scan, self.ekf.pose().compose(sensor_from_base));
         if self.amcl.is_none() {
-            if self.lidar_search
-                && self.source == LocalizationSource::DeadReckoning
-                && self.map_covers(self.pose())
-            {
+            let searching = self.lidar_search && self.source == LocalizationSource::DeadReckoning;
+            let takes_over = self.config.lidar_keeps_charge
+                && self.source == LocalizationSource::Gnss
+                && !self.map_hidden
+                && self.certain();
+            if (searching || takes_over) && self.map_covers(self.pose()) {
                 self.relocalize(scan, odom_pose, sensor_from_base, time_s)?;
             }
+            return Ok(None);
+        }
+        if self.stands_in_a_crowd(odom_pose) {
+            // The estimate stays as sure as the matches would leave it.
+            let (estimate, variance) = (self.ekf.pose(), self.config.lidar_position_variance_m2);
+            self.ekf
+                .update_position(estimate.x_m, estimate.y_m, variance)?;
             return Ok(None);
         }
         let filtered = if self.config.lidar_drop_unmapped_returns {
@@ -952,10 +1022,89 @@ impl HybridLocalizer {
         if self.lidar_low_streak >= self.config.lidar_max_low_scores
             || !self.map_covers(self.pose())
         {
-            self.amcl = None;
             self.switch(LocalizationSource::DeadReckoning, time_s);
         }
         Ok(Some(update))
+    }
+
+    /// Whether the estimate is tight enough for the LiDAR to take over from
+    /// GNSS.
+    fn certain(&self) -> bool {
+        let c = self.ekf.covariance();
+        (c[0][0] + c[1][1]).sqrt() <= LIDAR_HANDOVER_MAX_SIGMA_M
+    }
+
+    /// How much of the map the last planar scan saw; `None` before the first
+    /// one and with `lidar_yields_below_explained` off.
+    pub fn map_view(&self) -> Option<MapView> {
+        self.explained_returns.map(|explained_returns| MapView {
+            explained_returns,
+            hidden: self.map_hidden,
+        })
+    }
+
+    /// Whether a crowd hides the map and the wheels have not moved the robot
+    /// since the last scan matched there.
+    fn stands_in_a_crowd(&mut self, odom_pose: Pose2d) -> bool {
+        if !self.map_hidden {
+            self.hidden_match_at = None;
+            return false;
+        }
+        let still = self.hidden_match_at.is_some_and(|at| {
+            (odom_pose.x_m - at.x_m).hypot(odom_pose.y_m - at.y_m) < LIDAR_HIDDEN_STILL_M
+                && rne_nav::wrap_angle(odom_pose.yaw_rad - at.yaw_rad).abs()
+                    < LIDAR_HIDDEN_STILL_RAD
+        });
+        if !still {
+            self.hidden_match_at = Some(odom_pose);
+        }
+        still
+    }
+
+    /// Counts the scan's returns on mapped surfaces and judges whether a crowd
+    /// hides the map.
+    fn count_explained_returns(&mut self, scan: &LaserScan2d, sensor: Pose2d) {
+        let least = self.config.lidar_yields_below_explained;
+        if least == 0 {
+            return;
+        }
+        let threshold = self.unmapped_threshold();
+        let explained = valid_returns(scan, sensor)
+            .filter(|(_, end)| self.field.score(*end) > threshold)
+            .count();
+        self.explained_returns = Some(explained);
+        let changes = if self.map_hidden {
+            explained as f64 >= LIDAR_CLEAR_RATIO * least as f64
+        } else {
+            explained < least
+        };
+        self.map_hidden_streak = if changes {
+            self.map_hidden_streak + 1
+        } else {
+            0
+        };
+        let needed = if self.map_hidden {
+            LIDAR_CLEAR_SCANS
+        } else {
+            LIDAR_HIDDEN_SCANS
+        };
+        if self.map_hidden_streak >= needed {
+            self.map_hidden = !self.map_hidden;
+            self.map_hidden_streak = 0;
+        }
+    }
+
+    /// The likelihood field's score at `lidar_unmapped_distance_m` from a
+    /// mapped surface.
+    fn unmapped_threshold(&self) -> f64 {
+        // The field is exp(-d²/2σ²) within its reach and zero beyond.
+        let likelihood = self.config.amcl.likelihood;
+        let distance = self.config.lidar_unmapped_distance_m;
+        if distance >= likelihood.max_distance_m {
+            0.0
+        } else {
+            (-(distance * distance) / (2.0 * likelihood.sigma_m * likelihood.sigma_m)).exp()
+        }
     }
 
     /// The scan without the returns the map cannot explain with the sensor at
@@ -969,24 +1118,11 @@ impl HybridLocalizer {
         sensor: Pose2d,
         min_explained: usize,
     ) -> Option<LaserScan2d> {
-        // The field is exp(-d²/2σ²) within its reach and zero beyond.
-        let likelihood = self.config.amcl.likelihood;
-        let distance = self.config.lidar_unmapped_distance_m;
-        let threshold = if distance >= likelihood.max_distance_m {
-            0.0
-        } else {
-            (-(distance * distance) / (2.0 * likelihood.sigma_m * likelihood.sigma_m)).exp()
-        };
+        let threshold = self.unmapped_threshold();
         let mut filtered = scan.clone();
         let (mut valid, mut dropped, mut beyond) = (0_usize, 0_usize, 0_usize);
-        for (index, range) in filtered.ranges_m.iter_mut().enumerate() {
-            if !(range.is_finite() && *range >= scan.range_min_m && *range <= scan.range_max_m) {
-                continue;
-            }
+        for (index, end) in valid_returns(scan, sensor) {
             valid += 1;
-            let angle = scan.angle_min_rad + scan.angle_increment_rad * index as f64;
-            let end =
-                sensor.transform_point(Vec3::new(angle.cos() * *range, angle.sin() * *range, 0.0));
             let free = self
                 .map
                 .world_to_grid(end)
@@ -996,7 +1132,7 @@ impl HybridLocalizer {
                 continue;
             }
             if free {
-                *range = f64::INFINITY;
+                filtered.ranges_m[index] = f64::INFINITY;
                 dropped += 1;
             } else {
                 beyond += 1;
@@ -1221,13 +1357,9 @@ impl HybridLocalizer {
                     && self.source == LocalizationSource::DeadReckoning
                     && (!self.lidar_distrusted || agrees())
                     && heading_agrees();
-                let certain = {
-                    let c = self.ekf.covariance();
-                    (c[0][0] + c[1][1]).sqrt() <= LIDAR_HANDOVER_MAX_SIGMA_M
-                };
                 let takes_over = self.config.lidar_keeps_charge
                     && self.source == LocalizationSource::Gnss
-                    && certain
+                    && self.certain()
                     && agrees();
                 if (searching || takes_over) && self.map_covers(self.pose()) {
                     self.lidar_distrusted = false;
@@ -1424,6 +1556,17 @@ impl HybridLocalizer {
             return Ok(());
         }
         let scan = unhidden.as_ref().unwrap_or(scan);
+        let covariance = self.match_covariance(&points, sensor_from_base, matched.pose);
+        if (self.source == LocalizationSource::Gnss || self.lidar_distrusted)
+            && self.ekf.position_mahalanobis_squared_covariance(
+                matched.pose.x_m,
+                matched.pose.y_m,
+                covariance,
+            ) > LIDAR_HANDOVER_CHI_SQUARE
+        {
+            return Ok(());
+        }
+        self.lidar_distrusted = false;
         let config = AmclConfig {
             initial_translation_std_m: 0.15,
             initial_rotation_std_rad: 0.05,
@@ -1434,7 +1577,6 @@ impl HybridLocalizer {
         amcl.update(scan, odom_pose, sensor_from_base);
         self.amcl = Some(amcl);
         self.lidar_low_streak = 0;
-        let covariance = self.match_covariance(&points, sensor_from_base, matched.pose);
         self.fuse_lidar_pose(matched.pose, covariance)?;
         self.switch(LocalizationSource::Lidar, time_s);
         Ok(())
@@ -1545,6 +1687,11 @@ impl HybridLocalizer {
     }
 
     fn switch(&mut self, to: LocalizationSource, time_s: f64) {
+        if to != LocalizationSource::Lidar {
+            // Left running, the particle filter would keep the LiDAR from
+            // relocalizing, and so from taking charge again.
+            self.amcl = None;
+        }
         if self.source != to {
             self.transitions.push(SourceTransition {
                 time_s,
@@ -1554,6 +1701,21 @@ impl HybridLocalizer {
             self.source = to;
         }
     }
+}
+
+/// The indices of a scan's valid returns and where they end with the sensor
+/// at this pose.
+fn valid_returns(scan: &LaserScan2d, sensor: Pose2d) -> impl Iterator<Item = (usize, Vec3)> + '_ {
+    let valid = |r: f64| r.is_finite() && r >= scan.range_min_m && r <= scan.range_max_m;
+    scan.ranges_m
+        .iter()
+        .enumerate()
+        .filter(move |(_, &range)| valid(range))
+        .map(move |(index, &range)| {
+            let angle = scan.angle_min_rad + scan.angle_increment_rad * index as f64;
+            let end = Vec3::new(angle.cos() * range, angle.sin() * range, 0.0);
+            (index, sensor.transform_point(end))
+        })
 }
 
 #[cfg(test)]
@@ -1799,6 +1961,122 @@ mod tests {
         assert!(localizer
             .without_unmapped_returns(&scan, wrong, 5)
             .is_none());
+    }
+
+    /// A robot at (13, 0) whose planar LiDAR has taken charge from GNSS, and
+    /// yields below `least` returns on the map.
+    fn planar_keeping_charge(least: usize) -> HybridLocalizer {
+        let config = HybridLocalizerConfig {
+            lidar_keeps_charge: true,
+            lidar_yields_below_explained: least,
+            lidar_drop_unmapped_returns: true,
+            lidar_unmapped_min_explained: 15,
+            enter_gnss_min_kind: FixKind::Fixed,
+            ..HybridLocalizerConfig::default()
+        };
+        let start = Pose2d::new(13.0, 0.0, 0.0);
+        let mut localizer = HybridLocalizer::new(room_map_from_inside(), start, config).unwrap();
+        for step in 0..5 {
+            localizer
+                .update_gnss(Some(&rtk_fixed(13.0)), f64::from(step))
+                .unwrap();
+        }
+        scans(&mut localizer, &scan_at(start), 1);
+        assert_eq!(localizer.source(), LocalizationSource::Lidar);
+        localizer
+    }
+
+    /// Feeds the same scan `count` times to a robot standing still.
+    fn scans(localizer: &mut HybridLocalizer, scan: &LaserScan2d, count: usize) {
+        for _ in 0..count {
+            localizer
+                .update_lidar(scan, Pose2d::IDENTITY, Pose2d::IDENTITY, 5.0)
+                .unwrap();
+        }
+    }
+
+    #[test]
+    fn a_planar_lidar_yields_to_gnss_only_while_a_crowd_hides_the_map() {
+        let fixes = |localizer: &mut HybridLocalizer| {
+            for _ in 0..5 {
+                localizer.update_gnss(Some(&rtk_fixed(13.0)), 5.0).unwrap();
+            }
+            localizer.source()
+        };
+        let clear = scan_at(Pose2d::new(13.0, 0.0, 0.0));
+        let hidden = crowded(&clear, 10..160);
+        let mut localizer = planar_keeping_charge(45);
+        // RTK fixes correct the LiDAR but do not take over from it, nor do
+        // they for a few people passing by.
+        assert_eq!(fixes(&mut localizer), LocalizationSource::Lidar);
+        scans(&mut localizer, &hidden, LIDAR_HIDDEN_SCANS - 1);
+        assert_eq!(fixes(&mut localizer), LocalizationSource::Lidar);
+        scans(&mut localizer, &hidden, 1);
+        let view = localizer.map_view().unwrap();
+        assert!(view.hidden && view.explained_returns < 45, "{view:?}");
+        assert_eq!(fixes(&mut localizer), LocalizationSource::Gnss);
+        // A gap in the crowd is not enough to take charge again.
+        scans(&mut localizer, &clear, LIDAR_CLEAR_SCANS - 1);
+        assert_eq!(localizer.source(), LocalizationSource::Gnss);
+        scans(&mut localizer, &clear, 1);
+        assert_eq!(localizer.source(), LocalizationSource::Lidar);
+        // Off, the crowd changes nothing.
+        let mut localizer = planar_keeping_charge(0);
+        scans(&mut localizer, &hidden, 2 * LIDAR_HIDDEN_SCANS);
+        assert_eq!(fixes(&mut localizer), LocalizationSource::Lidar);
+        assert_eq!(localizer.map_view(), None);
+    }
+
+    #[test]
+    fn a_planar_lidar_that_rtk_showed_wrong_can_take_charge_again() {
+        let mut localizer = planar_keeping_charge(45);
+        localizer.config.gnss_reanchor_fixes = 5;
+        for _ in 0..5 {
+            localizer.update_gnss(Some(&rtk_fixed(15.0)), 5.0).unwrap();
+        }
+        assert_eq!(localizer.source(), LocalizationSource::Gnss);
+        assert!((localizer.pose().x_m - 15.0).abs() < 0.1);
+        for _ in 0..3 {
+            localizer.update_gnss(None, 6.0).unwrap();
+        }
+        assert_eq!(localizer.source(), LocalizationSource::DeadReckoning);
+        scans(&mut localizer, &scan_at(Pose2d::new(15.0, 0.0, 0.0)), 5);
+        assert_eq!(localizer.source(), LocalizationSource::Lidar);
+    }
+
+    #[test]
+    fn rtk_fixes_bring_a_drifted_particle_filter_along() {
+        let off_after_a_fix = |kind: FixKind| {
+            let mut localizer = planar_keeping_charge(45);
+            localizer.amcl.as_mut().unwrap().translate(-1.5, 0.0);
+            let fix = AbsolutePositionFix {
+                kind,
+                ..rtk_fixed(13.0)
+            };
+            localizer.update_gnss(Some(&fix), 5.0).unwrap();
+            assert_eq!(localizer.source(), LocalizationSource::Lidar);
+            let particles = localizer.amcl().unwrap().estimate();
+            (particles.x_m - localizer.pose().x_m).abs()
+        };
+        assert!(off_after_a_fix(FixKind::Fixed) < 0.01);
+        assert!(off_after_a_fix(FixKind::Float) > 1.0);
+    }
+
+    #[test]
+    fn standing_in_a_crowd_matches_do_not_move_the_estimate() {
+        // What the crowd leaves of the map pulls the matches 0.2 m aside.
+        let moved_m = |least: usize| {
+            let mut localizer = planar_keeping_charge(least);
+            let truth = Pose2d::new(13.0, 0.0, 0.0);
+            scans(&mut localizer, &crowded(&scan_at(truth), 10..160), 11);
+            let before = localizer.pose();
+            let aside = Pose2d::new(13.2, 0.0, 0.0);
+            scans(&mut localizer, &crowded(&scan_at(aside), 10..160), 100);
+            assert_eq!(localizer.source(), LocalizationSource::Lidar);
+            (localizer.pose().x_m - before.x_m).abs()
+        };
+        assert!(moved_m(0) > 0.05, "{}", moved_m(0));
+        assert!(moved_m(45) < 0.01, "{}", moved_m(45));
     }
 
     #[test]
