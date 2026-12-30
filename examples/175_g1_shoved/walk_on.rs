@@ -21,8 +21,12 @@ pub(crate) const BALL_KG: f64 = 3.0;
 const BALL_M: f64 = 0.12;
 /// From where a ball comes, from the middle of the chest.
 const THROWN_FROM_M: f64 = 1.3;
+/// A foot this far from where it was going was put elsewhere.
+const MOVED_M: f64 = 0.04;
+/// How long a robot that fell is filmed.
+const LIES_S: f64 = 1.0;
 /// Eye and focus from the robot.
-const SHOT: (Vec3, Vec3) = (Vec3::new(0.9, 0.9, 3.4), Vec3::new(0.2, -0.2, 0.0));
+const SHOT: (Vec3, Vec3) = (Vec3::new(0.7, 1.05, 2.7), Vec3::new(0.15, -0.12, 0.0));
 
 /// A ball thrown so that it is at the chest at `at_s`.
 #[derive(Clone, Copy, Debug)]
@@ -50,6 +54,8 @@ pub(crate) struct Report {
     /// Steps put elsewhere than planned, and the furthest of them.
     pub(crate) moved_steps: usize,
     pub(crate) furthest_m: f64,
+    /// Least way between the middles of the soles; legs do not feel each other.
+    pub(crate) least_apart_m: f64,
     /// The quickest swing of a foot.
     pub(crate) quickest_s: f64,
     pub(crate) trunk_tilt_deg: f64,
@@ -58,7 +64,7 @@ pub(crate) struct Report {
     pub(crate) off_end_m: f64,
 }
 
-fn root() -> PathBuf {
+pub(crate) fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
@@ -182,7 +188,8 @@ fn drawn(plant: &Plant, balls: usize, strider: &Strider, goal_m: f64) -> Vec<Ren
             transform: Transform3 {
                 translation: at,
                 rotation: Quat::IDENTITY,
-                scale: Vec3::ONE,
+                // The sphere drawn is one across.
+                scale: Vec3::splat(2.0 * BALL_M),
             },
             color_rgba: [1.0, 0.42, 0.05, 1.0],
             mesh: None,
@@ -205,13 +212,30 @@ fn drawn(plant: &Plant, balls: usize, strider: &Strider, goal_m: f64) -> Vec<Ren
             items.push(tiles(down, [0.16, 0.06], colour, 1.0));
         }
     }
+    // Where feet that came down elsewhere had been going.
+    let meant: Vec<Vec3> = strider
+        .landings
+        .iter()
+        .filter(|landing| landing.off_m > MOVED_M)
+        .map(|landing| on_floor(landing.meant, 0.013))
+        .collect();
+    if !meant.is_empty() {
+        items.push(tiles(meant, [0.16, 0.06], [0.75, 0.75, 0.75], 0.25));
+    }
     items
 }
 
+/// What the camera follows: the robot, but not its ups and downs.
+fn looked_at(com: Vec3) -> Vec3 {
+    Vec3::new(com.x, DECK_M + 0.66, 0.5 * com.z)
+}
+
+/// Walks to `goal_m` and stands there a second, or as long as `until_s`.
 pub(crate) fn run(
     goal_m: f64,
     throws: &[Throw],
     reacts: bool,
+    until_s: Option<f64>,
     film: bool,
 ) -> (Report, Vec<Moment>) {
     let mut plant = load(throws.len());
@@ -225,6 +249,7 @@ pub(crate) fn run(
         moved_steps: 0,
         furthest_m: 0.0,
         quickest_s: 0.0,
+        least_apart_m: f64::INFINITY,
         trunk_tilt_deg: 0.0,
         torque_share: 0.0,
         off_end_m: f64::INFINITY,
@@ -258,6 +283,8 @@ pub(crate) fn run(
                 report.shoves_ns[k] = report.shoves_ns[k].max(lost);
             }
         }
+        let [left, right] = soles(&plant.bodies[0], &state);
+        report.least_apart_m = report.least_apart_m.min((left - right).length());
         let touches = [plant.touching(&[FEET[0]]), plant.touching(&[FEET[1]])];
         let torque = strider.control(&plant.bodies[0], &state, touches);
         for (torque, limit) in torque.iter().zip(&plant.bodies[0].torque_limit_nm) {
@@ -270,6 +297,22 @@ pub(crate) fn run(
         report.off_end_m = (state.com - Vec3::new(goal_m, state.com.y, 0.0)).length();
         if state.com.y < DECK_M + 0.4 {
             report.fell = true;
+            // The film shows it go down, its motors off.
+            let slack = vec![0.0; torque.len()];
+            for _ in 0..if film {
+                (LIES_S * CONTROL_HZ) as usize
+            } else {
+                0
+            } {
+                let com = plant.state(0).com;
+                recorder.record(&plant, looked_at(com), SHOT, || {
+                    drawn(&plant, throws.len(), &strider, goal_m)
+                });
+                plant.step(std::slice::from_ref(&slack));
+            }
+            break;
+        }
+        if until_s.is_some_and(|until_s| t > until_s) {
             break;
         }
         if t > SETTLE_S + 0.1 && strider.stands() {
@@ -278,15 +321,16 @@ pub(crate) fn run(
                 break;
             }
         }
-        recorder.record(
-            &plant,
-            Vec3::new(state.com.x, DECK_M + 0.66, 0.5 * state.com.z),
-            SHOT,
-            || drawn(&plant, throws.len(), &strider, goal_m),
-        );
+        recorder.record(&plant, looked_at(state.com), SHOT, || {
+            drawn(&plant, throws.len(), &strider, goal_m)
+        });
         plant.step(&[torque]);
     }
-    report.moved_steps = strider.landings.iter().filter(|l| l.off_m > 0.04).count();
+    report.moved_steps = strider
+        .landings
+        .iter()
+        .filter(|l| l.off_m > MOVED_M)
+        .count();
     report.furthest_m = strider.landings.iter().map(|l| l.off_m).fold(0.0, f64::max);
     report.quickest_s = strider
         .landings

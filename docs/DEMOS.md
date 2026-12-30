@@ -310,6 +310,31 @@ within 3 degrees of where it faces, and it stops 2.5 cm from where it began. The
 floor is flat and nothing pushes it.
 [source](../examples/92_g1_sustained_walk_gif/main.rs)*
 
+![A Unitree G1 walks along a line and is hit in the chest by a ball: first it keeps to its steps and falls, then it takes the same ball and four more by putting its feet elsewhere](media/showcase-g1-shoved.gif)
+
+*Balls of 3 kg hit the walking G1 in the chest, one from each of five sides. The
+first ball comes twice: a robot that keeps to its planned steps falls, one that
+decides every step anew does not. It works out where its body is about to tip to,
+and puts the foot in the air down there, up to 36 cm from where it was going (the
+grey marks) and in 0.19 s instead of 0.38 at the quickest. The motor torques come
+from the whole-body control of the walk above.*
+
+| Ball | Shove | Keeps to its steps | Puts its feet elsewhere |
+|---|---|---|---|
+| 3 m/s | 7 to 10 N s | 0 of 32 | 31 of 32 |
+| 4 m/s | 10 to 13 N s | | 28 of 32 |
+| 5 m/s | 13 to 17 N s | | 23 of 32 |
+| 6 m/s | 15 to 20 N s | | 19 of 32 |
+
+*Who still walks 3 s after one ball, from eight sides at four moments of two
+steps (`--sweep`). A ball from the front is the easiest to take. The shove is
+the momentum that the ball loses. The film's five balls were picked: of 40 random
+orders like it, the robot took 15 to the end. The ball does hit the robot's body
+in the simulation, but only boxes around the chest, upper arms, elbows, hands,
+thighs and shins feel it, and the legs do not feel each other. The robot reads
+its own state from the simulator, and some motors reach their limits.
+[source](../examples/175_g1_shoved/main.rs)*
+
 The searched torque overlays walk much worse. Example 68 holds the v0.3
 sustained envelope upright for 3000 ticks / 50 s, turning the commanded way the
 whole time (+1.6 / −2.2 rad) without holding its heading target, but **that walk

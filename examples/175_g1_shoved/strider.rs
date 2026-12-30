@@ -27,7 +27,7 @@ const QUICK_S: f64 = 0.24;
 const LIFT_M: f64 = 0.06;
 /// Between the middles of the feet, sideways: walking, least and most.
 const WIDTH_M: f64 = 0.237;
-const APART_M: [f64; 2] = [0.15, 0.55];
+const APART_M: [f64; 2] = [0.15, 0.60];
 /// Longest step.
 const LONGEST_M: f64 = 0.50;
 pub(crate) const STRIDE_M: f64 = 0.28;
@@ -84,7 +84,8 @@ enum Phase {
 pub(crate) struct Landing {
     pub(crate) foot: usize,
     pub(crate) at: Vec3,
-    /// How far from where it was going when nothing was the matter.
+    /// Where it was going when nothing was the matter, and how far that is.
+    pub(crate) meant: Vec3,
     pub(crate) off_m: f64,
     pub(crate) swing_s: f64,
 }
@@ -361,6 +362,7 @@ impl Strider {
         self.landings.push(Landing {
             foot,
             at: soles[foot],
+            meant: self.usual,
             off_m,
             swing_s: swung,
         });
@@ -414,7 +416,7 @@ impl Strider {
                 upright(),
                 Vec3::ZERO,
                 200.0,
-                100.0,
+                30.0,
             ));
         }
         // Each arm swings with the opposite leg.
