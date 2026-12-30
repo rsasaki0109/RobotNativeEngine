@@ -29,7 +29,7 @@ observation state.
 | --- | --- | ---: | ---: | ---: |
 | Real indoor 3DGS mobile manipulation | `house-mobile-manipulation.gif` / `.png` | 1,317,719 | 782,597 | 960 x 540 |
 | OpenArm v2 bimanual control | `showcase-openarm.gif` / `.png` | 3,829,241 | 225,905 | 960 x 540 |
-| Factory inspection | `showcase-factory.gif` / `.png` | 3,917,130 | 236,361 | 960 x 540 |
+| Factory inspection | `showcase-factory.gif` / `.png` | 3,914,283 | 235,560 | 960 x 540 |
 | Go2 turns a door knob | `showcase-go2-door.gif` / `.png` | 1,244,504 | 123,865 | 960 x 540 |
 | PLATEAU UAV RGB-D flight | `showcase-uav.gif` / `.png` | 4,643,551 | 588,346 | 960 x 540 |
 

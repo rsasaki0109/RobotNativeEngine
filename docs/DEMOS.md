@@ -10,49 +10,56 @@ commands.
 
 *Same controller, two plants, drawn in one scene (they pass through each other): the dynamic car's trail turns red once the front axle saturates.* No-slip follows the line; the dynamic car runs wide past tire grip. [Vehicle dynamics](VEHICLE_DYNAMICS.md).
 
-![Four open-wheel cars race on a circuit with kerbs, tyre walls and a grandstand, filmed from trackside camera posts; the faster cars pass on the straights](media/car-race.gif)
+![Four open-wheel cars race on a circuit with kerbs, tyre walls and a grandstand, filmed from trackside camera posts; the faster cars pass on the straights, and two of them collide and slide](media/car-race.gif)
 
-*Four cars race three laps on the tire-limited dynamic bicycle model, from a
-grid in reverse order of pace. Each follows a minimum-curvature racing line at
-the speed its own grip and acceleration limits allow (a friction of 1.7, wing
-downforce folded in; no drag or engine curve); a faster car catches a slower one,
-takes its tow down the straight and passes beside it, and the car behind
-always leaves room. Four passes, the fastest car wins, the closest two cars
-came was 2.47 m centre to centre, and no car left the track. The cars are
-built from their parts (wings, sidepods, halo, steered and spinning wheels);
-the circuit uses CC0 Poly Haven asphalt, grass, tyres and barriers.
+*Four cars race three laps from a grid in reverse order of pace, and touch when
+a driver misjudges a gap. Each is an 800 kg rigid body on a flat road with four
+tyres that grip only by slipping, within one friction limit (1.7, wing downforce
+folded in; no drag or engine curve, and no wheel lifts). Knocks are impulses at
+the point of contact, with friction and a little bounce, so a car hit off its
+middle spins and slides. Drivers follow a minimum-curvature line at the speed
+their share of the grip allows, tow and pass on the straights, and see the others
+a quarter of a second late. In this run, picked from about a hundred settings of
+how close they drive, the fastest car comes through from last; on the way it
+meets the leader at 13 m/s of closing speed and throws it sideways. Bodies do
+not bend or break, and the barriers do not give. The cars are built from their
+parts (wings, sidepods, halo, steered and spinning wheels); the circuit uses CC0
+Poly Haven asphalt, grass, tyres and barriers.
 [source](../examples/128_car_race/main.rs)*
 
-![Six cars race on a lit road in the sky above a city at dusk, through a vertical loop and a corkscrew, around striped blocks that slide across the road; the camera rides the road and turns upside down with them](media/loop-race.gif)
+![Six cars race on a lit road in the sky above a city at dusk, through a vertical loop and a corkscrew, bumping each other and knocking a striped block that slides across the road off its mount; the camera rides the road and turns upside down with them](media/loop-race.gif)
 
 *Six cars race two laps of a 2 km road that loops twice, corkscrews and banks
-above a city. Nothing holds a car to the road but its speed and its wings:
-each is a point mass on the road's surface under gravity, drag, downforce and
-tyre forces inside a friction circle, and the road can push but not pull.
-Boost strips before the loops, the corkscrew and the bank add up to 1.4 g along
-the road, as no real road does. The
-lowest load in the race was 0.7 g, so no car came off, upside down included.
-Drivers drive each lane ahead in their heads against eight sliding blocks and
-the other cars, and take the best one: 98 blocks passed, the closest by
-0.61 m, no contact, 22 passes. Tyres have a grip limit but no slip angle here;
-for tyre slip see the race above.
+above a city. Nothing holds a car to the road but its speed and its wings.
+Each is an 800 kg rigid body on four sprung wheels. The road only pushes, where
+a wheel presses on it, and a tyre only grips by slipping, along and across
+within one friction limit. A car that runs out of grip slides, and one too slow
+at the top of a loop drops out of it. Drivers see the others a quarter of a
+second late and do not know what they mean to do, so the race has knocks: cars
+bump each other and the road's rails, and knock two of the eight sliding foam
+blocks (180 kg) off their mounts. Everything that touches trades momentum at
+the point of contact, with friction; bodies do not dent. All six came home
+here, with 26 passes; a car knocked off the road would fall and be out. The
+cars are made up: 640 to 900 W/kg, and up to 11 g when a bump meets the loop,
+more than a real driver would bear.
 [source](../examples/166_loop_race/main.rs)*
 
-![Four racing quads fly a gate course between lit towers at nightfall, around striped balls that swing across it on cables and a banded bar that turns in it](media/uav-race.gif)
+![Four racing quads fly a gate course between lit towers at nightfall, around striped balls on cables and turning bars; they pass and bump each other, and one hits a bar, breaks a prop and falls to the ground](media/uav-race.gif)
 
-*Four racing drones fly three laps of an eight-gate course on the
-`MultirotorFlight` model, around three balls swinging on crane cables and two
-turning bars. Twenty times a second each pilot flies 297 candidate offsets and
-speeds ahead with its drone's own limits, against the predicted hazards and
-rivals, and takes the clearest one that still goes through the gate. All 99
-gate crossings are inside the opening, no prop came closer than 0.58 m to a
-ball, a bar or what holds them, and the closest two drones came was 0.78 m
-between centres. A pursuit start sends the slowest off first; all six pairs
-change places and the fastest wins. The propellers only push, along the
-drone's own up axis, and never less than a tenth of its weight, so it leans to turn
-and cannot dive faster than it would fall. What is simplified: there is no air
-drag, thrust and lean follow the pilot together within 0.05 s, and the pilots know
-where everything is.
+*Four racing drones fly three laps of an eight-gate course, around three balls
+swinging on crane cables and two turning bars. Each is a 0.65 kg rigid body
+moved by its four rotors: they push along its up axis, take 0.02 s to follow, and
+turn it by pushing unequally. The air slows it by the square of its speed, more
+from above than from ahead, and drags on the rotors: at 20 m/s it has to lean
+44 degrees just to keep its speed. Twenty times a second each pilot flies 297
+candidate offsets and speeds ahead with its drone's own limits, and takes the
+clearest one that still goes through the gate; what moves it sees 0.2 s late.
+Drones, balls, bars, gates and the ground knock each other by impulses, with
+friction. A pursuit start sends the slowest off first, and halfway through all
+four fly in a bunch: orange passes cyan and magenta, gets bumped by magenta and
+lime and rights itself, then hits a bar at 20 m/s, breaks a prop and falls. Lime wins. What is simplified: the
+drag areas are estimates, there is no prop wash or wind, a prop breaks at one
+impulse for all, 0.8 N s, and frames do not bend.
 [source](../examples/129_uav_race/main.rs)*
 
 ## Navigation, SLAM, and multi-robot

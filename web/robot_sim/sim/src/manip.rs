@@ -123,6 +123,12 @@ const ALONG_RAD: f64 = 0.27;
 const SIDE_CLEAR_M: f32 = 0.02;
 const SIDE_TIGHT_COST_M: f64 = 1.5;
 const SIDE_ALLOW_M: f32 = 0.006;
+/// The map has a table higher than it is by up to this. A look from the side measures it.
+const MAP_HIGH_M: f32 = 0.015;
+const LEVEL_M: f32 = 0.03;
+const LEVEL_R_M: f64 = 1.0;
+/// What a place is worth from where there is only room if the map has the table too high.
+const SIDE_HOPE_COST_M: f64 = 3.0;
 /// The hand turns level this far from the turret, and no lower than this (base frame).
 const FOLD_R: f32 = 0.35;
 const FOLD_Z: f32 = 0.2;
@@ -312,6 +318,8 @@ pub struct Manip {
     glimpsed_s: Option<f64>,
     /// Approach poses that could not be driven to.
     avoid: Vec<[f64; 2]>,
+    /// The height above the floor of what the thing stands on, once measured from the side.
+    stands_on: Option<f32>,
 }
 
 impl Manip {
@@ -355,6 +363,7 @@ impl Manip {
             next_approach_s: 0.0,
             glimpsed_s: None,
             avoid: Vec::new(),
+            stands_on: None,
         }
     }
 
@@ -691,6 +700,17 @@ impl Sim {
         })
     }
 
+    /// The height map, with the surface around map point `at` as high as it was measured, and how far
+    /// the arm may be into it: the map alone may have that too high.
+    fn side_map(&self, at: [f64; 2]) -> (HeightMap, f32) {
+        let mut map = self.autonomy.height_map();
+        let Some(z) = self.manip.as_ref().unwrap().stands_on else {
+            return (map, MAP_HIGH_M);
+        };
+        map.level(at, LEVEL_R_M, z, LEVEL_M);
+        (map, 0.0)
+    }
+
     /// A base pose to take something from the side along `long`, that would still reach it `margin`
     /// further away.
     fn side_approach_along(
@@ -702,7 +722,7 @@ impl Sim {
         let at = [seen.x_m, seen.y_m];
         let support = self.support_m(at, seen.z_m);
         let z = (support - BASE_Z as f64) as f32 + side_height((seen.z_m - support) as f32);
-        let map = self.autonomy.height_map();
+        let (map, high) = self.side_map(at);
         let m = self.manip.as_ref().unwrap();
         let avoid = m.avoid.clone();
         let fits = move |pose: Pose2d| {
@@ -723,8 +743,10 @@ impl Sim {
             // Rather a little further away than with the arm close to a table's edge.
             if takes(SIDE_CLEAR_M) {
                 Some(0.0)
+            } else if takes(0.0) {
+                Some(SIDE_TIGHT_COST_M)
             } else {
-                takes(0.0).then_some(SIDE_TIGHT_COST_M)
+                (high > 0.0 && takes(-high)).then_some(SIDE_HOPE_COST_M)
             }
         };
         self.autonomy
@@ -1141,8 +1163,15 @@ impl Sim {
         let p = goal.inverse_transform_point(Vec3::new(target[0], target[1], 0.0));
         let support = self.support_m([target[0], target[1]], target[2]);
         let z = (support - BASE_Z as f64) as f32 + side_height((target[2] - support) as f32);
-        let map = self.autonomy.height_map();
-        takes_level([p.x as f32, p.y as f32], z, 0.0, -SIDE_ALLOW_M, &map, goal)
+        let (map, high) = self.side_map([target[0], target[1]]);
+        takes_level(
+            [p.x as f32, p.y as f32],
+            z,
+            0.0,
+            -SIDE_ALLOW_M - high,
+            &map,
+            goal,
+        )
     }
 
     /// Plans the approach again from here.
@@ -1294,12 +1323,12 @@ impl Sim {
         let z = (support - BASE_Z as f64) as f32 + side_height((target[2] - support) as f32);
         let (r, yaw) = from_turret([at[0], at[1]]);
         // The map may have filled in since this place was chosen.
-        let map = self.autonomy.height_map();
+        let (map, high) = self.side_map([target[0], target[1]]);
         let clear = takes_level(
             [at[0], at[1]],
             z,
             0.0,
-            -SIDE_ALLOW_M,
+            -SIDE_ALLOW_M - high,
             &map,
             self.autonomy.estimate,
         );
@@ -1327,11 +1356,14 @@ impl Sim {
             self.lose(item);
             return;
         };
+        self.manip.as_mut().unwrap().stands_on = Some(front.support + BASE_Z);
         if !front.fits() {
             // Along its long side it is narrower.
             let yaw = self.autonomy.estimate.yaw_rad;
             let m = self.manip.as_mut().unwrap();
             m.long = front.long.map(|a| yaw + a as f64);
+            self.perception
+                .measured(item, target[2].max((front.top + BASE_Z) as f64));
             self.avoid_here();
             if self.nudge(item, &front, toward, from) {
                 return;
@@ -1356,7 +1388,7 @@ impl Sim {
             return;
         };
         // It may be further away than it was thought to be.
-        let map = self.autonomy.height_map();
+        let (map, _) = self.side_map([target[0], target[1]]);
         if !steps_clear(&map, self.autonomy.estimate, &out, -SIDE_ALLOW_M) {
             self.avoid_here();
             self.retry("the arm cannot reach it from here");

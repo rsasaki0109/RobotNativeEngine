@@ -8,6 +8,8 @@
 //! Rigid motion with uniform scale only. View-dependent colour (spherical harmonics beyond the
 //! base colour) is dropped for actors, because the harmonics would have to be rotated with them.
 
+use std::sync::Arc;
+
 use glam::{Quat as GQuat, Vec3 as GVec3};
 use rne_math::Transform3;
 use wgpu_3dgs_viewer::Gaussian;
@@ -15,10 +17,11 @@ use wgpu_3dgs_viewer::Gaussian;
 /// Where hidden actors are parked in the background's frame: far below any scene.
 const HIDDEN_OFFSET_M: f32 = -1.0e5;
 
-/// An actor's Gaussians in its own frame, with view-dependent colour removed.
+/// An actor's Gaussians in its own frame, with view-dependent colour removed. Clones share
+/// them, so a crowd of one model costs its memory once.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SplatActorAsset {
-    gaussians: Vec<Gaussian>,
+    gaussians: Arc<[Gaussian]>,
 }
 
 impl SplatActorAsset {
@@ -28,7 +31,9 @@ impl SplatActorAsset {
         for gaussian in &mut gaussians {
             gaussian.sh = [GVec3::ZERO; 15];
         }
-        Self { gaussians }
+        Self {
+            gaussians: gaussians.into(),
+        }
     }
 
     /// Number of Gaussians.
@@ -41,6 +46,36 @@ impl SplatActorAsset {
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.gaussians.is_empty()
+    }
+
+    /// The actor with exactly `count` Gaussians: an even pick of them, widened to cover for
+    /// the rest, or all of them and transparent ones. For a coarse version to show far away,
+    /// and for models of different sizes to take turns in one actor.
+    #[must_use]
+    pub fn resampled(&self, count: usize) -> Self {
+        let len = self.gaussians.len();
+        if len == 0 || len == count {
+            return self.clone();
+        }
+        let gaussians = if count < len {
+            let widen = (len as f32 / count as f32).sqrt();
+            (0..count)
+                .map(|k| {
+                    let g = self.gaussians[k * len / count];
+                    Gaussian {
+                        scale: g.scale * widen,
+                        ..g
+                    }
+                })
+                .collect()
+        } else {
+            let mut clear = self.gaussians[0];
+            clear.color.w = 0;
+            let mut all = self.gaussians.to_vec();
+            all.resize(count, clear);
+            all.into()
+        };
+        Self { gaussians }
     }
 
     /// Actor-frame Gaussians.
@@ -161,6 +196,23 @@ mod tests {
             sh: [GVec3::splat(sh); 15],
             scale: GVec3::new(0.1, 0.2, 0.3),
         }
+    }
+
+    #[test]
+    fn resampling_thins_and_widens_or_pads_with_clear_ones() {
+        let asset = SplatActorAsset::new(
+            (0..8)
+                .map(|k| gaussian(GVec3::new(k as f32, 0.0, 0.0), 0.0))
+                .collect(),
+        );
+        let coarse = asset.resampled(2);
+        let at: Vec<f32> = coarse.gaussians().iter().map(|g| g.pos.x).collect();
+        assert_eq!(at, [0.0, 4.0]);
+        assert!((coarse.gaussians()[0].scale.x - 0.2).abs() < 1e-6);
+        let padded = asset.resampled(11);
+        assert_eq!(padded.len(), 11);
+        assert_eq!(padded.gaussians()[..8], *asset.gaussians());
+        assert!(padded.gaussians()[8..].iter().all(|g| g.color.w == 0));
     }
 
     #[test]

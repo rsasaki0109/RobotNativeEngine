@@ -4,7 +4,15 @@
 //! `ros2/visloc-ros2/gs/walker_splat_plys.py`: x forward, z up, feet at z = 0)
 //! for `RNE_WALKER_COUNT` walkers (default 4), scaled by `RNE_WALKER_SCALE`
 //! (default 1). Each walks back and forth along its own line across the
-//! route, cycling its gait phases with the distance walked.
+//! route, cycling its gait phases with the distance walked. A
+//! `DIR/walkers.json` may give the metres per cycle (`stride_m`, one number or
+//! one per model). Models with `walker_<i>_stand_<k>.ply` too (textured people
+//! with captured motion: `rocketbox_splat_plys.py`, same place) play those
+//! frames, `stand_hz` a second, where a scene has them stand.
+//!
+//! `RNE_WALKER_NEAR=N` is for many detailed models: only the `N` walkers
+//! nearest in front of the camera are drawn in full (up to 34,000 Gaussians),
+//! the others with 7,000 each, so that they fit in one GPU buffer.
 //!
 //! With `RNE_WALKER_MODE=ahead` they keep instead to the robot: walker `i`
 //! stays `AHEAD_M[i]` in front of it and crosses its view from side to side,
@@ -31,10 +39,12 @@
 //! facing along them, for the whole episode: people waiting or at a desk
 //! while a map is built, who are gone when the robot localizes in it.
 
+use std::fs;
 use std::path::{Path, PathBuf};
 
 use rne_math::{Quat, Transform3, Vec3};
 use rne_render_3dgs::{load_splat_actor, SplatActorAsset};
+use serde::Deserialize;
 
 /// Lines (RNE world x, z) the walkers pace, crossing the rounded-rectangle route.
 const LINES: &[([f64; 2], [f64; 2])] = &[
@@ -46,7 +56,8 @@ const LINES: &[([f64; 2], [f64; 2])] = &[
     ([-1.4, -5.6], [-1.4, -2.2]),
 ];
 const SPEEDS: &[f64] = &[0.8, 0.6, 0.7, 0.9, 0.75, 0.65];
-pub(crate) const STRIDE: f64 = 1.4;
+/// Metres per gait cycle where `walkers.json` does not say.
+const STRIDE: f64 = 1.4;
 /// `ahead` mode: distance in front of the robot, sideways amplitude and
 /// period of each walker's crossing, in metres and seconds.
 const AHEAD_M: &[f64] = &[0.8, 1.2, 1.6, 2.0, 1.0, 1.4];
@@ -54,7 +65,19 @@ const SWAY_M: &[f64] = &[0.6, 0.8, 1.0, 1.2, 0.7, 0.9];
 const SWAY_PERIOD_S: &[f64] = &[5.0, 6.0, 7.0, 8.0, 5.5, 6.5];
 
 pub(crate) struct Walkers {
+    /// Per walker: its gait phases, then its standing frames (`stands`).
     pub(crate) phases: Vec<Vec<SplatActorAsset>>,
+    /// Per walker: how many of `phases` are standing frames; 0 for models
+    /// without any, which stand in a gait phase.
+    pub(crate) stands: Vec<usize>,
+    /// Per walker: metres travelled per gait cycle.
+    pub(crate) strides: Vec<f64>,
+    /// `RNE_WALKER_NEAR`: how many walkers are drawn in full, and the coarse
+    /// frames of the others (as `phases`; empty when all are drawn in full).
+    near: usize,
+    coarse: Vec<Vec<SplatActorAsset>>,
+    /// Standing frames shown per second.
+    stand_hz: f64,
     pub(crate) scale: f64,
     /// `RNE_WALKER_MODE=ahead`: keep in front of the robot.
     pub(crate) ahead: bool,
@@ -72,7 +95,6 @@ pub(crate) struct Walkers {
     pub(crate) route_mode: bool,
     route: Vec<[f64; 2]>,
     striders: Vec<Option<Strider>>,
-    shown: Vec<usize>,
     /// `ahead` mode, per walker: last position (x, z), heading (unit x, z)
     /// and distance covered.
     track: Vec<Option<AheadTrack>>,
@@ -161,18 +183,56 @@ impl Walkers {
             .take_while(|k| dir.join(format!("walker_{k}_phase_0.ply")).exists())
             .count()
             .max(1);
-        let phases = (0..count)
-            .map(|i| load_phases(&dir, i % models))
+        let near: usize = std::env::var("RNE_WALKER_NEAR")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(0)
+            .min(count);
+        // Walkers of one model share its Gaussians.
+        let loaded = (0..models.min(count))
+            .map(|i| {
+                let mut frames = load_frames(&dir, i, "phase");
+                let gait = frames.len();
+                frames.extend(load_frames(&dir, i, "stand"));
+                let mut coarse = Vec::new();
+                if near > 0 {
+                    coarse = frames.iter().map(|f| f.resampled(COARSE_SPLATS)).collect();
+                    for frame in &mut frames {
+                        *frame = frame.resampled(FULL_SPLATS);
+                    }
+                }
+                (frames, gait, coarse)
+            })
             .collect::<Vec<_>>();
+        let phases = (0..count)
+            .map(|i| loaded[i % models].0.clone())
+            .collect::<Vec<_>>();
+        let coarse = if near > 0 {
+            (0..count).map(|i| loaded[i % models].2.clone()).collect()
+        } else {
+            Vec::new()
+        };
+        let stands = (0..count)
+            .map(|i| loaded[i % models].0.len() - loaded[i % models].1)
+            .collect();
+        let manifest = fs::read_to_string(dir.join("walkers.json"))
+            .ok()
+            .and_then(|text| serde_json::from_str::<Manifest>(&text).ok())
+            .unwrap_or_default();
+        let strides = (0..count).map(|i| manifest.stride(i % models)).collect();
         println!(
             "walkers: {count} x {} phases, scale {scale}",
             phases.first().map_or(0, Vec::len)
         );
         let mode = std::env::var("RNE_WALKER_MODE").unwrap_or_default();
         Some(Self {
-            shown: vec![0; count],
             track: vec![None; count],
             phases,
+            stands,
+            strides,
+            near,
+            coarse,
+            stand_hz: manifest.stand_hz.unwrap_or(STAND_HZ),
             scale,
             ahead: mode == "ahead",
             still: mode == "still",
@@ -196,9 +256,57 @@ impl Walkers {
         })
     }
 
-    /// The first phase of each walker, the actors to load.
+    /// The actors to load: one per walker, then one per walker drawn in full
+    /// if not all are.
     pub(crate) fn actors(&self) -> Vec<SplatActorAsset> {
-        self.phases.iter().map(|p| p[0].clone()).collect()
+        let own = if self.near > 0 {
+            &self.coarse
+        } else {
+            &self.phases
+        };
+        let full = (0..self.near).map(|i| self.phases[i][0].clone());
+        own.iter().map(|p| p[0].clone()).chain(full).collect()
+    }
+
+    /// Which actor shows each of `shown` (walker, pose, frame) to a camera at
+    /// `eye` (x, z) looking along `ahead`, and with which Gaussians.
+    pub(crate) fn draw(
+        &self,
+        shown: &[(usize, Transform3, usize)],
+        eye: (f64, f64),
+        ahead: (f64, f64),
+    ) -> Vec<(usize, Transform3, SplatActorAsset)> {
+        if self.near == 0 {
+            return shown
+                .iter()
+                .map(|&(i, pose, frame)| (i, pose, self.phases[i][frame].clone()))
+                .collect();
+        }
+        let mut order: Vec<(f64, usize)> = shown
+            .iter()
+            .enumerate()
+            .map(|(k, (_, pose, _))| {
+                let (dx, dz) = (pose.translation.x - eye.0, pose.translation.z - eye.1);
+                let away = dx.hypot(dz);
+                // Whoever is behind the camera cannot be seen.
+                let behind = dx * ahead.0 + dz * ahead.1 < -0.5 * self.scale;
+                (if behind { f64::INFINITY } else { away }, k)
+            })
+            .collect();
+        order.sort_by(|a, b| a.0.total_cmp(&b.0));
+        order
+            .iter()
+            .enumerate()
+            .map(|(rank, &(_, k))| {
+                let (i, pose, frame) = shown[k];
+                if rank < self.near {
+                    let full = self.phases.len() + rank;
+                    (full, pose, self.phases[i][frame].clone())
+                } else {
+                    (i, pose, self.coarse[i][frame].clone())
+                }
+            })
+            .collect()
     }
 
     /// Walker `i` at time `t_s`: its pose (RNE world, y up) and gait phase.
@@ -223,8 +331,9 @@ impl Walkers {
             rotation: (Quat::from_rotation_y(yaw) * z_up_to_y_up).normalize(),
             scale: Vec3::splat(self.scale),
         };
-        let phases = self.phases[i].len();
-        let phase = ((walked / (STRIDE * self.scale)) * phases as f64).floor() as usize % phases;
+        let phases = self.gait_phases(i);
+        let phase =
+            ((walked / (self.strides[i] * self.scale)) * phases as f64).floor() as usize % phases;
         (pose, phase)
     }
 
@@ -293,8 +402,9 @@ impl Walkers {
             rotation: (Quat::from_rotation_y(yaw) * z_up_to_y_up).normalize(),
             scale: Vec3::splat(s),
         };
-        let phases = self.phases[i].len();
-        let phase = ((track.walked / (STRIDE * s)) * phases as f64).floor() as usize % phases;
+        let phases = self.gait_phases(i);
+        let phase =
+            ((track.walked / (self.strides[i] * s)) * phases as f64).floor() as usize % phases;
         (pose, phase)
     }
 
@@ -383,8 +493,9 @@ impl Walkers {
             rotation: (Quat::from_rotation_y(yaw) * z_up_to_y_up).normalize(),
             scale: Vec3::splat(s),
         };
-        let phases = self.phases[i].len();
-        let phase = ((walker.walked / (STRIDE * s)) * phases as f64).floor() as usize % phases;
+        let phases = self.gait_phases(i);
+        let phase =
+            ((walker.walked / (self.strides[i] * s)) * phases as f64).floor() as usize % phases;
         (pose, phase)
     }
 
@@ -519,22 +630,67 @@ impl Walkers {
             rotation: (Quat::from_rotation_y(yaw) * z_up_to_y_up).normalize(),
             scale: Vec3::splat(s),
         };
-        let phases = self.phases[i].len();
-        let phase = ((w.walked / (STRIDE * s)) * phases as f64).floor() as usize % phases;
+        let phases = self.gait_phases(i);
+        let phase = ((w.walked / (self.strides[i] * s)) * phases as f64).floor() as usize % phases;
         (pose, phase)
     }
 
-    /// Whether walker `i` must swap to `phase`; records it.
-    pub(crate) fn swap(&mut self, i: usize, phase: usize) -> bool {
-        let changed = self.shown[i] != phase;
-        self.shown[i] = phase;
-        changed
+    /// How many gait phases walker `i` has.
+    pub(crate) fn gait_phases(&self, i: usize) -> usize {
+        self.phases[i].len() - self.stands[i]
+    }
+
+    /// The frame of standing walker `i` at `t_s`, if its model has any: played
+    /// back and forth, from a different moment for each walker.
+    pub(crate) fn standing_frame(&self, i: usize, t_s: f64) -> Option<usize> {
+        let n = self.stands[i];
+        if n == 0 {
+            return None;
+        }
+        let turn = (2 * n - 2).max(1);
+        let k = ((t_s * self.stand_hz) as usize + i * 7) % turn;
+        Some(self.gait_phases(i) + if k < n { k } else { turn - k })
     }
 }
 
-fn load_phases(dir: &Path, i: usize) -> Vec<SplatActorAsset> {
+/// `RNE_WALKER_NEAR`: Gaussians of a walker drawn in full, and of the others.
+const FULL_SPLATS: usize = 34_000;
+const COARSE_SPLATS: usize = 7_000;
+
+/// Standing frames per second where `walkers.json` does not say.
+const STAND_HZ: f64 = 8.0;
+
+/// What `walkers.json`, beside the models, says of their motion.
+#[derive(Debug, Default, Deserialize)]
+struct Manifest {
+    /// Metres per gait cycle: one for all models, or one each.
+    stride_m: Option<Strides>,
+    stand_hz: Option<f64>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(untagged)]
+enum Strides {
+    All(f64),
+    Each(Vec<f64>),
+}
+
+impl Manifest {
+    fn stride(&self, model: usize) -> f64 {
+        match &self.stride_m {
+            Some(Strides::All(m)) => Some(*m),
+            Some(Strides::Each(m)) => m.get(model).copied(),
+            None => None,
+        }
+        .filter(|m| *m > 0.0)
+        .unwrap_or(STRIDE)
+    }
+}
+
+/// Model `i`'s frames of one `kind`, "phase" (gait) or "stand".
+fn load_frames(dir: &Path, i: usize, kind: &str) -> Vec<SplatActorAsset> {
     (0..)
-        .map(|k| dir.join(format!("walker_{i}_phase_{k}.ply")))
+        .map(|k| dir.join(format!("walker_{i}_{kind}_{k}.ply")))
         .take_while(|p| p.exists())
         .map(|p| load_splat_actor(&p).expect("walker phase"))
         .collect()
@@ -547,10 +703,14 @@ mod tests {
     fn walkers(count: usize, phases: usize, scale: f64) -> Walkers {
         Walkers {
             phases: vec![vec![SplatActorAsset::new(Vec::new()); phases]; count],
+            stands: vec![0; count],
+            strides: vec![STRIDE; count],
+            stand_hz: STAND_HZ,
+            near: 0,
+            coarse: Vec::new(),
             scale,
             ahead: false,
             still: false,
-            shown: vec![0; count],
             track: vec![None; count],
             crowd: false,
             crowd_state: vec![None; count],
@@ -560,6 +720,59 @@ mod tests {
             route: Vec::new(),
             striders: vec![None; count],
         }
+    }
+
+    #[test]
+    fn the_nearest_walkers_in_view_are_drawn_in_full() {
+        let mut w = walkers(4, 12, 1.0);
+        let at = |x: f64| Transform3 {
+            translation: Vec3::new(x, 0.0, 0.0),
+            ..Transform3::IDENTITY
+        };
+        let shown = [
+            (0, at(5.0), 0),
+            (1, at(-1.0), 0),
+            (2, at(2.0), 0),
+            (3, at(3.0), 0),
+        ];
+        let actors = |w: &Walkers| -> Vec<usize> {
+            let drawn = w.draw(&shown, (0.0, 0.0), (1.0, 0.0));
+            drawn.iter().map(|d| d.0).collect()
+        };
+        assert_eq!(actors(&w), [0, 1, 2, 3]);
+        w.near = 2;
+        w.coarse = w.phases.clone();
+        assert_eq!(w.actors().len(), 6);
+        let drawn = w.draw(&shown, (0.0, 0.0), (1.0, 0.0));
+        assert_eq!((drawn[0].0, drawn[0].1.translation.x), (4, 2.0));
+        assert_eq!((drawn[1].0, drawn[1].1.translation.x), (5, 3.0));
+        // The one behind the camera comes last.
+        assert_eq!(actors(&w)[2..], [0, 1]);
+    }
+
+    #[test]
+    fn standing_frames_follow_the_gait_and_play_back_and_forth() {
+        let mut w = walkers(2, 16, 1.0);
+        assert_eq!(w.standing_frame(0, 1.0), None);
+        w.stands = vec![4; 2];
+        assert_eq!(w.gait_phases(0), 12);
+        let shown: Vec<_> = (0..7)
+            .map(|k| {
+                w.standing_frame(0, (f64::from(k) + 0.5) / STAND_HZ)
+                    .unwrap()
+            })
+            .collect();
+        assert_eq!(shown, [12, 13, 14, 15, 14, 13, 12]);
+        assert_ne!(w.standing_frame(1, 0.0), w.standing_frame(0, 0.0));
+    }
+
+    #[test]
+    fn the_stride_is_one_for_all_or_one_per_model() {
+        let read = |text: &str| serde_json::from_str::<Manifest>(text).unwrap();
+        assert_eq!(read(r#"{"stride_m": 1.3, "phases": 12}"#).stride(5), 1.3);
+        let each = read(r#"{"stride_m": [1.5, 1.6]}"#);
+        assert_eq!((each.stride(1), each.stride(2)), (1.6, STRIDE));
+        assert_eq!(Manifest::default().stride(0), STRIDE);
     }
 
     #[test]
@@ -765,14 +978,5 @@ mod tests {
         let (p1, p2) = (w.state(0, t).0.translation, big.state(0, t).0.translation);
         let (a, _) = LINES[0];
         assert!(((p2.x - a[0]) - 2.0 * (p1.x - a[0])).abs() < 1e-9);
-    }
-
-    #[test]
-    fn a_phase_swap_is_reported_once() {
-        let mut w = walkers(2, 12, 1.0);
-        assert!(!w.swap(0, 0));
-        assert!(w.swap(0, 3));
-        assert!(!w.swap(0, 3));
-        assert!(!w.swap(1, 0));
     }
 }

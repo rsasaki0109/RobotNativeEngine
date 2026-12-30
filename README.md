@@ -2,7 +2,7 @@
   <a href="docs/media/rne-montage.mp4">
     <picture>
       <source media="(prefers-reduced-motion: reduce)" srcset="docs/media/rne-montage.png">
-      <img src="docs/media/rne-montage.webp" alt="Montage of RNE demos: a wall of twelve simulations running at once around the title, then quick cuts of cars racing upside down through a loop above a city, a Unitree G1 leaping over a parkour course and vaulting a wall on its hands, drones racing around swinging balls, a G1 backflip, a G1 and a Go2 opening the way for each other, a Go2 turning a door knob, manipulation, LiDAR and visual SLAM, a G1 recovering from a kick, warehouse robots and GNSS ray tracing" width="900">
+      <img src="docs/media/rne-montage.webp" alt="Montage of RNE demos: a wall of twelve simulations running at once around the title, then quick cuts of cars racing upside down through a loop above a city, a Unitree G1 leaping over a parkour course and vaulting a wall on its hands, a racing drone hitting a turning bar and falling, a car knocking a sliding block off its mount, a G1 backflip, a G1 and a Go2 opening the way for each other, a Go2 turning a door knob, manipulation, LiDAR and visual SLAM, a G1 recovering from a kick, warehouse robots and GNSS ray tracing" width="900">
     </picture>
   </a>
   <br>
@@ -112,7 +112,7 @@ camera state. The gates and regeneration commands are in
         <img src="docs/media/showcase-factory.gif" alt="Unitree G1 humanoid at a belt conveyor, lowering its right hand onto each part the belt stops in front of it, with a lamp stack turning green as each part is touched" width="460">
       </picture>
       <br><b>A humanoid on a moving line</b><br>
-      <sub>Friction carries loose parts down a belt. The G1 rests its hand on each one, and the lamp turns green only on contact. The robot's links have placeholder masses and its joints one torque limit, not the real G1's. <a href="docs/media/showcase-factory.json">metadata</a> · <a href="examples/90_showcase_captures/factory.rs">source</a></sub>
+      <sub>Friction carries loose parts down a belt. The G1 rests its hand on each one, and the lamp turns green only on contact. It has the real G1's 34 kg and torque limits, and balances on its feet under whole-body control. <a href="docs/media/showcase-factory.json">metadata</a> · <a href="examples/90_showcase_captures/factory.rs">source</a></sub>
     </td>
     <td width="50%" align="center">
       <picture>

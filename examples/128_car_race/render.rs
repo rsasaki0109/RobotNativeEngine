@@ -2,11 +2,12 @@
 //! cars built from their parts at their simulated poses, and a camera that
 //! follows the closest battle.
 //!
-//! The cut is the start and a window around every completed pass; each frame
+//! The cut is the start and a window around every pass and every hard knock; each frame
 //! is the recorded state at that moment, nothing interpolated.
 
+use crate::crash::{tyre_rows, CONCRETE_X_M, CONCRETE_Z_M};
 use crate::track::{RacingLine, Track, WIDTH_M};
-use crate::{CarPose, Entry, Moment};
+use crate::{CarPose, Entry, Knock, Moment};
 use rne_math::{Quat, Transform3 as MathTransform, Vec3};
 use rne_render::{
     Camera, EnvironmentLighting, EnvironmentMap, ImageFrame, MeshRenderCache, PbrMaterial,
@@ -22,6 +23,9 @@ const WIDTH: u32 = 720;
 const HEIGHT: u32 = 405;
 /// Seconds of race shown around each pass, before and after it completes.
 const PASS_WINDOW_S: (f64, f64) = (3.2, 0.8);
+/// A knock harder than this is shown, with this much before and after it.
+const HARD_M_S: f64 = 5.0;
+const KNOCK_WINDOW_S: (f64, f64) = (1.4, 3.6);
 /// Seconds of the start shown.
 const START_S: f64 = 5.0;
 /// Props are drawn only within this distance of the camera's focus.
@@ -31,7 +35,7 @@ pub(crate) fn render_race(
     track: &Track,
     _line: &RacingLine,
     moments: &[Moment],
-    passes: &[(f64, usize, usize)],
+    (passes, knocks): (&[(f64, usize, usize)], &[Knock]),
     entries: &[Entry],
     frames_dir: &Path,
     gif_path: &Path,
@@ -46,7 +50,7 @@ pub(crate) fn render_race(
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets/props/polyhaven_racing");
     let circuit = Circuit::build(track);
 
-    let selected = cut(moments, passes, track);
+    let selected = cut(moments, passes, knocks, track);
     // `--still N` renders frame N alone, for looking at the models.
     let still: Option<usize> = std::env::args()
         .skip_while(|argument| argument != "--still")
@@ -86,7 +90,9 @@ pub(crate) fn render_race(
         .arg(script)
         .arg(frames_dir)
         .arg(gif_path)
-        .args(["--fps", "12", "--colors", "112"])
+        .args(["--fps", "12.5", "--colors", "112"])
+        // The green and the blue car are too small for the palette to find.
+        .args(["--keep", "0f694b", "2d7d69", "197355", "194191", "23377d"])
         .status()?;
     if !status.success() {
         return Err(std::io::Error::other("encode_gif.py failed"));
@@ -101,6 +107,7 @@ struct Shot {
     focus: (f64, f64),
     /// Direction the cars travel through the shot, as an angle in (x, z).
     heading: f64,
+    distance_m: f64,
 }
 
 impl Shot {
@@ -111,6 +118,14 @@ impl Shot {
         Self {
             focus: (x0, z0),
             heading: (z1 - z0).atan2(x1 - x0),
+            distance_m: 18.0,
+        }
+    }
+
+    fn close(track: &Track, index: usize) -> Self {
+        Self {
+            distance_m: 13.0,
+            ..Self::at(track, index)
         }
     }
 
@@ -123,7 +138,7 @@ impl Shot {
             focus: Vec3::new(self.focus.0, 1.0, self.focus.1),
             yaw_rad: self.heading.cos().atan2(self.heading.sin()) + 0.75,
             pitch_rad: 1.2,
-            distance_m: 18.0,
+            distance_m: self.distance_m,
         }
     }
 }
@@ -139,16 +154,21 @@ const POST_SPACING: usize = 40;
 fn cut<'a>(
     moments: &'a [Moment],
     passes: &[(f64, usize, usize)],
+    knocks: &[Knock],
     track: &Track,
 ) -> Vec<(&'a Moment, Shot)> {
     let n = track.len();
     let mut frames = Vec::new();
-    let mut film = |window: (f64, f64), cars: &dyn Fn(&Moment) -> Vec<usize>| {
+    let mut film = |window: (f64, f64), at: Option<usize>, cars: &dyn Fn(&Moment) -> Vec<usize>| {
         let mut post: Option<usize> = None;
         for moment in moments
             .iter()
             .filter(|moment| (window.0..=window.1).contains(&moment.time_s))
         {
+            if let Some(index) = at {
+                frames.push((moment, Shot::close(track, index)));
+                continue;
+            }
             let followed = cars(moment);
             let middle = followed
                 .iter()
@@ -168,7 +188,7 @@ fn cut<'a>(
             frames.push((moment, Shot::at(track, post.expect("post"))));
         }
     };
-    film((0.0, START_S), &|moment| {
+    film((0.0, START_S), None, &|moment| {
         // The leading pair at the start.
         let mut order: Vec<usize> = (0..moment.cars.len()).collect();
         order.sort_by(|a, b| {
@@ -178,12 +198,39 @@ fn cut<'a>(
         });
         order.into_iter().take(2).collect()
     });
-    for (time_s, passer, passed) in passes {
-        let window = (
-            (time_s - PASS_WINDOW_S.0).max(START_S + 0.05),
-            time_s + PASS_WINDOW_S.1,
-        );
-        film(window, &|_| vec![*passer, *passed]);
+    // Hard knocks, each from beside the spot where it happens.
+    let (before, after) = KNOCK_WINDOW_S;
+    let hard: Vec<&Knock> = knocks
+        .iter()
+        .filter(|knock| knock.closing_m_s > HARD_M_S)
+        .collect();
+    let mut events: Vec<(f64, f64, Option<usize>, Vec<usize>)> = hard
+        .iter()
+        .enumerate()
+        .filter_map(|(k, knock)| {
+            let next_s = hard.get(k + 1).map_or(f64::INFINITY, |n| n.time_s - before);
+            let moment = moments.iter().find(|m| m.time_s >= knock.time_s)?;
+            let spot = moment.cars[knock.car].transform.translation;
+            let (index, _) = track.project(spot.x, spot.z, 0, n / 2);
+            let window = (knock.time_s - before, next_s.min(knock.time_s + after));
+            Some((window.0, window.1, Some(index), vec![knock.car]))
+        })
+        .collect();
+    // Passes, but for those that a knock is shown instead of.
+    let knocked = events.clone();
+    let (before, after) = PASS_WINDOW_S;
+    events.extend(passes.iter().filter_map(|(time_s, passer, passed)| {
+        let (from_s, to_s) = (time_s - before, time_s + after);
+        let hidden = knocked
+            .iter()
+            .any(|knock| from_s < knock.1 && knock.0 < to_s);
+        (!hidden).then(|| (from_s, to_s, None, vec![*passer, *passed]))
+    }));
+    events.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut shown_s = START_S;
+    for (from_s, to_s, at, cars) in events {
+        film((from_s.max(shown_s + 0.01), to_s), at, &|_| cars.clone());
+        shown_s = shown_s.max(to_s);
     }
     frames
 }
@@ -825,36 +872,30 @@ fn grandstand() -> Vec<RenderSceneItem> {
 /// Scanned tyre walls on the outside of the tight corners and concrete
 /// barriers along the inside of the main straight.
 fn barriers(track: &Track) -> Vec<(&'static str, Vec3, Quat)> {
-    let n = track.len();
     let mut props = Vec::new();
     let tyre_lying = Quat::from_rotation_x(std::f64::consts::FRAC_PI_2);
-    let mut last = None;
-    for i in 0..n {
-        let kappa = track.curvature[i];
-        if kappa.abs() < 1.0 / 45.0 {
-            continue;
-        }
-        // Outside of the corner, beyond the kerb and a strip of grass.
-        let side = -kappa.signum() * (0.5 * WIDTH_M + 7.0);
-        let (x, z) = track.at(i, side);
-        if last.is_some_and(|(lx, lz): (f64, f64)| (x - lx).hypot(z - lz) < 0.62) {
-            continue;
-        }
-        last = Some((x, z));
-        for layer in 0..2 {
-            props.push((
-                "old_tyre/old_tyre_1k.gltf",
-                Vec3::new(x, 0.083 + 0.166 * f64::from(layer), z),
-                tyre_lying,
-            ));
+    for row in tyre_rows(track) {
+        let mut last: Option<Vec3> = None;
+        for spot in row {
+            if last.is_some_and(|last| (spot - last).length() < 0.62) {
+                continue;
+            }
+            last = Some(spot);
+            for layer in 0..2 {
+                props.push((
+                    "old_tyre/old_tyre_1k.gltf",
+                    spot + Vec3::Y * (0.083 + 0.166 * f64::from(layer)),
+                    tyre_lying,
+                ));
+            }
         }
     }
     // Concrete barriers on the infield side of the main straight.
-    let mut x = -140.0;
-    while x < 140.0 {
+    let mut x = -CONCRETE_X_M;
+    while x < CONCRETE_X_M {
         props.push((
             "concrete_road_barrier/concrete_road_barrier_1k.gltf",
-            Vec3::new(x, 0.0, 8.6),
+            Vec3::new(x, 0.0, CONCRETE_Z_M),
             Quat::IDENTITY,
         ));
         x += 1.55;
@@ -1154,7 +1195,7 @@ fn push_wheels(
             let track_half = 0.8 + 0.5 * width;
             let hub = at(x, RADIUS, side * track_half);
             let steer = if steered {
-                Quat::from_rotation_y(-car.steering_rad)
+                Quat::from_rotation_y(car.steering_rad)
             } else {
                 Quat::IDENTITY
             };

@@ -16,6 +16,8 @@ pub(crate) const GATES: [(f64, f64, f64); 8] = [
 ];
 /// Side of the square gate opening, in meters.
 pub(crate) const GATE_OPENING_M: f64 = 2.4;
+/// Half the width of the padded bars around it.
+pub(crate) const GATE_BAR_M: f64 = 0.09;
 /// Spacing of the path samples.
 pub(crate) const STEP_M: f64 = 0.1;
 
@@ -91,6 +93,16 @@ impl Course {
         }
     }
 
+    /// The middle of a gate.
+    pub(crate) fn gate(&self, gate: usize) -> Vec3 {
+        GATES[gate].into()
+    }
+
+    /// The level direction along a gate's upper and lower bars, to the left.
+    pub(crate) fn gate_aside(&self, gate: usize) -> Vec3 {
+        self.left[self.gate_index[gate]]
+    }
+
     pub(crate) fn len(&self) -> usize {
         self.points.len()
     }
@@ -103,6 +115,13 @@ impl Course {
     pub(crate) fn at(&self, index: usize, lane: (f64, f64)) -> Vec3 {
         let i = index % self.len();
         self.points[i] + self.left[i] * lane.0 + self.up[i] * lane.1
+    }
+
+    /// How the path's direction turns per meter there.
+    pub(crate) fn bend(&self, index: usize) -> Vec3 {
+        let n = self.len();
+        let (from, to) = ((index + n - 10) % n, (index + 10) % n);
+        (self.tangent[to] - self.tangent[from]) / (20.0 * STEP_M)
     }
 
     /// Nearest sample to `position` within `window` samples of `hint`.
@@ -119,39 +138,48 @@ impl Course {
     }
 
     /// The fastest speed at each sample for a drone that can turn at
-    /// `lateral_m_s2` towards a direction and speed up or slow down at `longitudinal_m_s2`.
+    /// `lateral_m_s2` towards a direction and speed up or slow down at
+    /// `longitudinal_m_s2`, of which `air_m_s2` takes its share at a speed.
     pub(crate) fn speed_profile(
         &self,
         lateral_m_s2: impl Fn(Vec3) -> f64,
         longitudinal_m_s2: f64,
-        top_m_s: f64,
+        air_m_s2: impl Fn(f64) -> f64,
     ) -> Vec<f64> {
         let n = self.len();
         let lateral_m_s2: Vec<f64> = self.inside.iter().map(|to| lateral_m_s2(*to)).collect();
-        let mut speed: Vec<f64> = self
-            .curvature
-            .iter()
-            .zip(&lateral_m_s2)
-            .map(|(kappa, lateral)| (lateral / kappa.max(1e-6)).sqrt().min(top_m_s))
+        let used = |v: f64, i: usize| {
+            (v * v * self.curvature[i] / lateral_m_s2[i]).hypot(air_m_s2(v) / longitudinal_m_s2)
+        };
+        // Where turning and the air take all it has.
+        let mut speed: Vec<f64> = (0..n)
+            .map(|i| {
+                let (mut low, mut high) = (0.0, 100.0);
+                for _ in 0..30 {
+                    let middle = 0.5 * (low + high);
+                    if used(middle, i) < 1.0 {
+                        low = middle;
+                    } else {
+                        high = middle;
+                    }
+                }
+                low
+            })
             .collect();
         let remaining = |v: f64, i: usize| {
-            let used = (v * v * self.curvature[i] / lateral_m_s2[i]).min(1.0);
-            (1.0 - used * used).max(0.0).sqrt()
+            let turning = (v * v * self.curvature[i] / lateral_m_s2[i]).min(1.0);
+            longitudinal_m_s2 * (1.0 - turning * turning).max(0.0).sqrt()
         };
         for _ in 0..2 {
             for k in 0..n {
                 let (i, j) = (k, (k + 1) % n);
-                let reach = (speed[i].powi(2)
-                    + 2.0 * longitudinal_m_s2 * remaining(speed[i], i) * STEP_M)
-                    .sqrt();
-                speed[j] = speed[j].min(reach);
+                let gain = (remaining(speed[i], i) - air_m_s2(speed[i])).max(0.0);
+                speed[j] = speed[j].min((speed[i].powi(2) + 2.0 * gain * STEP_M).sqrt());
             }
             for k in (0..n).rev() {
                 let (i, j) = (k, (k + 1) % n);
-                let reach = (speed[j].powi(2)
-                    + 2.0 * longitudinal_m_s2 * remaining(speed[j], j) * STEP_M)
-                    .sqrt();
-                speed[i] = speed[i].min(reach);
+                let loss = remaining(speed[j], j) + air_m_s2(speed[j]);
+                speed[i] = speed[i].min((speed[j].powi(2) + 2.0 * loss * STEP_M).sqrt());
             }
         }
         speed
