@@ -40,6 +40,8 @@ const MOST_KNOWN_M2_S2: f64 = 20.0;
 const REST_S: f64 = 0.1;
 const RESTS_RAD_S: f64 = 0.5;
 const RESTS_M_S2: f64 = 1.5;
+/// Its speed runs off evenly, and as much more for each time it turns so fast, in rad/s.
+const RUNS_OFF_RAD_S: f64 = 1.0;
 /// Its place is off by about this share of the way it took back then, and by so much at least and at
 /// most, in metres.
 const OFF_SHARE: f64 = 0.2;
@@ -86,8 +88,8 @@ pub struct Odometry {
     rest: (Vec3, Vec3, f64),
     /// The pull before that, in m/s².
     pulled: Vec3,
-    /// How long it has not lain still, in seconds.
-    since_rest_s: f64,
+    /// How far its speed may have run off since it last lay still, and that added up over time.
+    runs_off: [f64; 2],
     /// Of the body, in rad/s, in the level frame.
     turning_rad_s: Vec3,
     started: bool,
@@ -110,7 +112,7 @@ impl Odometry {
             taken_back_m: 0.0,
             rest: Default::default(),
             pulled: Vec3::ZERO,
-            since_rest_s: 0.0,
+            runs_off: [0.0; 2],
             turning_rad_s: Vec3::ZERO,
             started: false,
             stood_s: [LANDING_S; 4],
@@ -262,7 +264,8 @@ impl Odometry {
         self.velocity_m_s += speeds_up * DT_S;
         self.position_m.x += self.velocity_m_s.x * DT_S;
         self.position_m.y += self.velocity_m_s.y * DT_S;
-        self.since_rest_s += DT_S;
+        self.runs_off[0] += (1.0 + gyro_rad_s.length() / RUNS_OFF_RAD_S) * DT_S;
+        self.runs_off[1] += self.runs_off[0] * DT_S;
         let (turning, pull, time_s) = &mut self.rest;
         *turning += gyro_rad_s * DT_S;
         *pull += imu.accel_m_s2 * DT_S;
@@ -280,16 +283,23 @@ impl Odometry {
         {
             return;
         }
-        // It lies still: what speed is left came in evenly since it last did, and it leans as it is pulled.
-        let back = self.velocity_m_s * (self.since_rest_s / 2.0);
-        self.position_m.x -= back.x;
-        self.position_m.y -= back.y;
-        self.taken_back_m += back.x.hypot(back.y);
-        self.velocity_m_s = Vec3::ZERO;
-        self.since_rest_s = 0.0;
+        // It lies still, and leans as it is pulled.
+        self.comes_to_rest();
         let up = (self.attitude * pull).normalize();
         let lean = Vec3::new(up.y, -up.x, 0.0) * LEANS;
         self.attitude = (Quat::from_scaled_axis(lean) * self.attitude).normalize();
+    }
+
+    /// It has no speed now: what is left of it ran off since it last had none, and took it along.
+    fn comes_to_rest(&mut self) {
+        let [now, over_time] = std::mem::take(&mut self.runs_off);
+        if now > 0.0 {
+            let back = self.velocity_m_s * (over_time / now);
+            self.position_m.x -= back.x;
+            self.position_m.y -= back.y;
+            self.taken_back_m += back.x.hypot(back.y);
+        }
+        self.velocity_m_s = Vec3::ZERO;
     }
 
     /// It is turned from one attitude to another at once, as it is thrown down: the gyro feels that.
@@ -314,12 +324,12 @@ impl Odometry {
         let ahead = attitude * Vec3::X;
         let turn = self.pose().yaw_rad - ahead.y.atan2(ahead.x);
         self.attitude = Quat::from_rotation_z(turn) * attitude;
-        self.velocity_m_s = Vec3::ZERO;
+        // It may have struggled up without ever lying still.
+        self.comes_to_rest();
         self.turning_rad_s = Vec3::ZERO;
         self.stood_s = [LANDING_S; 4];
         self.stance = Stance::default();
         self.rest = Default::default();
-        self.since_rest_s = 0.0;
     }
 
     /// What the gyro reads without its bias.
@@ -457,5 +467,28 @@ mod tests {
         assert!((OFF_M[0]..0.3).contains(&off_m), "{off_m}");
         odometry.is_found();
         assert_eq!(odometry.slid_off_m(), OFF_M[0]);
+    }
+
+    #[test]
+    fn struggling_up_without_a_rest_takes_it_nowhere() {
+        let (go2, frame, mut imu) = standing();
+        let mut odometry = Odometry::new(&go2, frame.q);
+        odometry.step(&go2, &frame, &imu);
+        let start = odometry.position_m;
+        // For 6 s it rolls about where it is, and the accelerometer is off by a little.
+        for step in 0..3000 {
+            let rolls = if step / 250 % 2 == 0 { 2.0 } else { -2.0 };
+            imu.gyro_rad_s = Vec3::new(rolls, 0.0, 0.0);
+            let pull = odometry.attitude.conjugate() * Vec3::Z * GRAVITY_M_S2;
+            imu.accel_m_s2 = pull + odometry.attitude.conjugate() * Vec3::X * 0.5;
+            odometry.tumble(&imu);
+        }
+        let off_m = (odometry.position_m - start).x;
+        assert!(off_m > 5.0, "{off_m}");
+        odometry.stand(Quat::IDENTITY);
+        let off_m = (odometry.position_m - start).x;
+        assert!(off_m.abs() < 0.2, "{off_m}");
+        // It knows that it may be off.
+        assert_eq!(odometry.slid_off_m(), OFF_M[1]);
     }
 }
