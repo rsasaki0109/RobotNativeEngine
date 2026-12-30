@@ -1079,7 +1079,9 @@ mod tests {
     use rne_ai::{DiffDriveAction, DiffDriveEpisode, DiffDriveEpisodeConfig, Episode};
     use rne_sensor::ImuState;
 
-    use super::{base_imu, parse_route, people_mask, IMU_UPDATE_RATE_HZ};
+    use super::{
+        base_imu, parse_overview, parse_route, people_mask, view_from_to, Vec3, IMU_UPDATE_RATE_HZ,
+    };
 
     #[test]
     fn imu_feels_the_robot_turning() {
