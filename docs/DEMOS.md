@@ -26,16 +26,18 @@ the circuit uses CC0 Poly Haven asphalt, grass, tyres and barriers.
 ![Six cars race on a lit road in the sky above a city at dusk, through a vertical loop and a corkscrew, around striped blocks that slide across the road; the camera rides the road and turns upside down with them](media/loop-race.gif)
 
 *Six cars race two laps of a 2 km road that loops twice, corkscrews and banks
-above a city. Nothing holds a car to the road but its speed and its wings:
-each is a point mass on the road's surface under gravity, drag, downforce and
-tyre forces inside a friction circle, and the road can push but not pull.
-Boost strips before the loops, the corkscrew and the bank add up to 1.4 g along
-the road, as no real road does. The
-lowest load in the race was 0.7 g, so no car came off, upside down included.
-Drivers drive each lane ahead in their heads against eight sliding blocks and
-the other cars, and take the best one: 98 blocks passed, the closest by
-0.61 m, no contact, 22 passes. Tyres have a grip limit but no slip angle here;
-for tyre slip see the race above.
+above a city. Nothing holds a car to the road but its speed and its wings.
+Each is an 800 kg rigid body on four sprung wheels. The road only pushes, where
+a wheel presses on it, and a tyre only grips by slipping, along and across
+within one friction limit. The driver has the engine, the brakes and the
+steering; a car that runs out of grip slides, and one too slow at the top of a
+loop drops out of it. The lowest load in the race was 0.5 g, with no car off
+the road, upside down included; single wheels lift where the road twists into
+a bank. Drivers drive each lane ahead in their heads against eight sliding
+blocks and the other cars, and take the best one: 96 blocks passed, the
+closest by 0.40 m, no contact (a hit would only be counted, not simulated),
+25 passes. The cars are made up: 640 to 900 W/kg, and up to 9 g in the loops,
+more than a real driver would bear.
 [source](../examples/166_loop_race/main.rs)*
 
 ![Four racing quads fly a gate course between lit towers at nightfall, around striped balls that swing across it on cables and a banded bar that turns in it](media/uav-race.gif)
