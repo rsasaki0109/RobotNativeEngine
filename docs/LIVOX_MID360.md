@@ -201,7 +201,7 @@ as traversable, and replans every second.
 | Occupied map cells within 10 cm of a real obstacle | 100 % of 940 |
 
 The matcher scores each beam between the map's 5 cm cells
-(`ScanMatchConfig::interpolate`). Scored by the cell alone, the error depended
+(`Slam2d::interpolating_scores`). Scored by the cell alone, the error depended
 on details of the gait: with the calves' speed limit set to twelve values from
 15.0 to 30.1 rad/s it was 0.036 to 0.084 m RMS, and one run came within 0.15 m
 of an obstacle. Between the cells all twelve give 0.043 m and at least 0.40 m.

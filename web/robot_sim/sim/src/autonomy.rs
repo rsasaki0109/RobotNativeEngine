@@ -89,6 +89,8 @@ const PULLED_IN_M: f64 = 0.015;
 const PULL_LIMIT_S: f64 = 4.0;
 /// Depth points between these heights above the floor are obstacles for the base.
 const OBSTACLE_MIN_Z: f32 = 0.06;
+/// The floor is not seen under what is no higher than this: where it is, that was a speck of noise.
+const SPECK_M: f32 = 0.10;
 /// About how far a thing on the floor reaches from its middle.
 const LYING_R_M: f64 = 0.05;
 const OBSTACLE_MAX_Z: f32 = 1.1;
@@ -612,10 +614,14 @@ impl Autonomy {
             } else if *hit && height <= OBSTACLE_MIN_Z && range < DEPTH_MAX_M {
                 // Floor seen under a table top does not clear the top.
                 let i = cell.y as usize * self.obstacles.width() + cell.x as usize;
-                if self.heights[i] > 0.0 {
+                if self.heights[i] > SPECK_M {
                     continue;
                 }
                 changed |= self.obstacles.apply_free(cell, DEPTH_FLOOR);
+                if self.obstacles.probability(cell).unwrap_or(0.0) < 0.5 {
+                    self.heights[i] = 0.0;
+                    self.in_plane[i] = false;
+                }
             }
         }
         if changed {
@@ -2114,6 +2120,23 @@ impl HeightMap {
         let mut best = 0.0f32;
         self.for_near(x, y, radius_m, |h| best = best.max(h));
         best
+    }
+
+    /// Sets what is up to `over_m` above `z_m` within `radius_m` of map point `at` to `z_m`, the
+    /// measured height of the surface there: the highest of many noisy points is above it.
+    pub fn level(&mut self, at: [f64; 2], radius_m: f64, z_m: f32, over_m: f32) {
+        let (w, h) = (self.width as isize, self.height as isize);
+        let cx = ((at[0] - self.origin[0]) / RESOLUTION_M).floor() as isize;
+        let cy = ((at[1] - self.origin[1]) / RESOLUTION_M).floor() as isize;
+        let r = (radius_m / RESOLUTION_M).ceil() as isize;
+        for y in (cy - r).max(0)..=(cy + r).min(h - 1) {
+            for x in (cx - r).max(0)..=(cx + r).min(w - 1) {
+                let seen = &mut self.heights[(y * w + x) as usize];
+                if (z_m..z_m + over_m).contains(seen) {
+                    *seen = z_m;
+                }
+            }
+        }
     }
 
     /// The heights of the obstacles seen within `radius_m` of map point (x, y).

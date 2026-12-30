@@ -141,8 +141,10 @@ const APART_M: f64 = 0.25;
 const CLOSER: Around = ([0.1, 0.02], [0.05, 0.02]);
 const CLOSEST: Around = ([0.04, 0.01], [0.02, 0.01]);
 /// The gyro knows how it turned: 0.02 radians off that count as so far off, in metres, and twice as
-/// many four times as much.
+/// many four times as much. So does its place, for each time as far as it may be off.
 const TURNED_M: f64 = 0.0005;
+/// It searches so many times as far as its place may be off, at most.
+const REACH: f64 = 3.0;
 /// It goes by one point for each such square of ground, in metres.
 const SEARCH_CELL_M: f64 = 0.05;
 /// Heights in it further apart than this are of a side of something, in metres.
@@ -179,12 +181,13 @@ pub struct Found {
     pub off_m: [f64; 2],
 }
 
-/// Where a robot that takes itself to be at `near` is, from what it has seen all around: the place
-/// near there where `points`, in its own level frame, fit best on the ground of the given height,
-/// and on what stands there with steep sides.
+/// Where a robot that takes itself to be at `near`, and may be off by `off_m`, is, from what it has
+/// seen all around: the place near there where `points`, in its own level frame, fit best on the
+/// ground of the given height, and on what stands there with steep sides. The further from `near`,
+/// the better they must fit.
 pub fn find(
     points: &[Vec3],
-    near: Pose2d,
+    (near, off_m): (Pose2d, f64),
     height_m: &impl Fn(Vec3) -> Option<f64>,
     is_side: &impl Fn(Vec3) -> Option<bool>,
 ) -> Option<Found> {
@@ -217,8 +220,10 @@ pub fn find(
         let known = offs.len() as f64 / count as f64;
         let all = (count + sides.len()) as f64;
         let turned = ((at.yaw_rad - near.yaw_rad) / 0.02).powi(2) * TURNED_M;
+        let slid_m2 = (at.x_m - near.x_m).powi(2) + (at.y_m - near.y_m).powi(2);
+        let slid = slid_m2 / (off_m * off_m) * TURNED_M;
         Some((
-            turned + (sum + sides.map(side).sum::<f64>()) / all,
+            turned + slid + (sum + sides.map(side).sum::<f64>()) / all,
             at,
             plane,
             known,
@@ -242,8 +247,10 @@ pub fn find(
         fits.sort_by(|a, b| a.0.total_cmp(&b.0));
         fits
     };
+    let mut search = SEARCH;
+    search.0[0] = search.0[0].min(REACH * off_m).max(4.0 * search.1[0]);
     let mut places: Vec<Pose2d> = Vec::new();
-    for (_, at, ..) in around(near, SEARCH, FEW) {
+    for (_, at, ..) in around(near, search, FEW) {
         let is_other = |place: &Pose2d| (place.x_m - at.x_m).hypot(place.y_m - at.y_m) > APART_M;
         if places.len() < PLACES && places.iter().all(is_other) {
             places.push(at);
@@ -404,7 +411,7 @@ mod tests {
         let no_side = |_| Some(false);
         let Found {
             pose: found, plane, ..
-        } = find(&points, near, &height, &no_side).unwrap();
+        } = find(&points, (near, 1.0), &height, &no_side).unwrap();
         let off_m = (found.x_m - true_pose.x_m).hypot(found.y_m - true_pose.y_m);
         assert!(off_m < 0.06, "{found:?}");
         assert!(
@@ -415,7 +422,11 @@ mod tests {
             (plane[0] - 0.3).abs() < 0.01 && (plane[1] - 0.03).abs() < 0.005,
             "{plane:?}"
         );
-        assert!(find(&points[..20], near, &height, &no_side).is_none());
+        // Surer of its place, it does not go so far.
+        let sure = find(&points, (near, 0.02), &height, &no_side).unwrap().pose;
+        let went_m = (sure.x_m - near.x_m).hypot(sure.y_m - near.y_m);
+        assert!(went_m < 0.6, "{sure:?}");
+        assert!(find(&points[..20], (near, 1.0), &height, &no_side).is_none());
     }
 
     #[test]

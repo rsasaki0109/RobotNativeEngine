@@ -248,13 +248,13 @@ cargo run --release -p g1_heading_turn --example 68_g1_heading_turn -- --train
 cargo run --release -p g1_heading_turn --example 68_g1_heading_turn -- --smoke
 ```
 
-The v0.3 long-horizon walk has its own hero capture,
-`examples/92_g1_sustained_walk_gif`: it follows the validated heading candidate
-under a forward + `+0.05 rad/s` command for ~32 s (a 160-frame wgpu capture)
-with the walked curve drawn as a floor trail. `--smoke` runs the same plant
-headlessly and asserts no fall and continuing ground coverage. It writes
-`docs/media/unitree-g1-sustained-walk.gif` and the reduced-motion
-`docs/media/unitree-g1-sustained-walk.png`.
+The v0.3 long-horizon walk goes backwards and is no longer filmed; the test
+`v03_sustained_envelope_walks_50s_without_falling` keeps it. In its place,
+`examples/92_g1_sustained_walk_gif` walks forward with the robot's own masses and
+motor limits: a figure of eight under the whole-body torque control of example
+167. `--smoke` walks two rounds (58 s) without a renderer and checks that it goes
+where it faces; `--gif` writes `docs/media/unitree-g1-sustained-walk.gif` and the
+reduced-motion `docs/media/unitree-g1-sustained-walk.png`.
 
 The existing `examples/63_g1_stride_gif` capture remains the visual hero for
 the learned-stride/path baseline: its realistic robotics test bay is render-

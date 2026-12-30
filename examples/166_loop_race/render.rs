@@ -4,6 +4,7 @@
 //!
 //! Every frame is a recorded moment of the race.
 
+use crate::car::{AXLE_M, MASS_HEIGHT_M, TRACK_HALF_M, WHEEL_RADIUS_M};
 use crate::course::{Course, WIDTH_M};
 use crate::{CarPose, Entry, Furniture, Moment, ENTRIES, SLIDER_HALF};
 use rne_math::{Mat4, Quat, Transform3, Vec3};
@@ -30,10 +31,18 @@ enum View {
     Post { at_m: f64, side_m: f64, up_m: f64 },
 }
 
+/// When a car hit a block, and which car.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Crash {
+    pub(crate) time_s: f64,
+    pub(crate) car: usize,
+}
+
 pub(crate) fn render_race(
     course: &Course,
     furniture: &Furniture,
     moments: &[Moment],
+    crash: Crash,
     frames_dir: &Path,
     gif_path: Option<PathBuf>,
 ) -> std::io::Result<()> {
@@ -55,24 +64,24 @@ pub(crate) fn render_race(
         fs::remove_dir_all(frames_dir)?;
     }
     fs::create_dir_all(frames_dir)?;
-    let mut fixed = road(course, furniture);
+    let mut fixed = road(course);
     fixed.extend(city(course));
     let models: Vec<CarModel> = ENTRIES.iter().map(CarModel::build).collect();
 
-    for (index, (moment, view)) in cut(course, moments, gif_path.is_some())
+    for (index, (moment, car, view)) in cut(course, moments, crash, gif_path.is_some())
         .into_iter()
         .enumerate()
     {
         if still.is_some_and(|wanted| wanted != index) {
             continue;
         }
-        let eye = view_transform(course, moment, view);
+        let eye = view_transform(course, &moment.cars[car], view);
         let mut scene = RenderScene::default();
         scene.items.extend(fixed.iter().cloned());
         for (car, model) in moment.cars.iter().zip(&models) {
-            model.push(&mut scene, course, car);
+            model.push(&mut scene, car);
         }
-        push_sliders(&mut scene, course, furniture, moment.time_s);
+        push_sliders(&mut scene, course, furniture, &moment.blocks);
         let output = backend
             .render_scene_camera(&camera, &eye, &scene, [0.05, 0.04, 0.12, 1.0])
             .map_err(std::io::Error::other)?;
@@ -91,6 +100,8 @@ pub(crate) fn render_race(
         .arg(frames_dir)
         .arg(gif_path)
         .args(["--fps", "12", "--colors", "64"])
+        // The lime car is small; the palette would paint it amber.
+        .args(["--keep", "6c9c24", "54840c"])
         .status()?;
     if !status.success() {
         return Err(std::io::Error::other("encode_gif.py failed"));
@@ -99,9 +110,15 @@ pub(crate) fn render_race(
 }
 
 /// The edit: the start, then the first lap's stunts and the second lap's dive
-/// and finish, each filmed while the hero is there. The short cut keeps three
-/// shots and every other moment.
-fn cut<'a>(course: &Course, moments: &'a [Moment], short: bool) -> Vec<(&'a Moment, View)> {
+/// and finish, each filmed while the hero is there, and in between the car
+/// that hits a block. The short cut keeps two shots, the hit and every other
+/// moment.
+fn cut<'a>(
+    course: &Course,
+    moments: &'a [Moment],
+    crash: Crash,
+    short: bool,
+) -> Vec<(&'a Moment, usize, View)> {
     let lap = course.length_m();
     let section = |name: &str| {
         course
@@ -124,8 +141,8 @@ fn cut<'a>(course: &Course, moments: &'a [Moment], short: bool) -> Vec<(&'a Mome
     // (from, to) in meters raced by the hero, and the camera.
     let shots = [
         (
-            0.0,
-            first.from_m - 70.0,
+            60.0,
+            190.0,
             View::Front {
                 ahead_m: 62.0,
                 up_m: 4.5,
@@ -174,23 +191,30 @@ fn cut<'a>(course: &Course, moments: &'a [Moment], short: bool) -> Vec<(&'a Mome
         })
         .collect();
     let mut frames = Vec::new();
-    let kept = [1, 3, 5];
+    let kept = [1, 5];
+    let every = if short { 2 } else { 1 };
+    // The hit comes as the hero starts its second lap.
+    let crash_before = 4;
     for (index, (from, to, view)) in shots.into_iter().enumerate() {
+        if index == crash_before {
+            let around = crash.time_s - 1.5..crash.time_s + 2.5;
+            let seen = moments.iter().step_by(every);
+            let seen = seen.filter(|moment| around.contains(&moment.time_s));
+            frames.extend(seen.map(|moment| (moment, crash.car, chase)));
+        }
         if short && !kept.contains(&index) {
             continue;
         }
-        let every = if short { 2 } else { 1 };
         for (moment, at) in moments.iter().zip(&progress).step_by(every) {
             if (from..to).contains(at) {
-                frames.push((moment, view));
+                frames.push((moment, HERO, view));
             }
         }
     }
     frames
 }
 
-fn view_transform(course: &Course, moment: &Moment, view: View) -> Transform3 {
-    let hero = &moment.cars[HERO];
+fn view_transform(course: &Course, hero: &CarPose, view: View) -> Transform3 {
     let on_road = |s: f64, offset: f64, up: f64| {
         let sample = course.at(s);
         sample.point(offset) + sample.normal * up
@@ -198,7 +222,7 @@ fn view_transform(course: &Course, moment: &Moment, view: View) -> Transform3 {
     let (eye, focus, up) = match view {
         View::Chase { back_m, up_m } => (
             on_road(hero.s_m - back_m, 0.75 * hero.offset_m, up_m),
-            on_road(hero.s_m + 9.0, 0.6 * hero.offset_m, 0.9),
+            on_road(hero.s_m + 6.0, 0.7 * hero.offset_m, 0.6),
             course.at(hero.s_m - 2.0).normal,
         ),
         View::Front { ahead_m, up_m } => (
@@ -473,9 +497,8 @@ impl Mesh {
 
 // ------------------------------------------------------------------- road
 
-/// The road as a slab with lit edges, lane marks, ribs under it and glowing
-/// arrows on the boost strips.
-fn road(course: &Course, furniture: &Furniture) -> Vec<RenderSceneItem> {
+/// The road as a slab with lit edges, lane marks and ribs under it.
+fn road(course: &Course) -> Vec<RenderSceneItem> {
     let n = course.samples.len();
     let half = 0.5 * WIDTH_M;
     let mut top = Mesh::default();
@@ -483,7 +506,6 @@ fn road(course: &Course, furniture: &Furniture) -> Vec<RenderSceneItem> {
     let mut rail = [Mesh::default(), Mesh::default()];
     let mut marks = Mesh::default();
     let mut ribs = Mesh::default();
-    let mut arrows = Mesh::default();
     let none = [[0.0; 2]; 4];
     // A strip of road surface between two samples, `up` above it.
     let strip = |mesh: &mut Mesh, i: usize, j: usize, from: f64, to: f64, up: f64| {
@@ -540,30 +562,6 @@ fn road(course: &Course, furniture: &Furniture) -> Vec<RenderSceneItem> {
             }
         }
     }
-    for (from, to) in &furniture.boosts {
-        let mut s = *from;
-        while s < *to {
-            for side in [-1.0, 1.0] {
-                for lane in [-4.0, 0.0, 4.0] {
-                    let p = |along: f64, offset: f64| {
-                        let sample = course.at(s + along);
-                        sample.point(lane + offset) + sample.normal * 0.04
-                    };
-                    arrows.quad(
-                        [
-                            p(2.2, 0.0),
-                            p(3.2, 0.0),
-                            p(1.0, side * 1.5),
-                            p(0.0, side * 1.5),
-                        ],
-                        course.at(s).normal,
-                        none,
-                    );
-                }
-            }
-            s += 4.0;
-        }
-    }
     let [left, right] = rail;
     vec![
         top.item(Finish {
@@ -577,7 +575,6 @@ fn road(course: &Course, furniture: &Furniture) -> Vec<RenderSceneItem> {
         right.item(Finish::light([1.0, 0.12, 0.62], 1.0)),
         marks.item(Finish::light([0.85, 0.88, 1.0], 0.55)),
         ribs.item(Finish::light([0.35, 0.25, 1.0], 0.8)),
-        arrows.item(Finish::light([1.0, 0.72, 0.08], 1.1)),
     ]
 }
 
@@ -592,33 +589,37 @@ fn axes(x: Vec3, y: Vec3, z: Vec3) -> Quat {
     ))
 }
 
-fn frame_of(forward: Vec3, up: Vec3) -> Quat {
+pub(crate) fn frame_of(forward: Vec3, up: Vec3) -> Quat {
     axes(forward, up, forward.cross(up))
 }
 
-fn push_sliders(scene: &mut RenderScene, course: &Course, furniture: &Furniture, time_s: f64) {
+fn push_sliders(
+    scene: &mut RenderScene,
+    course: &Course,
+    furniture: &Furniture,
+    blocks: &[Transform3],
+) {
     let mut body = Mesh::default();
     let mut bands = Mesh::default();
-    for slider in &furniture.sliders {
-        let sample = course.at(slider.at_m);
-        let rotation = frame_of(sample.forward, sample.normal);
-        let base = sample.point(slider.offset_m(time_s));
+    for (slider, block) in furniture.sliders.iter().zip(blocks) {
+        let up = block.rotation * Vec3::Y;
         body.cuboid(
-            base + sample.normal * (SLIDER_HALF.y + 0.1),
-            rotation,
+            block.translation,
+            block.rotation,
             SLIDER_HALF - Vec3::splat(0.04),
         );
-        for up in [0.35, 1.15, 1.95] {
+        for high in [-0.8, 0.0, 0.8] {
             bands.cuboid(
-                base + sample.normal * up,
-                rotation,
+                block.translation + up * high,
+                block.rotation,
                 Vec3::new(SLIDER_HALF.x, 0.16, SLIDER_HALF.z),
             );
         }
         // The rail it slides on.
+        let sample = course.at(slider.at_m);
         bands.cuboid(
             sample.position + sample.normal * 0.02,
-            rotation,
+            frame_of(sample.forward, sample.normal),
             Vec3::new(0.08, 0.02, 0.5 * WIDTH_M),
         );
     }
@@ -933,11 +934,9 @@ impl CarModel {
         }
     }
 
-    fn push(&self, scene: &mut RenderScene, course: &Course, car: &CarPose) {
-        let sample = course.at(car.s_m);
-        let surface = sample.surface(car.offset_m);
-        let rotation = frame_of(surface.along, surface.up) * Quat::from_rotation_y(-car.slip_rad);
-        let origin = sample.point(car.offset_m) + surface.up * 0.03;
+    fn push(&self, scene: &mut RenderScene, car: &CarPose) {
+        let rotation = car.rotation;
+        let origin = car.position - rotation * Vec3::Y * MASS_HEIGHT_M;
         let mut place = |item: &RenderSceneItem, at: Vec3, turn: Quat| {
             let mut item = item.clone();
             item.transform.translation = origin + rotation * at;
@@ -947,12 +946,14 @@ impl CarModel {
         for part in &self.parts {
             place(part, Vec3::ZERO, Quat::IDENTITY);
         }
-        let spin = Quat::from_rotation_z(-(car.s_m / 0.35) % std::f64::consts::TAU);
-        for x in [1.35, -1.35] {
-            for side in [-1.0, 1.0] {
-                for part in &self.wheel {
-                    place(part, Vec3::new(x, 0.35, side * 0.82), spin);
-                }
+        for (index, wheel) in car.wheels.iter().enumerate() {
+            let steer = if index < 2 { -car.steer_rad } else { 0.0 };
+            let turn = Quat::from_rotation_y(steer) * Quat::from_rotation_z(-wheel.turned_rad);
+            let x = if index < 2 { AXLE_M } else { -AXLE_M };
+            let side = if index % 2 == 0 { -1.0 } else { 1.0 };
+            let hub = Vec3::new(x, WHEEL_RADIUS_M + wheel.pressed_m, side * TRACK_HALF_M);
+            for part in &self.wheel {
+                place(part, hub, turn);
             }
         }
         // Tail light, brighter under braking, and two exhausts that stretch

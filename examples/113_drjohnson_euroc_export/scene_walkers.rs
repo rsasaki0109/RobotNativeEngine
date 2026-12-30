@@ -708,6 +708,11 @@ impl SceneWalkers {
         }
     }
 
+    /// Whether walker `i` stands, as of the last [`Self::state`].
+    pub(crate) fn stands(&self, i: usize) -> bool {
+        matches!(self.agents[i].activity, Activity::Standing { .. })
+    }
+
     /// Walker `i` at `t_s`, for a robot at `(base_x, base_z)`: its pose
     /// (RNE world, y up) and gait phase out of `phases`. The first call with a
     /// new `t_s` moves everyone; call in time order.
