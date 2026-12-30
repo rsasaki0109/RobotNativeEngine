@@ -1066,6 +1066,25 @@ fn it_takes_a_cup_from_a_desk_that_the_map_has_too_high() {
     });
 }
 
+#[test]
+fn it_finds_a_cup_that_it_long_saw_before_a_wall_of_the_same_colour() {
+    // From where it starts the cup is a few grey pixels before a grey wall, as if a part of it.
+    std::thread::scope(|scope| {
+        for seed in [61, 67] {
+            scope.spawn(move || {
+                let mut sim = Sim::new(Options {
+                    seed,
+                    things: Things::Household,
+                    place: Place::Office,
+                    start: Some([1.7, 3.3, -1.57]),
+                    ..Options::default()
+                });
+                assert!(takes(&mut sim, "paper cup", 150.0), "seed {seed}");
+            });
+        }
+    });
+}
+
 /// Lays the thing called `name` on the open floor of the living room, its axis level and turned by
 /// `yaw`, moving on at `speed` across it.
 fn lay_down(sim: &mut Sim, name: &str, yaw: f32, speed: f32) {
