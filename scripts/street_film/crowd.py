@@ -218,10 +218,13 @@ def glance(at, yaw, robot, rng, chance):
 
 def plan(sites, ground, middle, robot, frames, rng, crowded):
     """Everyone in the film: position, heading, stride, look and act, per frame."""
-    still, on = standers(sites, ground, robot, rng, crowded)
+    # Nobody stands where the robot is going, also after the last frame.
+    ahead = robot[-1] - robot[-30]
+    ahead = robot[-1] + np.linspace(0, 7, 15)[:, None] * ahead / max(np.hypot(*ahead), 1e-6)
+    still, on = standers(sites, ground, np.vstack([robot, ahead]), rng, crowded)
     if not crowded:
         cells = np.argwhere(ground.room > 0.8)
-        on = ground.low + (cells[rng.choice(len(cells), 46)] + 0.5) * CELL_M
+        on = list(ground.low + (cells[rng.choice(len(cells), 46)] + 0.5) * CELL_M)
     # And some on the pavement the robot takes.
     for _ in range(16 if crowded else 10):
         a = robot[int(rng.integers(len(robot)))] + rng.normal(size=2) * [9, 9]
