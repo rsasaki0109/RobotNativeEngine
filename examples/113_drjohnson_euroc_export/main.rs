@@ -759,22 +759,26 @@ fn main() -> Result<(), Box<dyn Error>> {
             Quat::from_rotation_y(observation.base_yaw_rad),
         );
         if step % CAMERA_PERIOD_STEPS == 0 {
+            // The actors shown in this frame, and where.
             let mut walker_poses: Vec<(usize, Transform3)> = Vec::new();
             if let Some(w) = walkers.as_mut() {
                 let t_s = timestamp_ns as f64 * 1e-9;
+                let mut shown = Vec::new();
                 for i in 0..w.phases.len() {
                     if scene_walkers.as_ref().is_some_and(|sw| i >= sw.len()) {
                         continue;
                     }
                     let (pose, phase) = if let Some(sw) = scene_walkers.as_mut() {
-                        sw.state(
+                        let (pose, phase) = sw.state(
                             i,
                             t_s,
                             (observation.base_x_m, observation.base_z_m),
                             w.scale,
-                            walkers::STRIDE,
-                            w.phases[i].len(),
-                        )
+                            w.strides[i],
+                            w.gait_phases(i),
+                        );
+                        let standing = sw.stands(i).then(|| w.standing_frame(i, t_s)).flatten();
+                        (pose, standing.unwrap_or(phase))
                     } else if w.route_mode {
                         w.state_route(i, t_s)
                     } else if w.crowd {
@@ -796,19 +800,33 @@ fn main() -> Result<(), Box<dyn Error>> {
                     } else {
                         w.state(i, t_s)
                     };
-                    if w.swap(i, phase) {
-                        background
-                            .replace_actor_asset(backend.queue(), i, w.phases[i][phase].clone())
-                            .map_err(|error| io::Error::other(format!("walker: {error}")))?;
-                    }
-                    background
-                        .set_actor_pose(backend.queue(), i, Some(&pose))
-                        .map_err(|error| io::Error::other(format!("walker: {error}")))?;
-                    walker_poses.push((i, pose));
+                    shown.push((i, pose, phase));
                     people_csv.push_str(&format!(
                         "{timestamp_ns},{i},{:.4},{:.4},{phase}\n",
                         pose.translation.x, pose.translation.z
                     ));
+                }
+                let yaw = observation.base_yaw_rad;
+                let drawn = w.draw(
+                    &shown,
+                    (observation.base_x_m, observation.base_z_m),
+                    (yaw.cos(), -yaw.sin()),
+                );
+                for actor in 0..background.actor_count() {
+                    if !drawn.iter().any(|d| d.0 == actor) {
+                        background
+                            .set_actor_pose(backend.queue(), actor, None)
+                            .map_err(|error| io::Error::other(format!("walker: {error}")))?;
+                    }
+                }
+                for (actor, pose, asset) in drawn {
+                    background
+                        .replace_actor_asset(backend.queue(), actor, asset)
+                        .and_then(|()| {
+                            background.set_actor_pose(backend.queue(), actor, Some(&pose))
+                        })
+                        .map_err(|error| io::Error::other(format!("walker: {error}")))?;
+                    walker_poses.push((actor, pose));
                 }
             }
             for (side, lateral, csv) in [
