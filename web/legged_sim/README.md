@@ -209,12 +209,12 @@ add to the round** off, a click sends it straight there instead. The page lists 
 
 In the house, it slides up to a metre or two while it falls, and only the IMU tells how far. So it
 looks around for half a second and searches the pose around the place of the fall at which the walls fit its map
-best, and then lies on their faces. If none fits well, it searches whichever way it may face. It takes the height from the flat ground there, and maps the nearest
+best, and then lies on their faces. If none fits well, it searches further, but not another way round: how it turned the gyro knows to a degree or two, and rooms look alike. It takes the height from the flat ground there, and maps the nearest
 1.5 m anew. After that it is as sure of its place as before the fall. It [gets up by itself](#getting-up); where it cannot, the simulator puts it on its feet where it lies, or up to 60 cm
 beside that if it lies against a wall or a box.
 
-In 62 rounds of three places among three people, pushed over with 45 N·s up to four times in each, 28 s apart, it was off by 9 cm on average 8 s after it got up. After all but 3 of the 253 falls it was less than 30 cm off; those were on one round, on which it took another wall for the one beside it, and was off by 7 m at worst.
-In 30 of the rounds it got to all three places. In most of the others it fell three times on the way to the first.
+In 62 rounds of three places among three people, pushed over with 45 N·s up to four times in each, 28 s apart, it was off by 4 cm on average 8 s after it got up, and by 26 cm at worst.
+In 31 of the rounds it got to all three places. In most of the others it fell three times on the way to the first.
 
 ### People
 
