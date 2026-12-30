@@ -586,7 +586,7 @@ pub struct HybridLocalizer {
     /// while dead reckoning (`gnss_reanchor_check_while_lost`).
     doubted_run_epochs: usize,
     /// RTK showed the map wrong where LiDAR was in charge
-    /// (`lidar_keeps_charge`): until a match agrees with the estimate again,
+    /// (`lidar_keeps_charge`), or the planar LiDAR lost it: until a match agrees with the estimate again,
     /// a relocalizing match must agree too.
     lidar_distrusted: bool,
     /// Returns of the last planar scan on mapped surfaces, seen from the
@@ -1037,6 +1037,9 @@ impl HybridLocalizer {
         {
             self.switch(LocalizationSource::DeadReckoning, time_s);
             self.lidar_search = true;
+            // The estimate was held until now: a match that fits the next
+            // stretch of a repeating facade does not replace it.
+            self.lidar_distrusted = true;
         }
         Ok(Some(update))
     }
@@ -2047,6 +2050,10 @@ mod tests {
         assert_eq!(localizer.source(), LocalizationSource::Lidar);
         let clear = scan_at(localizer.pose());
         scans(&mut localizer, &crowded(&clear, 0..180), 30);
+        assert_eq!(localizer.source(), LocalizationSource::DeadReckoning);
+        // A match 1.5 m from where it stands is of another place alike.
+        let elsewhere = Pose2d::new(14.5, 0.0, 0.0);
+        scans(&mut localizer, &scan_at(elsewhere), 5);
         assert_eq!(localizer.source(), LocalizationSource::DeadReckoning);
         // The crowd is gone, and RTK has not come back.
         scans(&mut localizer, &clear, 5);
