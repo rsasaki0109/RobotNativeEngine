@@ -1130,6 +1130,42 @@ fn it_does_not_push_a_box_over_high_up() {
     assert!(fallen <= 2, "{fallen} of 20 fell over");
 }
 
+#[test]
+fn it_stands_where_it_means_to_to_take_a_cup_from_a_desk() {
+    // From there the arm passes about a centimetre above the desk's edge; from 3 cm short of it, it
+    // does not. It may have to look for another place now and then; when it stopped short, it did in
+    // 16 of these 32 runs.
+    let again = |seed: u64| {
+        let mut sim = Sim::new(Options {
+            seed,
+            things: Things::Household,
+            place: Place::Office,
+            start: Some([1.7, 3.3, -1.57]),
+            ..Options::default()
+        });
+        let item = sim.perception.index("paper cup").unwrap();
+        sim.start_job(Job::Pick { item });
+        while sim.held_item().is_none() {
+            assert!(sim.time_s() < 150.0, "seed {seed}: not taken");
+            let manip = sim.manip.as_ref().unwrap();
+            if manip.attempts > 0 {
+                println!("seed {seed}: {}", manip.why);
+                return true;
+            }
+            settle(&mut sim, 0.1);
+        }
+        false
+    };
+    let again: usize = std::thread::scope(|scope| {
+        let runs = [0, 1, 2, 3].map(|k| {
+            let seeds = (33..=64).filter(move |seed| seed % 4 == k);
+            scope.spawn(move || seeds.filter(|&seed| again(seed)).count())
+        });
+        runs.map(|run| run.join().unwrap()).iter().sum()
+    });
+    assert!(again <= 8, "{again} of 32 had to try again");
+}
+
 /// Lays the thing called `name` on the open floor of the living room, its axis level and turned by
 /// `yaw`, moving on at `speed` across it.
 fn lay_down(sim: &mut Sim, name: &str, yaw: f32, speed: f32) {

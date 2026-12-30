@@ -42,6 +42,12 @@ const PLAN_CELL_M: f64 = 1.0;
 /// wide junction full of people and vehicles for a few metres; the wheels, 1 %
 /// off, carry the robot across, where standing in it nothing would find it.
 const MAX_DEAD_RECKONING_S: f64 = 10.0;
+/// How long it then stands before it drives on by its wheels once more, as
+/// long as they still know its position to `RESUME_MAX_STD_M`: the crowd that
+/// hides the map from the planar LiDAR may stay for minutes, and some metres on
+/// there is more to see.
+const RESUME_AFTER_S: f64 = 10.0;
+const RESUME_MAX_STD_M: f64 = 1.0;
 /// The same with the 3D LiDAR, which loses the map only where it has not been
 /// placed yet or the map ends.
 const MAX_DEAD_RECKONING_3D_S: f64 = 3.0;
@@ -168,6 +174,22 @@ impl Localizer {
         match self {
             Self::Hybrid(h) => h.pose(),
             Self::Graph(g) => g.pose(),
+        }
+    }
+
+    /// The pose, what holds it, and how sure it is (`position_std_m`).
+    fn placement(&self) -> (Pose2d, LocalizationSource, f64) {
+        (self.pose(), self.source(), self.position_std_m())
+    }
+
+    /// One sigma of the position along its less certain axis, meters.
+    fn position_std_m(&self) -> f64 {
+        match self {
+            Self::Hybrid(h) => {
+                let c = h.ekf().covariance();
+                c[0][0].max(c[1][1]).sqrt()
+            }
+            Self::Graph(_) => f64::INFINITY,
         }
     }
 
@@ -1141,7 +1163,7 @@ pub(crate) fn run(
         if t > timeout_s {
             break;
         }
-        let command = drive.command(&mut leg, (hybrid.pose(), hybrid.source()), t, &mut report);
+        let command = drive.command(&mut leg, hybrid.placement(), t, &mut report);
         let Some(command) = command else {
             report.reached = true;
             break;
@@ -1497,6 +1519,8 @@ impl Driver {
                     MAX_DEAD_RECKONING_S
                 },
                 dead_reckoning_s: 0.0,
+                stretch_s: 0.0,
+                resumes: !options.lidar3d,
                 stopped: false,
             },
             front_clearance_m: f64::INFINITY,
@@ -1530,7 +1554,7 @@ impl Driver {
     fn command(
         &mut self,
         leg: &mut usize,
-        (estimate, source): (Pose2d, LocalizationSource),
+        (estimate, source, position_std_m): (Pose2d, LocalizationSource, f64),
         t: f64,
         report: &mut RunReport,
     ) -> Option<VelocityCommand2d> {
@@ -1542,19 +1566,25 @@ impl Driver {
         if let Some(avoider) = &mut self.avoider {
             command = avoider.command(command, estimate, DT_S);
         }
-        Some(
-            self.safety
-                .gate(command, source, self.front_clearance_m, report),
-        )
+        Some(self.safety.gate(
+            command,
+            (source, position_std_m),
+            self.front_clearance_m,
+            report,
+        ))
     }
 }
 
-/// Stops after `max_dead_reckoning_s` (until GNSS or LiDAR localizes again)
-/// and stops forward motion before anything within 0.6 m ahead.
+/// Stops after `max_dead_reckoning_s` (until GNSS or LiDAR localizes again, or
+/// for `RESUME_AFTER_S` if it `resumes`) and stops forward motion before anything within 0.6 m ahead.
 #[derive(Debug)]
 struct Safety {
     max_dead_reckoning_s: f64,
     dead_reckoning_s: f64,
+    /// Dead reckoning since the last standstill that ended without a
+    /// reference.
+    stretch_s: f64,
+    resumes: bool,
     stopped: bool,
 }
 
@@ -1562,18 +1592,26 @@ impl Safety {
     fn gate(
         &mut self,
         mut command: VelocityCommand2d,
-        source: LocalizationSource,
+        (source, position_std_m): (LocalizationSource, f64),
         front_clearance_m: f64,
         report: &mut RunReport,
     ) -> VelocityCommand2d {
         if source == LocalizationSource::DeadReckoning {
             self.dead_reckoning_s += DT_S;
+            self.stretch_s += DT_S;
         } else {
             self.dead_reckoning_s = 0.0;
+            self.stretch_s = 0.0;
+        }
+        if self.resumes
+            && self.stretch_s > self.max_dead_reckoning_s + RESUME_AFTER_S
+            && position_std_m < RESUME_MAX_STD_M
+        {
+            self.stretch_s = 0.0;
         }
         report.longest_dead_reckoning_s =
             report.longest_dead_reckoning_s.max(self.dead_reckoning_s);
-        if self.dead_reckoning_s > self.max_dead_reckoning_s {
+        if self.stretch_s > self.max_dead_reckoning_s {
             if !self.stopped {
                 report.safety_stops += 1;
             }
@@ -1725,6 +1763,39 @@ pub(crate) fn gaussian(rng: &mut DeterministicRng) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_lost_robot_drives_on_while_the_wheels_still_know_its_place() {
+        let driven_s = |resumes: bool, std_m: f64| {
+            let mut safety = Safety {
+                max_dead_reckoning_s: 10.0,
+                dead_reckoning_s: 0.0,
+                stretch_s: 0.0,
+                resumes,
+                stopped: false,
+            };
+            let mut report = RunReport::default();
+            let forward = VelocityCommand2d {
+                linear_m_s: 1.0,
+                angular_rad_s: 0.0,
+            };
+            let lost = (LocalizationSource::DeadReckoning, std_m);
+            let driven = (0..(39.0 / DT_S) as usize)
+                .filter(|_| {
+                    let command = safety.gate(forward, lost, f64::INFINITY, &mut report);
+                    command.linear_m_s > 0.0
+                })
+                .count() as f64
+                * DT_S;
+            assert!(report.longest_dead_reckoning_s > 38.0);
+            driven
+        };
+        // 10 s on, 10 s standing, 10 s on, 9 s standing.
+        assert!((driven_s(true, 0.8) - 20.0).abs() < 0.5);
+        // Too unsure of its place, or not asked to: one stretch only.
+        assert!((driven_s(true, 1.2) - 10.0).abs() < 0.5);
+        assert!((driven_s(false, 0.8) - 10.0).abs() < 0.5);
+    }
 
     #[test]
     fn astar_goes_around_a_wall_and_keeps_clear_of_it() {

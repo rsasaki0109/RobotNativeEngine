@@ -87,6 +87,12 @@ const PULL_IN_M_S: f64 = 0.1;
 const PULLED_IN_M: f64 = 0.015;
 /// Pulling in or out takes no longer than this, or something is in the way.
 const PULL_LIMIT_S: f64 = 4.0;
+/// At a goal with a heading the base goes on, straight and slowly, until it is no further short of
+/// it than this: a few centimetres short, the arm may not clear the edge of a table. No longer than
+/// so many seconds, and it turns again only if it has come off the heading by this much.
+const SHORT_OF_M: f64 = 0.01;
+const CREEP_LIMIT_S: f64 = 3.0;
+const CREPT_YAW_TOLERANCE: f64 = 0.12;
 /// Depth points between these heights above the floor are obstacles for the base.
 const OBSTACLE_MIN_Z: f32 = 0.06;
 /// The floor is not seen under what is no higher than this: where it is, that was a speck of noise.
@@ -308,6 +314,8 @@ pub struct Autonomy {
     /// The pose the base has pulled in to, from [`PULL_IN_M`] back, or is pulling in to.
     pulled_in: Option<Pose2d>,
     pull_s: f64,
+    /// For how long it has gone the last of the way to a goal with a heading ([`SHORT_OF_M`]).
+    creep_s: f64,
     /// Where it has hardly moved from, and for how long; and where it drives to to get clear.
     still: Option<(Pose2d, f64)>,
     clear_at: Option<Vec3>,
@@ -459,6 +467,7 @@ impl Autonomy {
             narrow_way: false,
             pulled_in: None,
             pull_s: 0.0,
+            creep_s: 0.0,
             done_count: 0,
             arrived: false,
             map_version: 0,
@@ -1511,6 +1520,7 @@ impl Autonomy {
         self.set_tight(false);
         self.done_count = 0;
         self.arrived = false;
+        self.creep_s = 0.0;
         self.still = None;
         self.clear_at = None;
         self.squeezed_at = None;
@@ -1757,7 +1767,12 @@ impl Autonomy {
         if self.arrived {
             if let Task::GoTo { goal, face: true } = self.task {
                 let err = wrap(goal.yaw_rad - self.estimate.yaw_rad);
-                if err.abs() > YAW_TOLERANCE {
+                let off = if self.creep_s > 0.0 {
+                    CREPT_YAW_TOLERANCE
+                } else {
+                    YAW_TOLERANCE
+                };
+                if err.abs() > off {
                     self.state = NavState::Turning;
                     let w = (1.5 * err).clamp(-0.6, 0.6);
                     let w = if w.abs() < 0.15 { 0.15 * w.signum() } else { w };
@@ -1770,6 +1785,12 @@ impl Autonomy {
                     self.pull_s = 0.0;
                     self.command = VelocityCommand2d::ZERO;
                     return (0.0, 0.0);
+                }
+                let ahead = goal.inverse().compose(self.estimate).x_m;
+                if self.pulled_in.is_none() && ahead < -SHORT_OF_M && self.creep_s < CREEP_LIMIT_S {
+                    self.creep_s += dt;
+                    self.state = NavState::Driving;
+                    return self.pull(PULL_IN_M_S.min(-ahead + 0.03), goal.yaw_rad);
                 }
             }
             if let Task::Explore = self.task {

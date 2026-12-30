@@ -120,7 +120,9 @@
   // --- free space -------------------------------------------------------------------------------
   /** What the rays told of each voxel lately: a hash table with a column for each thing known. */
   class Space {
-    constructor() {
+    /** `memory`: scans after which what no ray told of is forgotten. */
+    constructor(memory = MEMORY) {
+      this.memory = memory;
       this.now = 0;
       this.clear();
     }
@@ -155,7 +157,7 @@
       const old = Object.assign({}, this);
       this.clear();
       for (let s = 0; s < SLOTS; s++) {
-        if (old.key[s] === -1 || this.now - old.toldAt[s] > MEMORY) continue;
+        if (old.key[s] === -1 || this.now - old.toldAt[s] > this.memory) continue;
         let to = Math.imul(old.key[s], 0x9e3779b1) >>> 11;
         while (this.key[to] !== -1) to = (to + 1) & (SLOTS - 1);
         this.used += 1;
@@ -164,7 +166,7 @@
     }
 
     told(s) {
-      if (this.now - this.toldAt[s] > MEMORY) {
+      if (this.now - this.toldAt[s] > this.memory) {
         this.rays[s] = 0;
         this.stands[s] = -1;
         this.through[s] = 0;
@@ -196,17 +198,37 @@
       if (this.through[s] >= GONE && (this.now - this.stands[s] < BRIEF || this.through[s] > GONE_LONG)) this.stands[s] = -1;
     }
 
+    /** Learns a scan [x y z t ...], whose points are at `world`, from the poses at its start and end.
+     * Points marked in `skip` teach nothing. */
+    see(points, world, from, pose, skip = null) {
+      if (this.used > FULL) this.tidy();
+      const n = points.length / 4;
+      for (let i = 0; i < n; i++) if (!skip?.[i]) this.hit(world[3 * i], world[3 * i + 1], world[3 * i + 2]);
+      for (let i = this.now % RAY_STRIDE; i < n; i += RAY_STRIDE) {
+        if (skip?.[i]) continue;
+        const f = points[4 * i + 3] / SCAN_S;
+        const o = [0, 1, 2].map((k) => from[k] + (pose[k] - from[k]) * f);
+        const d = [0, 1, 2].map((k) => world[3 * i + k] - o[k]);
+        const range = Math.hypot(d[0], d[1], d[2]);
+        const end = Math.min(RAY_TO, range - RAY_MARGIN);
+        for (let r = RAY_FROM; r < end; r += VOXEL) {
+          const g = r / range;
+          this.pass(o[0] + g * d[0], o[1] + g * d[1], o[2] + g * d[2]);
+        }
+      }
+    }
+
     /** Whether something that is here now came: it was free. */
     came(x, y, z) {
       const s = this.slot(x, y, z, false);
-      if (s < 0 || this.rays[s] < FREE_RAYS || this.now - this.toldAt[s] > MEMORY) return false;
+      if (s < 0 || this.rays[s] < FREE_RAYS || this.now - this.toldAt[s] > this.memory) return false;
       return this.stands[s] < 0 || this.now - this.stands[s] < NEW;
     }
 
     /** Whether something has stood here for `scans`. */
     stood(x, y, z, scans) {
       const s = this.slot(x, y, z, false);
-      return s >= 0 && this.stands[s] >= 0 && this.now - this.stands[s] >= scans && this.now - this.toldAt[s] <= MEMORY;
+      return s >= 0 && this.stands[s] >= 0 && this.now - this.stands[s] >= scans && this.now - this.toldAt[s] <= this.memory;
     }
 
     /** Whether what was here left; null if nothing is known. */
@@ -522,7 +544,6 @@
       this.poses = [...this.poses.slice(-1), pose.slice()];
       space.now += 1;
       if (!from) return;
-      if (space.used > FULL) space.tidy();
       const world = place(points, from, pose);
       const n = points.length / 4;
       const under = pose[2] - STOREY;
@@ -532,20 +553,9 @@
         const low = this.ground.get(k);
         if (z > under && (low === undefined || low < under || z < low)) this.ground.set(k, z);
       }
-      for (let i = 0; i < n; i++) space.hit(world[3 * i], world[3 * i + 1], world[3 * i + 2]);
-      for (let i = space.now % RAY_STRIDE; i < n; i += RAY_STRIDE) {
-        const f = points[4 * i + 3] / SCAN_S;
-        const o = [0, 1, 2].map((k) => from[k] + (pose[k] - from[k]) * f);
-        const d = [0, 1, 2].map((k) => world[3 * i + k] - o[k]);
-        const range = Math.hypot(d[0], d[1], d[2]);
-        const end = Math.min(RAY_TO, range - RAY_MARGIN);
-        for (let r = RAY_FROM; r < end; r += VOXEL) {
-          const g = r / range;
-          space.pass(o[0] + g * d[0], o[1] + g * d[1], o[2] + g * d[2]);
-        }
-      }
+      space.see(points, world, from, pose);
     }
   }
 
-  return { MovingPoints };
+  return { MovingPoints, Space, goOn, place };
 });

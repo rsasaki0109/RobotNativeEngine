@@ -178,9 +178,13 @@ outside, passing solutions only count toward taking over. Two escapes keep a wro
 GNSS out: 15 gate-rejected RTK fixed solutions that agree with each other
 relative to the odometry re-anchor the estimate on them, and a solution
 that has failed only the gate for 30 s is taken anyway if it is RTK fixed
-or the EKF's own uncertainty has grown past 3 m. After 10 s of dead reckoning (3 s with `--lidar3d`) the robot stops until GNSS or the
-LiDAR has it again. The factor graph does not switch: it weighs the last
-seconds of all sources together, and its HUD lines report the inputs
+or the EKF's own uncertainty has grown past 3 m. That uncertainty grows with the
+distance the wheels cover, not while the robot stands: a wait of half a minute
+would otherwise open the gate to RTK fixes metres off. After 10 s of dead
+reckoning (3 s with `--lidar3d`) the robot stops until GNSS or the LiDAR has it
+again; without `--lidar3d` it drives on for another 10 s after 10 s of waiting,
+as long as its position is known to 1 m (one sigma). The factor graph does not
+switch: it weighs the last seconds of all sources together, and its HUD lines report the inputs
 instead of verdicts.
 
 ## Results
@@ -272,9 +276,9 @@ the rest medians, with the worst in brackets):
 | Shibuya | no QZSS | 3/3 | 903-904 s | 0.05 m (0.07) | 0.70 m (1.46) | 9 % | 0.0 s |
 | Shibuya | **factor graph** | 3/3 | 900-902 s | 0.05 m (0.05) | 0.37 m (0.42) | 29 % | 0.1 s |
 | Shibuya | factor graph, no map aid | 3/3 | 902-903 s | 0.06 m (0.07) | 0.58 m (0.66) | 14 % | 0.1 s |
-| Nishi-Shinjuku | map-aided GNSS + QZSS | 3/3 | 1413-1421 s | 0.07 m (0.09) | 1.06 m (1.17) | 48 % | 0.2 s |
-| Nishi-Shinjuku | no map aid | 3/3 | 1420-1427 s | 0.08 m (0.11) | 1.13 m (1.64) | 30 % | 0.2 s |
-| Nishi-Shinjuku | no QZSS | 3/3 | 1424-1426 s | 0.10 m (0.10) | 1.14 m (1.56) | 33 % | 0.2 s |
+| Nishi-Shinjuku | map-aided GNSS + QZSS | 3/3 | 1417-1426 s | 0.07 m (0.07) | 0.98 m (1.13) | 49 % | 0.2 s |
+| Nishi-Shinjuku | no map aid | 3/3 | 1417-1428 s | 0.09 m (0.10) | 1.34 m (1.46) | 30 % | 0.2 s |
+| Nishi-Shinjuku | no QZSS | 3/3 | 1423-1432 s | 0.08 m (0.13) | 1.18 m (1.70) | 35 % | 0.2 s |
 | Nishi-Shinjuku | **factor graph** | 3/3 | 1404-1410 s | 0.05 m (0.17) | 0.49 m (2.42) | 48 % | 0.1 s |
 | Nishi-Shinjuku | factor graph, no map aid | 3/3 | 1435-1438 s | 0.29 m (0.33) | 2.29 m (2.56) | 31 % | 0.1 s |
 
@@ -295,7 +299,7 @@ Two things made the planar LiDAR metres worse than this here:
   run agrees with the wheels (`gnss_reanchor_min_departure_ratio`), so far
   only made for the 3D LiDAR, now holds for the planar one too.
 
-With the LiDAR in charge, transients of up to 1.6 m remain in the hybrid (they
+With the LiDAR in charge, transients of up to 1.7 m remain in the hybrid (they
 reached 3.7 m when it handed charge to every RTK fix), and the GNSS aids hardly
 matter to it. The 3D LiDAR has none of this: 0.01 m RMSE (0.06 m at worst) over the Nishi-Shinjuku route of the
 render above.
@@ -340,14 +344,11 @@ than 0.1 s; its worst moments (up to 5 m, in clear Nishi-Shinjuku) are short.
 The glass canyon matters less than expected: more multipath, but the NLOS
 exclusion and the robust kernels take most of it.
 
-At **rush hour** (below) the hybrid arrives in all three runs on the road
-route in both areas: 0.05 m RMSE (0.05 m at worst, 0.7 m max) in Shibuya,
-0.08 m (0.34 m, 3.3 m max) in Nishi-Shinjuku. The 3.3 m are a run of wrong RTK
-fixes, taken after half a minute without any reference at the junction below;
-the LiDAR corrects them 8 s later. The hybrid used to lose the robot in one
-of three runs there, always at the same wide junction, where people and
-vehicles hide all but a few of the mapped walls and poles. Three things fixed
-it:
+At **rush hour** (below) the hybrid arrives in every run on the road route in both
+areas: 0.05 m RMSE (0.05 m at worst, 0.7 m max) over 3 seeds in Shibuya, 0.11 m
+(0.18 m, 1.1 m max) over 6 in Nishi-Shinjuku. The hybrid used to lose the robot
+in one of three runs there, always at the same wide junction, where people and
+vehicles hide all but a few of the mapped walls and poles. Six things fixed it:
 
 * **The people are dropped even when they are the majority.** With more than
   half of the returns unexplained, the whole scan used to be matched, people
@@ -364,14 +365,23 @@ it:
   after 30 s.
 * **The robot drives on for 10 s of dead reckoning, not 3 s.** Standing in the
   junction it saw nothing to find itself by; a few metres on it does, and the
-  wheels are 1 % off. It still stops there in two of the three runs, and is
-  found again after 9 to 41 s of dead reckoning at a stretch.
+  wheels are 1 % off.
+* **Waiting does not make it less sure of its place.** The position uncertainty
+  used to grow while the robot stood in the junction, until RTK fixes 3 to 6 m
+  off passed the gate in two of six runs.
+* **The LiDAR looks for its place again.** Having taken over from GNSS and lost
+  the map, it did not search it, and the robot waited for RTK, over three
+  minutes in one run. It takes only a place that agrees with the estimate: along
+  a repeating facade the next stretch fits as well.
+* **After 10 s of waiting it drives on** for another 10 s while the wheels still
+  know its position to 1 m. It still stops there in four of the six runs, and is
+  found again after 11 to 25 s without a reference (without this rule, 61 s).
 
 The road route's traffic drives 5 m beside the robot, blind to the curb, so
 buses also run on the pavement there. **On the sidewalk** (the default route)
 the vehicles keep to the carriageways, and the same rush hour is easier: the
 robot was never lost, but it did stop because it could not tell where it was.
-With the three changes it no longer does, and with the LiDAR in charge
+With the first three changes it no longer does, and with the LiDAR in charge
 throughout it is also more accurate (3 seeds each, medians with the worst in
 brackets):
 
@@ -382,7 +392,7 @@ brackets):
 | Shibuya | and in charge | 3/3 | 1141-1143 s | 0.06 m (0.09) | 0.80 m (1.03) | 0.0 s | 0 |
 | Nishi-Shinjuku | without the changes | 3/3 | 1531-1631 s | 0.11 m (0.12) | 0.99 m (2.27) | 55.7 s | 6 |
 | Nishi-Shinjuku | with them | 3/3 | 1529-1630 s | 0.10 m (0.15) | 1.07 m (1.93) | 3.9 s | 0 |
-| Nishi-Shinjuku | and in charge | 3/3 | 1629-1630 s | 0.07 m (0.07) | 0.97 m (1.30) | 3.8 s | 0 |
+| Nishi-Shinjuku | and in charge | 3/3 | 1629-1630 s | 0.07 m (0.07) | 1.19 m (1.20) | 0.2 s | 0 |
 
 The time to the goal hardly changes: the robot waits longer at red lights
 (100 to 250 s a run) than it stood lost.
@@ -397,8 +407,8 @@ fixed, and GNSS takes the robot across (3 seeds, Shibuya, on the sidewalk):
 
 | People on the scramble | Antennas | Goal | Time | RMSE | Max error | RTK fixed | Longest dead reckoning |
 |------------------------|----------|------|------|------|-----------|-----------|------------------------|
-| 600 | 0.8 m | 3/3 | 1146-1244 s | 0.07 m (0.07) | 0.93 m (1.18) | 20 % | 7.9 s |
-| 600 | 2.0 m | 3/3 | 1144-1244 s | 0.08 m (0.12) | 0.76 m (1.02) | 30 % | 0.6 s |
+| 600 | 0.8 m | 3/3 | 1146-1244 s | 0.07 m (0.09) | 0.94 m (1.07) | 20 % | 7.5 s |
+| 600 | 2.0 m | 3/3 | 1145-1244 s | 0.08 m (0.12) | 0.86 m (1.02) | 30 % | 0.6 s |
 
 Over the whole route the two are equally accurate, because the wheels hold for
 8 s. The largest errors are elsewhere, on the streets.
