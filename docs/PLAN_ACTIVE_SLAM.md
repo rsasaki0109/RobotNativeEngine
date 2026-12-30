@@ -2990,6 +2990,29 @@ one within 4 m as before. In the next full flight all 10 matches were true
 (0.02 to 0.23 m off) and none was dropped, the 4 unchecked ones within 0.24 m
 of the estimate: the limit cost nothing there, but had no bad match to stop.
 
+**The end of the flight** (2026-12-30). In both full flights at 330 m one
+drone set off on a revisit 2 and 6 s before the exploring ended, over 100 m
+away, and kept the others waiting until 262 and 269 s. Solving the three full
+flights with these settings again without the matches after 228 s moves the
+map by 0.01 m on average at most (the worst drone 0.09 to 0.13 m). So a drone
+no longer starts a revisit it could not reach before the exploring ends.
+12 simulated pairs (seeds 96-107), times since take-off:
+
+| | before | now |
+| --- | --- | --- |
+| seen when explored | 83.1% | +0.1 +- 0.1 |
+| all explored after | 254 s | -5 +- 3 s |
+| all landed after | 267 s | -2 +- 2 s |
+| error after a joint solve | 0.16 m | 0.00 +- 0.00 m |
+
+A small gain: 7 of the 12 pairs change, and another drone's landing is mostly
+what then ends the flight. Three pairs explored 12 to 30 s sooner. No full
+flight has been flown with it yet.
+
+Stopping the exploring at 200 s instead costs much more: 77 and 75% seen
+instead of 87 and 85% in the full flights, 73% instead of 82% in the simulated
+ones, for a map as true (0.10 and 0.09 m) and about 40 s less.
+
 ## Decisions
 
 - P1 scene: the warehouse of example 127 (2026-11-26).
