@@ -60,6 +60,12 @@ const LIDAR_HANDOVER_MAX_SIGMA_M: f64 = 2.0;
 /// from the EKF re-anchors the EKF there, meters.
 const LIDAR_REANCHOR_M: f64 = 2.0;
 
+/// While RTK fixed solutions correct the LiDAR (`lidar_keeps_charge`), a
+/// particle filter farther than this from the corrected estimate is moved
+/// there, meters. Along a featureless street it drifts with the wheels, and at
+/// the next corner its matches would pull the estimate off the fixes.
+const LIDAR_PARTICLES_OFF_RTK_M: f64 = 0.25;
+
 /// Consecutive scans of such disagreement before the EKF is re-anchored.
 const LIDAR_REANCHOR_SCANS: usize = 10;
 
@@ -824,6 +830,13 @@ impl HybridLocalizer {
             self.agreed_dead_reckoned = self.ekf.pose();
             self.agreed_slack_m = 0.0;
             self.travelled_since_agreed_m = 0.0;
+            if let (true, Some(amcl)) = (corrects_lidar, self.amcl.as_mut()) {
+                let (estimate, particles) = (self.ekf.pose(), amcl.estimate());
+                let (dx, dy) = (estimate.x_m - particles.x_m, estimate.y_m - particles.y_m);
+                if dx.hypot(dy) > LIDAR_PARTICLES_OFF_RTK_M {
+                    amcl.translate(dx, dy);
+                }
+            }
         }
         self.sample_odometry_calibration();
         Ok(GnssDecision::Fused)
@@ -2009,6 +2022,24 @@ mod tests {
         scans(&mut localizer, &hidden, 2 * LIDAR_HIDDEN_SCANS);
         assert_eq!(fixes(&mut localizer), LocalizationSource::Lidar);
         assert_eq!(localizer.map_view(), None);
+    }
+
+    #[test]
+    fn rtk_fixes_bring_a_drifted_particle_filter_along() {
+        let off_after_a_fix = |kind: FixKind| {
+            let mut localizer = planar_keeping_charge(45);
+            localizer.amcl.as_mut().unwrap().translate(-1.5, 0.0);
+            let fix = AbsolutePositionFix {
+                kind,
+                ..rtk_fixed(13.0)
+            };
+            localizer.update_gnss(Some(&fix), 5.0).unwrap();
+            assert_eq!(localizer.source(), LocalizationSource::Lidar);
+            let particles = localizer.amcl().unwrap().estimate();
+            (particles.x_m - localizer.pose().x_m).abs()
+        };
+        assert!(off_after_a_fix(FixKind::Fixed) < 0.01);
+        assert!(off_after_a_fix(FixKind::Float) > 1.0);
     }
 
     #[test]
