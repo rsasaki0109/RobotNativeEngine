@@ -3155,14 +3155,16 @@ flights' meetings on the paths as flown:
 | last flight, 2 | 0.08, 0.25 | 0.08, 0.25 | 0.08, 0.25 | 0.07, 0.25 | 0.07, 0.25 |
 | last flight, 3 | 0.43, 1.71 | 0.26, 0.61 | 0.24, 0.51 | 0.21, 0.38 | 0.21, 0.38 |
 | first at 330 m, 3 | 0.45, 3.65 | 0.36, 3.65 | 0.33, 3.46 | 0.33, 3.46 | 0.33, 3.65 |
+| first at 330 m, 1 | 0.14, 0.36 | 0.14, 0.36 | 0.13, 0.36 | 0.13, 0.36 | 0.14, 0.35 |
+| last but one, 1 | 0.16, 0.37 | 0.16, 0.37 | 0.15, 0.37 | 0.15, 0.37 | 0.15, 0.36 |
 
-The last two flew the same way until 113 s, so they are one case, not two. The
+Both drones 3 flew the same way until 113 s, so they are one case, not two. The
 3.65 m came from the wrong match. With the meetings alone, the heading at 0.02
 takes the mean over the 18 drones from 0.151 to 0.142 m. Replayed through the
 server with both, drone 3 of the last flight was 0.21 m off on average and 0.39 m
 at most; with the settings as flown, 0.43 and 1.72 m, as in the flight. Example
-165 now asks for both over the city. The loops themselves help none of the four:
-without them the error is the same.
+165 now asks for both over the city. The loops themselves help none of the six by
+more than 0.01 m: without them the error is about the same.
 
 At 168.5 s a match to drone 2 that would have corrected the error may have been
 dropped for being 1.6 m from the estimate.
