@@ -3126,6 +3126,23 @@ all eight, nothing collided, and all touched down at 1.5 m/s as before. The
 simulated flights do not run the visual-inertial odometry, so how it takes the
 faster descent is for a full flight to show.
 
+A full flight with both (2026-12-31), without air: the last drone landed 254 s
+after take-off, against 268 s on average in the five before it (260 s in the
+last). It saw 84.4%, nothing collided, and the drones came no closer than 7.5 m.
+They sank at up to 3.0 m/s, and the odometry drifted 0.02 to 0.07 m over the last
+12 s (0.02 to 0.10 m in the flight before, at 1.5 m/s), so the faster descent did
+not disturb it. The joint solve left 0.08, 0.09 and 0.10 m.
+
+Drone 3 was up to 1.7 m off on the pose it steered on, long before the descent.
+At 112 s its own loops turned that pose by 0.6 degrees, and the error grew with
+the way flown from there until corrections at 173 and 175 s. Its odometry was
+0.05 degrees and 0.35 m off at the time. Over 18 drones in six full flights the
+odometry's heading was never more than 0.16 degrees off, the steered pose's up to
+0.57, and 4.6 once after a wrong match. A loop that turns the pose much further
+than that is wrong, in heading as in tilt (`--loop-tilt`); leaving it out is
+still to be tried. At 168.5 s a match to drone 2 that would have corrected the
+error may have been dropped for being 1.6 m from the estimate.
+
 ###### Air drag and wind
 
 All flights so far were in still air without drag. `--drag`, `--wind` and
