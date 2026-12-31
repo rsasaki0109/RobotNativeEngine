@@ -24,6 +24,7 @@
 //! (`Quat::from_rotation_y(yaw)` turns it); the VIO world is gravity-aligned
 //! at the first frame, x forward, y left, z up, at the body's start.
 
+use crate::air::Gusts;
 use crate::map3d::CameraModel;
 use crate::scale::scale;
 use crate::simulated::{gaussian, Estimator, Simulation, FRAMES_PER_PICTURE, MATCH_INLIERS};
@@ -198,6 +199,7 @@ pub(crate) struct Rig {
     /// something, until [`Rig::take_bump`] (what a flight controller feels
     /// as a jolt in the accelerometer).
     bump: Option<Vec3>,
+    air: Gusts,
     pub(crate) corrections: usize,
     /// The newest frame's time, and the newest frame with a saved depth
     /// image until [`Rig::take_snapshot`].
@@ -213,7 +215,7 @@ fn vio_to_body() -> Quat {
 
 impl Rig {
     /// Drone `id` resting at `pad` facing `yaw`; `source` gives its
-    /// estimate.
+    /// estimate, and `air` what it flies through.
     pub(crate) fn new(
         id: usize,
         stage: &Stage,
@@ -221,6 +223,7 @@ impl Rig {
         yaw: f64,
         dir: &Path,
         source: Source,
+        air: Gusts,
     ) -> Self {
         let subs: &[&str] = match source {
             Source::Simulated(_) => &["slam"],
@@ -286,6 +289,7 @@ impl Rig {
             contacts: Vec::new(),
             last_contact: None,
             bump: None,
+            air,
             corrections: 0,
             frame_t: 0,
             snapshot: None,
@@ -389,6 +393,8 @@ impl Rig {
                 true_target,
                 truth_yaw + yaw_offset,
             );
+            let air = self.air.step(IMU_DT_S);
+            self.world.entity_mut(self.drone).insert(air);
             let before = self.truth();
             let velocity_before = self.velocity();
             multirotor_flight(&mut self.world, dt_step);

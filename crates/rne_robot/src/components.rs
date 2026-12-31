@@ -1169,8 +1169,9 @@ impl AckermannDrive {
 /// pose in a Y-up world. Position targets are converted into bounded velocity
 /// and acceleration commands. Its rotors only push, along the body's up axis:
 /// the body tilts to where the thrust points, and never falls faster than
-/// freely. There is no air drag. Invalid configurations are ignored
-/// transactionally by [`crate::multirotor_flight`].
+/// freely. The air neither slows nor pushes it, unless the entity has a
+/// [`MultirotorAir`] too. Invalid configurations are ignored transactionally by
+/// [`crate::multirotor_flight`].
 #[derive(Component, Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct MultirotorFlight {
@@ -1199,8 +1200,42 @@ pub struct MultirotorFlight {
     pub target_position_m: Vec3,
     /// Requested world-space heading in radians.
     pub target_yaw_rad: f64,
-    /// Bounded acceleration applied by the most recent simulation step.
+    /// Bounded acceleration the thrust gave in the most recent simulation step,
+    /// beyond carrying gravity. Without [`MultirotorAir`] it is the aircraft's.
     pub commanded_acceleration_m_s2: Vec3,
+}
+
+/// The air around a [`MultirotorFlight`]: how much it slows the aircraft, and
+/// the wind. An entity without it flies as in a vacuum.
+///
+/// The drag is linear in the airspeed, as that of spinning rotors is at the low
+/// speeds of small multirotors, where the body's quadratic drag is smaller. It
+/// is the same in every direction. The flight controller leans against the drag
+/// it feels, as fast as the thrust follows
+/// ([`MultirotorFlight::attitude_response_s`]) and within its limits: steady
+/// wind tilts the aircraft, gusts also push it off its way.
+#[derive(Component, Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MultirotorAir {
+    /// Deceleration per airspeed in inverse seconds: the drag coefficient over
+    /// the mass.
+    pub linear_drag_s_inv: f64,
+    /// World-space velocity of the air in meters per second.
+    pub wind_m_s: Vec3,
+}
+
+impl MultirotorAir {
+    /// The acceleration the air gives an aircraft of this world-space velocity.
+    pub fn drag_m_s2(&self, velocity_m_s: Vec3) -> Vec3 {
+        (self.wind_m_s - velocity_m_s) * self.linear_drag_s_inv
+    }
+
+    /// Returns whether the drag is finite and not negative and the wind finite.
+    pub fn is_valid(&self) -> bool {
+        self.linear_drag_s_inv.is_finite()
+            && self.linear_drag_s_inv >= 0.0
+            && self.wind_m_s.is_finite()
+    }
 }
 
 impl Default for MultirotorFlight {
@@ -1249,8 +1284,15 @@ impl MultirotorFlight {
     ///
     /// What it is to be is bounded by [`Self::max_acceleration_m_s2`], by what
     /// idling rotors leave of gravity, and by [`Self::max_tilt_rad`] of the thrust.
-    /// The thrust follows with [`Self::attitude_response_s`].
+    /// The thrust follows with [`Self::attitude_response_s`]. The air is still
+    /// and gives no drag.
     pub fn next_acceleration_m_s2(&self, position_m: Vec3, dt_s: f64) -> Vec3 {
+        self.next_thrust_m_s2(position_m, Vec3::ZERO, dt_s)
+    }
+
+    /// What the thrust gives beyond carrying gravity a time step after the
+    /// current one, against the acceleration `drag_m_s2` that the air gives.
+    pub(crate) fn next_thrust_m_s2(&self, position_m: Vec3, drag_m_s2: Vec3, dt_s: f64) -> Vec3 {
         let level = |v: Vec3, most: f64| {
             let share = (most / v.x.hypot(v.z).max(f64::MIN_POSITIVE)).min(1.0);
             Vec3::new(v.x * share, v.y, v.z * share)
@@ -1263,7 +1305,8 @@ impl MultirotorFlight {
             .y
             .clamp(-self.max_climb_speed_m_s, self.max_climb_speed_m_s);
         let mut wanted_m_s2 = ((velocity_m_s - self.velocity_m_s) * self.velocity_gain_s_inv)
-            .clamp_length_max(self.max_acceleration_m_s2);
+            .clamp_length_max(self.max_acceleration_m_s2)
+            - drag_m_s2;
         wanted_m_s2.y = wanted_m_s2.y.max((IDLE_THRUST - 1.0) * GRAVITY_M_S2);
         let level_m_s2 = (wanted_m_s2.y + GRAVITY_M_S2) * self.max_tilt_rad.tan();
         wanted_m_s2 = level(wanted_m_s2, level_m_s2);

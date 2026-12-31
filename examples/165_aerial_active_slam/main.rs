@@ -37,10 +37,15 @@
 //! nearby. `--simulate SEED` flies such a fleet in minutes, without a GPU
 //! and without visloc-rs, on a stand-in for its estimates and matches
 //! ([`simulated`]): for comparing planners over many flights
-//! (`tools/aerial_simulate.py`). The run goes to `DIR` (default
+//! (`tools/aerial_simulate.py`). `--drag K` slows the drones by K times their
+//! airspeed (1/s; about 0.25 for a small quadrotor), and with it `--wind W`
+//! blows a steady wind of W m/s towards +x and `--gust G` gusts of G m/s
+//! (standard deviation) round it ([`air`]); without them the air does
+//! nothing. The run goes to `DIR` (default
 //! `target/aerial_active_slam`) as a `EuRoC` tree that
 //! `tools/visual_active_slam_tsdf.py` takes (each drone's in `DIR/droneN`).
 
+mod air;
 mod avoid;
 mod city;
 mod map3d;
@@ -51,6 +56,7 @@ mod simulated;
 mod views;
 mod world;
 
+use air::{Air, Gusts};
 use avoid::Mover;
 use map3d::{CameraModel, Landing, View, VoxelMap};
 use rig::{PeerMatch, Rig, Snapshot, Source};
@@ -351,6 +357,21 @@ fn descent_m_s(above_m: f64) -> f64 {
     }
 }
 
+/// The air to fly through: `--drag K` (1/s), `--wind W` and `--gust G` (m/s).
+fn air_from_args() -> Air {
+    let number = |name: &str| number_arg(name).unwrap_or(0.0);
+    let air = Air {
+        drag_s_inv: number("--drag"),
+        wind_m_s: number("--wind"),
+        gust_m_s: number("--gust"),
+    };
+    assert!(
+        air.drag_s_inv > 0.0 || (air.wind_m_s == 0.0 && air.gust_m_s == 0.0),
+        "wind only acts through drag: --wind and --gust need --drag"
+    );
+    air
+}
+
 /// The server's options for `--meet`.
 fn meet_options() -> Vec<String> {
     vec![
@@ -576,8 +597,15 @@ struct Drone {
 }
 
 impl Drone {
-    fn new(id: usize, stage: &Stage, pad: Vec3, dir: &std::path::Path, source: Source) -> Self {
-        let rig = Rig::new(id, stage, pad, PAD_YAW_RAD, dir, source);
+    fn new(
+        id: usize,
+        stage: &Stage,
+        pad: Vec3,
+        dir: &std::path::Path,
+        source: Source,
+        air: Gusts,
+    ) -> Self {
+        let rig = Rig::new(id, stage, pad, PAD_YAW_RAD, dir, source, air);
         let hover = pad + Vec3::new(0.0, scale().takeoff_m, 0.0);
         let last = rig.truth().translation;
         let last_est = rig.estimate().translation;
@@ -1709,6 +1737,7 @@ fn main() {
     let count = number_arg("--drones").map_or(1, |n| n.max(1.0) as usize);
     let flag = |name: &str| std::env::args().any(|a| a == name);
     let seed = number_arg("--simulate").map(|n| n as u64);
+    let air = air_from_args();
     assert!(
         seed.is_none() || (server.is_none() && count > 1 && flag("--meet") && !flag("--movers")),
         "--simulate is for --drones N --meet, without --visloc and --movers"
@@ -1784,7 +1813,8 @@ fn main() {
             } else {
                 dir.clone()
             };
-            Drone::new(id, &stage, *pad, &dir, source)
+            let gusts = Gusts::new(air, 1009 * seed.unwrap_or(0) + 17 + id as u64);
+            Drone::new(id, &stage, *pad, &dir, source, gusts)
         })
         .collect();
 
