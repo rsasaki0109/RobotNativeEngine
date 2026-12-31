@@ -26,10 +26,12 @@ in PR #311, and the historical campaign notes below remain as experiment logs.
 
 ## What is done
 
-- **Go2 walking asset has no feet (#346).** Its fixed-joint children (feet,
-  head) are loose bodies left at the spawn point, so every Go2 result below
-  was measured on a robot walking on its calf ends, with stance gates that
-  are always on.
+- **The Go2 results below are for a robot without feet (#346).** They were
+  measured on what is now `unitree_go2_legacy`, whose fixed-joint children
+  (feet, head) are loose bodies left at the spawn point: it walks on its calf
+  ends, with stance gates that are always on. Since #521 `unitree_go2_dynamic`
+  keeps its feet and head, and the model-based trot (example 126) walks it;
+  the controllers below have not been re-measured on it.
 - **Go2 learning boundary.** The learned turn, sprint, and schedule searches,
   the torque pathway, and the aerial-duty test are all complete and pinned by
   tests and examples 52–65. Their turns were re-measured on 2026-09-27 after a
@@ -46,7 +48,7 @@ in PR #311, and the historical campaign notes below remain as experiment logs.
 
 | Goal | Wall | Measurement |
 |---|---|---|
-| Go2 parkour | Unknown until the walking asset has feet (#346) | The "2.1 cm swing-foot ceiling" matches the loose foot resting on the floor (y = 0.021 m); a 4 cm step topples the walk |
+| Go2 parkour | Not yet measured on the Go2 with feet (`unitree_go2_dynamic`); the measurement here is the footless `unitree_go2_legacy`'s (#346) | The "2.1 cm swing-foot ceiling" matches the loose foot resting on the floor (y = 0.021 m); a 4 cm step topples the walk |
 | Go2 commanded steering | No learned policy obeys the direction yet | The learned policies turn left whichever way they are told; hand differential thrust does steer both ways (measured 2026-09-27, after the yaw-axis fix) |
 | G1 heading hold | Heading gain is zero | v0.3 turns the commanded way for 50 s upright but runs far past its ±0.08 rad target; the old "no upright sustained turn" search scored the faulty yaw signal |
 | G1 higher speed | 60 Hz solver stability | Any forward command above the pinned 0.0276 m/s blows the solver up into NaNs |
