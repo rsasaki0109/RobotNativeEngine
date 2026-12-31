@@ -289,7 +289,7 @@ impl Body {
 
 /// Angles with `rotation = Rz(yaw) Ry(pitch) Rx(roll)`, as the model reads
 /// `q[3..6]`.
-fn roll_pitch_yaw(rotation: Quat) -> (f64, f64, f64) {
+pub(crate) fn roll_pitch_yaw(rotation: Quat) -> (f64, f64, f64) {
     let x = rotation * Vec3::X;
     let y = rotation * Vec3::Y;
     let z = rotation * Vec3::Z;

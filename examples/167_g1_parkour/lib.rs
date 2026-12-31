@@ -5,8 +5,11 @@
 //! by [`rne_wbc::WholeBodyController`] and held to the motors' limits.
 
 mod catch;
+pub mod estimate;
+pub mod felt;
 pub mod jump;
 pub mod plant;
+pub mod senses;
 pub mod stage;
 pub mod trot;
 pub mod vault;
