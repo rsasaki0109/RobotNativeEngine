@@ -208,6 +208,9 @@ const FITS: f64 = 0.8;
 const TIPS_COS: f64 = 0.92;
 /// Once it stands again it maps the ground anew this near, in metres.
 const ANEW_M: f64 = 1.5;
+/// It goes back to the map from before it fell, which it keeps for that this often, in seconds: it is
+/// between once and twice as old, and what it mapped as it slid is not on it.
+const KEEP_MAP_S: f64 = 1.0;
 /// The variance of the heights there from then on, until it sees them again, in m².
 const UNSURE_M2: f32 = 1.0;
 /// How high it stands then the map tells this far around it, up to so much higher or lower than it seemed,
@@ -431,6 +434,8 @@ pub struct Nav {
     turns_at: Option<Vec3>,
     /// In the house, how much longer it may make room after a fall before it goes on, in seconds.
     room_s: f64,
+    /// In the house, its map as it was a while ago and before that, and when, in seconds.
+    kept: [Option<(Vec<Cell>, f64)>; 2],
     /// In the open, until it is sure of its place again after a fall.
     before: Option<Before>,
     /// Whether it is on its way down from ground too steep.
@@ -483,6 +488,7 @@ impl Nav {
             round_rad: None,
             turns_at: None,
             room_s: 0.0,
+            kept: [None, None],
             before: None,
             goes_down: false,
             tips: false,
@@ -554,6 +560,7 @@ impl Nav {
                 self.tips = false;
             }
             self.look_back();
+            self.keep_map();
             self.take_frame();
             self.steer();
             if let Some(down) = self.way_down().filter(|_| self.state == State::Walking) {
@@ -662,7 +669,34 @@ impl Nav {
         self.gathered.clear();
         // What it mapped here while it slid is not where it seemed: the next look counts, not that.
         // But it does not see the floor beside it, and would walk into a low box that it forgot.
-        self.doubt_near(ANEW_M);
+        let [_, before] = std::mem::take(&mut self.kept);
+        if let Some((before, _)) = before {
+            self.restore_near(&before, ANEW_M);
+        } else {
+            self.doubt_near(ANEW_M);
+        }
+    }
+
+    fn keep_map(&mut self) {
+        let is_due = |(_, at_s): &(Vec<Cell>, f64)| self.time_s - at_s >= KEEP_MAP_S - 1.0e-9;
+        if !self.open && self.kept[0].as_ref().is_none_or(is_due) {
+            self.kept.swap(0, 1);
+            let mut cells = self.kept[0].take().map_or_else(Vec::new, |kept| kept.0);
+            cells.clone_from(&self.cells);
+            self.kept[0] = Some((cells, self.time_s));
+        }
+    }
+
+    /// Puts what it knew `before` this near, in metres, back on the map.
+    fn restore_near(&mut self, before: &[Cell], near_m: f64) {
+        let here = self.pose();
+        let grid = empty_grid();
+        for (index, cell) in self.cells.iter_mut().enumerate() {
+            let at = grid.grid_to_world(coord(index));
+            if (at.x - here.x_m).hypot(at.y - here.y_m) < near_m {
+                *cell = before[index];
+            }
+        }
     }
 
     /// The next look at the ground this near, in metres, counts for all, and what it has there until then for a little.
@@ -1742,9 +1776,23 @@ impl Nav {
             });
         }
         let here = self.pose();
-        let start = nearest_free(&costmap, Vec3::new(here.x_m, here.y_m, 0.0), GET_OUT_M)
+        let here = Vec3::new(here.x_m, here.y_m, 0.0);
+        // Rather not behind a wall that it stands beside.
+        let is_clear = |to: Vec3| {
+            let cells = ((to - here).length() / (0.5 * CELL_M)).ceil().max(1.0);
+            let mut on_way = (0..=cells as usize).map(|i| here + (to - here) * (i as f64 / cells));
+            // Once it is out of what it stands on or against.
+            let mut was_out = false;
+            !on_way.any(|at| {
+                let is_blocked = index(at).is_some_and(|index| blocked[index]);
+                was_out |= !is_blocked;
+                is_blocked && was_out
+            })
+        };
+        let start = nearest_free(&costmap, here, GET_OUT_M, is_clear)
+            .or_else(|| nearest_free(&costmap, here, GET_OUT_M, |_| true))
             .ok_or(PlanError::StartBlocked)?;
-        let goal = nearest_free(&costmap, goal, NUDGE_M).ok_or(PlanError::GoalBlocked)?;
+        let goal = nearest_free(&costmap, goal, NUDGE_M, |_| true).ok_or(PlanError::GoalBlocked)?;
         let config = GlobalPlannerConfig {
             cost_weight: 3.0,
             ..GlobalPlannerConfig::default()
@@ -2071,7 +2119,12 @@ fn price(path: &Path2d, costmap: &Costmap, at: Vec3, weight: f64) -> Option<f64>
 }
 
 /// `at`, or the middle of the nearest cell that is not lethal within so many metres.
-fn nearest_free(costmap: &Costmap, at: Vec3, within_m: f64) -> Option<Vec3> {
+fn nearest_free(
+    costmap: &Costmap,
+    at: Vec3,
+    within_m: f64,
+    is_fit: impl Fn(Vec3) -> bool,
+) -> Option<Vec3> {
     let here = costmap.world_to_grid(at)?;
     if !costmap.is_lethal(here) {
         return Some(at);
@@ -2083,7 +2136,8 @@ fn nearest_free(costmap: &Costmap, at: Vec3, within_m: f64) -> Option<Vec3> {
         .map(|(x, y)| (x * x + y * y, here.x + x, here.y + y))
         .filter(|&(_, x, y)| {
             let cell = GridCoord { x, y };
-            costmap.contains(cell) && !costmap.is_lethal(cell)
+            let is_free = costmap.contains(cell) && !costmap.is_lethal(cell);
+            is_free && is_fit(costmap.grid_to_world(cell))
         })
         .min()
         .map(|(_, x, y)| costmap.grid_to_world(GridCoord { x, y }))
@@ -2267,6 +2321,66 @@ mod tests {
         nav.forget_doubted();
         let kept = boxed.iter().filter(|index| nav.cells[**index].count > 0);
         assert_eq!(kept.copied().collect::<Vec<_>>(), [again]);
+    }
+
+    #[test]
+    fn after_a_fall_the_ground_near_it_is_as_it_was_before() {
+        let go2 = Quadruped::go2().unwrap();
+        let mut nav = Nav::new(
+            &go2,
+            std::array::from_fn(|joint| [0.0, 0.8, -1.6][joint % 3]),
+        );
+        let [near, far] = [0.5, 3.0].map(|x| index(Vec3::new(x, 0.0, 0.0)).unwrap());
+        let mut kept_m = Vec::new();
+        for second in 0..4 {
+            nav.time_s = f64::from(second) * KEEP_MAP_S;
+            for cell in [near, far] {
+                (nav.cells[cell].height_m, nav.cells[cell].count) = (second as f32, 9);
+            }
+            nav.keep_map();
+            // Not more often than that.
+            nav.time_s += 0.5 * KEEP_MAP_S;
+            nav.keep_map();
+            kept_m.push(
+                nav.kept
+                    .each_ref()
+                    .map(|kept| kept.as_ref().map(|(cells, _)| cells[near].height_m)),
+            );
+        }
+        let expected = [
+            [Some(0.0), None],
+            [Some(1.0), Some(0.0)],
+            [Some(2.0), Some(1.0)],
+            [Some(3.0), Some(2.0)],
+        ];
+        assert_eq!(kept_m, expected);
+        let [_, before] = std::mem::take(&mut nav.kept);
+        nav.restore_near(&before.unwrap().0, ANEW_M);
+        assert_eq!([near, far].map(|cell| nav.cells[cell].height_m), [2.0, 3.0]);
+    }
+
+    #[test]
+    fn a_way_does_not_start_behind_the_wall_it_stands_beside() {
+        let go2 = Quadruped::go2().unwrap();
+        let mut nav = Nav::new(
+            &go2,
+            std::array::from_fn(|joint| [0.0, 0.8, -1.6][joint % 3]),
+        );
+        let feet_m = (nav.odometry.position_m.z - STANDING_M) as f32;
+        // A long wall close to its left, and a box to its right: behind the wall is nearer than past the box.
+        for column in -60_i32..=60 {
+            for row in -60_i32..=60 {
+                let is_wall = (2..4).contains(&row);
+                let is_box = (-8..-4).contains(&row) && column.abs() <= 4;
+                let at = [column, row].map(|cell| CELL_M * (f64::from(cell) + 0.5));
+                let cell = &mut nav.cells[index(Vec3::new(at[0], at[1], 0.0)).unwrap()];
+                let height_m = if is_wall || is_box { 1.0 } else { 0.0 };
+                (cell.height_m, cell.count) = (feet_m + height_m, 9);
+            }
+        }
+        let path = nav.plan_on_map(Vec3::new(2.0, -1.0, 0.0), false).unwrap();
+        let start = path.point_at_distance(0.0).unwrap();
+        assert!(start.y < 0.1, "{start:?}");
     }
 
     #[test]
