@@ -208,6 +208,8 @@ const FITS: f64 = 0.8;
 const TIPS_COS: f64 = 0.92;
 /// Once it stands again it maps the ground anew this near, in metres.
 const ANEW_M: f64 = 1.5;
+/// The variance of the heights there from then on, until it sees them again, in m².
+const UNSURE_M2: f32 = 1.0;
 /// How high it stands then the map tells this far around it, up to so much higher or lower than it seemed,
 /// all in metres: at the height at which it fits in most cells, to so much, and in no fewer than so many.
 const LIFT_RANGE_M: f64 = 3.0;
@@ -658,8 +660,16 @@ impl Nav {
             self.lift_m = lift_m;
         }
         self.gathered.clear();
-        // What it mapped here while it slid is not where it seemed.
-        self.forget(|away_m| away_m < ANEW_M);
+        // What it mapped here while it slid is not where it seemed: the next look counts, not that.
+        // But it does not see the floor beside it, and would walk into a low box that it forgot.
+        let here = self.pose();
+        let grid = empty_grid();
+        for (index, cell) in self.cells.iter_mut().enumerate() {
+            let at = grid.grid_to_world(coord(index));
+            if cell.count > 0 && (at.x - here.x_m).hypot(at.y - here.y_m) < ANEW_M {
+                (cell.variance_m2, cell.count) = (UNSURE_M2, 2);
+            }
+        }
     }
 
     /// Where there are no walls, the way straight down, without a turn, from ground steeper than it
