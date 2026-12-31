@@ -683,8 +683,8 @@ fn round_off(sim: &mut Sim, pushes_s: &[f64], limit_s: f64) -> Status {
 fn a_round_goes_on_after_a_fall_and_past_a_place_without_a_way() {
     let mut sim = sim(Kind::House, 6.0);
     assert!(!sim.go_round(&[], 0.5));
-    // The second one is inside a block.
-    assert!(sim.go_round(&[[-2.5, -3.0], [1.7, -0.2]], 0.5));
+    // The first one has room around it, the second one is inside a block.
+    assert!(sim.go_round(&[[-2.0, -3.0], [1.7, -0.2]], 0.5));
     assert!(sim.add_place([-8.0, -2.5], 0.5));
     let status = round_off(&mut sim, &[8.0], 150.0);
     let stops = status.round.unwrap().stops;
