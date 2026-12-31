@@ -411,23 +411,25 @@ is the walk that feels bumps and ramps; it pushes harder than the ice can hold a
 falls. The second finds out with its feet. While a foot that stands slides, the
 friction is all that slows the body, so it tells the friction from that, asks no more
 of the ground from then on, and takes smaller, narrower and quicker steps. When the
-ground turns under a flat sole it takes shorter steps too.*
+ground turns under a flat sole it takes shorter steps too. A foot that slips for less
+than 20 ms, or on fewer than three corners of its sole, has only settled on a bump, and
+tells nothing.*
 
 | Rocking slabs | Slick slabs | Feels bumps and ramps | Learns its footing |
 |---|---|---|---|
-| all, by 2 cm | none | 8 of 16 | 11 of 16 |
-| all, by 3 cm | none | 4 of 16 | 11 of 16 |
-| none | all, friction 0.3 | 0 of 16 | 16 of 16 |
-| none | all, friction 0.1 | 0 of 16 | 15 of 16 |
-| none | half, friction 0.1 | 0 of 16 | 13 of 16 |
-| first half, by 2 cm | second half, friction 0.1 | 0 of 16 | 13 of 16 |
-| half, by 2 cm | half, friction 0.3 | 0 of 16 | 3 of 16 |
-| half, by 2 cm | half, friction 0.1 | 0 of 16 | 2 of 16 |
+| all, by 2 cm | none | 11 of 16 | 16 of 16 |
+| all, by 3 cm | none | 2 of 16 | 11 of 16 |
+| none | all, friction 0.3 | 0 of 16 | 14 of 16 |
+| none | all, friction 0.1 | 0 of 16 | 16 of 16 |
+| none | half, friction 0.1 | 0 of 16 | 11 of 16 |
+| first half, by 2 cm | second half, friction 0.1 | 0 of 16 | 16 of 16 |
+| half, by 2 cm | half, friction 0.3 | 0 of 16 | 7 of 16 |
+| half, by 2 cm | half, friction 0.1 | 0 of 16 | 0 of 16 |
 
 *Who gets to the end of 11.3 m, on sixteen pavings from seeds that nothing was tuned
-on (`--sweep`). They were counted twice: after the first count one parameter was
-changed, chosen on other seeds. The film shows the first of the sixth row. In the last two rows the kinds are mixed, a quarter of the slabs
-are both, and it mostly falls. The slabs are level at rest. How the feet and the body
+on (`--sweep`). They were counted twice: after the first count the way it tells
+sliding was changed, chosen on other seeds. In the last two rows the kinds are mixed,
+a quarter of the slabs are both, and it mostly falls. The slabs are level at rest. How the feet and the body
 move is read from the simulator without noise; a real robot would have to estimate
 that.
 [source](../examples/179_g1_loose_ground/main.rs)*
@@ -444,19 +446,22 @@ footprints are where the robot takes its feet to be.*
 
 | Ground | Told how it moves | Trusts its feet | Doubts its feet |
 |---|---|---|---|
-| level and firm | 15 of 16 | 15 of 16 | 16 of 16 |
-| friction 0.3 | 16 of 16 | 3 of 16 | 16 of 16 |
-| friction 0.1 | 16 of 16 | 0 of 16 | 11 of 16 |
-| slabs that rock by 2 cm | 8 of 16 | 3 of 16 | 6 of 16 |
-| the same, then friction 0.1 | 10 of 16 | 0 of 16 | 9 of 16 |
-| bumps of 2 cm, ramps of 10 % | 11 of 16 | 3 of 16 | 6 of 16 |
-| bumps of 3 cm, ramps of 15 % | 1 of 16 | 3 of 16 | 3 of 16 |
+| level and firm | 16 of 16 | 16 of 16 | 16 of 16 |
+| friction 0.3 | 16 of 16 | 0 of 16 | 14 of 16 |
+| friction 0.1 | 16 of 16 | 0 of 16 | 13 of 16 |
+| slabs that rock by 2 cm | 16 of 16 | 8 of 16 | 11 of 16 |
+| the same, then friction 0.1 | 16 of 16 | 0 of 16 | 5 of 16 |
+| bumps of 2 cm, ramps of 10 % | 16 of 16 | 9 of 16 | 12 of 16 |
+| bumps of 3 cm, ramps of 15 % | 9 of 16 | 4 of 16 | 10 of 16 |
 
 *Who gets past 10.6 m, on sixteen grounds each from seeds that nothing was tuned on
 (`--sweep`). All three walk like the robot above that learns its footing. The film
 shows a ground picked from six for the difference to be seen; it is not one of the
-table. The robots that doubted their feet and got over were wrong about their tilt by
-up to 0.9 degrees, and by up to 1 m about where they were in the end: without eyes
+table. As above, the grounds were counted twice, with a change chosen on others in
+between. That change took slips of less than 10 ms for a foot that settles: it helps
+the robot that doubts on bumps, and costs it where ice follows the slabs that rock (11
+of 16 before). The robots that doubted their feet and got over were wrong about their
+tilt by up to 1.6 degrees, and by up to 1 m about where they were in the end: without eyes
 nothing puts that right. The inertial sensor and the joints have noise, biases and
 offsets; the switches always tell the truth, no sensor is late, and the robot knows
 its own masses and begins at rest where it is told.
