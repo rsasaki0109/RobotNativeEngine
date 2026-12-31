@@ -1,6 +1,7 @@
 //! Standing: both soles stay where they are on the floor and the center of
 //! mass over the middle between them, whatever the hand does.
 
+use g1_parkour::estimate::{heading, turn};
 use g1_parkour::walk::{Foothold, Step, WalkPlan};
 use rne_dynamics::{center_of_mass, com_jacobian, link_motions, ArticulatedModel};
 use rne_ecs::Entity;
@@ -62,12 +63,6 @@ fn turning_axes(q: &[f64]) -> [Vec3; 3] {
     ]
 }
 
-/// Which way a foot points, to the left of straight ahead.
-pub(crate) fn heading(foot: Quat) -> f64 {
-    let ahead = foot * Vec3::X;
-    (-ahead.z).atan2(ahead.x)
-}
-
 /// Two feet on the floor.
 #[derive(Clone, Debug)]
 pub(crate) struct Stance {
@@ -90,15 +85,6 @@ pub(crate) fn tilt_angles(tilt: Quat) -> [f64; 3] {
         (-x.z).clamp(-1.0, 1.0).asin(),
         x.y.atan2(x.x),
     ]
-}
-
-/// The turn that takes one rotation to another, as a small rotation vector.
-pub(crate) fn turn(from: Quat, to: Quat) -> Vec3 {
-    let mut turn = to * from.inverse();
-    if turn.w < 0.0 {
-        turn = -turn;
-    }
-    Vec3::new(turn.x, turn.y, turn.z) * 2.0
 }
 
 impl Stance {

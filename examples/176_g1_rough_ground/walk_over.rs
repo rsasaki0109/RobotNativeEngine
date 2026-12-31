@@ -1,5 +1,6 @@
 //! The walk over ground the robot has not been told about.
 
+use g1_parkour::felt::Felt;
 use g1_parkour::plant::{upright, Plant, State, CONTROL_HZ};
 use g1_parkour::stage::{tiles, Moment, Recorder};
 use g1_parkour::vault::{add_contact_shapes, GUARDS};
@@ -87,6 +88,57 @@ pub enum Knows {
     Picks,
 }
 
+/// How the robot knows its own posture and motion.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Itself {
+    /// As the simulator has it.
+    Told,
+    /// From an inertial sensor in its pelvis, the angles of its joints and
+    /// switches under its soles, taking every foot that touches to stand.
+    Trusts,
+    /// The same, but it tells the feet that slide from those that stand.
+    Doubts,
+}
+
+/// The furthest it has been off about itself before it falls.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Lost {
+    /// Where it is, over the ground.
+    pub place_m: f64,
+    pub speed_m_s: f64,
+    pub tilt_deg: f64,
+}
+
+/// What it makes of its sensors, and how good that is.
+struct Sensing {
+    felt: Option<Felt>,
+    lost: Lost,
+}
+
+impl Sensing {
+    fn new(itself: Itself, seed: u64, plant: &Plant) -> Self {
+        Self {
+            felt: (itself != Itself::Told)
+                .then(|| Felt::new(seed, plant, itself == Itself::Doubts)),
+            lost: Lost::default(),
+        }
+    }
+
+    /// The state as the robot has it, `real` being the one it is in.
+    fn state(&mut self, plant: &Plant, real: &State, pads: [[bool; 4]; 2]) -> Option<State> {
+        let state = self.felt.as_mut()?.state(plant, pads);
+        let [taken, is] = [&state, real].map(|state| state.motions[0].world_transform);
+        let off = taken.translation - is.translation;
+        let tilt = (taken.rotation * Vec3::Z).angle_between(is.rotation * Vec3::Z);
+        let speed = (state.com_velocity - real.com_velocity).length();
+        let lost = &mut self.lost;
+        lost.place_m = lost.place_m.max(off.x.hypot(off.z));
+        lost.speed_m_s = lost.speed_m_s.max(speed);
+        lost.tilt_deg = lost.tilt_deg.max(tilt.to_degrees());
+        Some(state)
+    }
+}
+
 /// How a walk went.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Report {
@@ -104,6 +156,8 @@ pub struct Report {
     pub least_grip: f64,
     pub trunk_tilt_deg: f64,
     pub torque_share: f64,
+    /// Nothing if it is told how it moves.
+    pub lost: Lost,
 }
 
 pub fn root() -> PathBuf {
@@ -152,30 +206,37 @@ fn pads(plant: &Plant, state: &State) -> [[bool; 4]; 2] {
     })
 }
 
-/// Where each foot came down, lying on the ground.
-fn footprints(ground: &dyn Ground, strider: &Strider) -> Vec<RenderSceneItem> {
+/// Where the feet came down, and in white where the robot takes that to be.
+fn footprints(
+    ground: &dyn Ground,
+    prints: &[(usize, Vec3)],
+    strider: &Strider,
+) -> Vec<RenderSceneItem> {
     const COLOURS: [[f32; 3]; 2] = [[1.0, 0.1, 0.75], [0.1, 1.0, 1.0]];
-    strider
-        .landings
-        .iter()
-        .filter_map(|landing| {
-            let (at, up) = ground.at(landing.at.x, landing.at.z)?;
-            let [r, g, b] = COLOURS[landing.foot];
-            Some(RenderSceneItem {
-                shape: VisualShape::Box { size_m: PRINT_M },
-                transform: Transform3 {
-                    translation: at + up * 0.012,
-                    rotation: Quat::from_rotation_arc(Vec3::Y, up),
-                    // The box drawn is one across.
-                    scale: PRINT_M,
-                },
-                color_rgba: [r, g, b, 1.0],
-                mesh: None,
-                base_color_texture: None,
-                material: PbrMaterial::new([r, g, b, 1.0], 0.6, 0.0, [r, g, b]),
-            })
+    let print = |place: Vec3, over_m: f64, [r, g, b]: [f32; 3]| {
+        let (at, up) = ground.at(place.x, place.z)?;
+        Some(RenderSceneItem {
+            shape: VisualShape::Box { size_m: PRINT_M },
+            transform: Transform3 {
+                translation: at + up * over_m,
+                rotation: Quat::from_rotation_arc(Vec3::Y, up),
+                // The box drawn is one across.
+                scale: PRINT_M,
+            },
+            color_rgba: [r, g, b, 1.0],
+            mesh: None,
+            base_color_texture: None,
+            material: PbrMaterial::new([r, g, b, 1.0], 0.6, 0.0, [r, g, b]),
         })
-        .collect()
+    };
+    let mut items = Vec::new();
+    for ((foot, at), landing) in prints.iter().zip(&strider.landings) {
+        items.extend(print(*at, 0.012, COLOURS[*foot]));
+        if landing.at != *at {
+            items.extend(print(landing.at, 0.006, MEANT));
+        }
+    }
+    items
 }
 
 /// Where the next steps are to go.
@@ -264,16 +325,42 @@ fn seen(eyes: &Sees) -> Vec<RenderSceneItem> {
 }
 
 /// Walks to the end and stands there a second.
+///
+/// # Panics
+///
+/// When the robot's scene does not load.
 pub fn run(ground: &dyn Ground, knows: Knows, film: bool) -> (Report, Vec<Moment>) {
+    run_as(ground, knows, Itself::Told, film)
+}
+
+/// The same for a robot that knows itself by its own sensors; it has no LiDAR.
+///
+/// # Panics
+///
+/// As `run`, and if it is to see the ground but not told how it moves.
+pub fn run_as(
+    ground: &dyn Ground,
+    knows: Knows,
+    itself: Itself,
+    film: bool,
+) -> (Report, Vec<Moment>) {
     let mut plant = load(ground);
     let mut strider = Strider::new(&plant.bodies[0], Vec3::new(GOAL_M, LOW_M, 0.0), true);
     if knows != Knows::Nothing {
         strider = strider.on_rough();
     }
     strider.picks = knows == Knows::Picks;
-    strider.footing = (knows == Knows::Learns).then(Footing::default);
+    let told = itself == Itself::Told;
+    strider.footing = (knows == Knows::Learns).then(|| {
+        if told {
+            Footing::default()
+        } else {
+            Footing::felt()
+        }
+    });
     let start = Vec3::new(0.0, LOW_M, 0.0);
     let mut eyes = matches!(knows, Knows::Sees | Knows::Picks).then(|| {
+        assert!(told, "the map needs to know where it is");
         Sees(
             Eyes::told(&plant, ground.seed(), start, GOAL_M, ground.told_m()),
             RefCell::default(),
@@ -291,30 +378,40 @@ pub fn run(ground: &dyn Ground, knows: Knows, film: bool) -> (Report, Vec<Moment
         least_grip: f64::INFINITY,
         trunk_tilt_deg: 0.0,
         torque_share: 0.0,
+        lost: Lost::default(),
     };
     let height = |at: Vec3| ground.at(at.x, at.z).map_or(0.0, |(ground, _)| ground.y);
     let mut map = Vec::new();
+    let mut sensing = Sensing::new(itself, ground.seed(), &plant);
+    // Where the feet have come down.
+    let mut prints = Vec::new();
     let mut stood_s = 0.0;
     for tick in 0..(LONGEST_S * CONTROL_HZ) as usize {
-        let state = plant.state(0);
+        let real = plant.state(0);
+        let on = pads(&plant, &real);
+        let felt = sensing.state(&plant, &real, on);
+        let state = felt.as_ref().unwrap_or(&real);
         report.seconds = tick as f64 / CONTROL_HZ;
-        report.reached_m = state.com.x;
+        report.reached_m = real.com.x;
         if tick == (SETTLE_S * CONTROL_HZ) as usize {
-            strider.go(1, soles(&plant.bodies[0], &state));
+            strider.go(1, soles(&plant.bodies[0], state));
         }
         if let Some(rough) = &mut strider.rough {
-            rough.pads = pads(&plant, &state);
+            rough.pads = on;
         }
         let touches = FEET.map(|foot| plant.touching(&[foot]));
         let sight = eyes.as_ref().map(|eyes| eyes as &dyn Sight);
-        let torque = strider.control(&plant.bodies[0], &state, touches, sight);
+        let torque = strider.control(&plant.bodies[0], state, touches, sight);
+        if let Some(landing) = strider.landings.get(prints.len()) {
+            prints.push((landing.foot, soles(&plant.bodies[0], &real)[landing.foot]));
+        }
         if let Some(footing) = &strider.footing {
             report.least_grip = report.least_grip.min(footing.grip);
         }
         for (torque, limit) in torque.iter().zip(&plant.bodies[0].torque_limit_nm) {
             report.torque_share = report.torque_share.max(torque.abs() / limit);
         }
-        let trunk = state.motions[strider.torso].world_transform.rotation * upright().inverse();
+        let trunk = real.motions[strider.torso].world_transform.rotation * upright().inverse();
         let tilt = (trunk * Vec3::Y).angle_between(Vec3::Y).to_degrees();
         report.trunk_tilt_deg = report.trunk_tilt_deg.max(tilt);
         let looked_at = |com: Vec3| {
@@ -322,7 +419,7 @@ pub fn run(ground: &dyn Ground, knows: Knows, film: bool) -> (Report, Vec<Moment
             let middle = Vec3::X * ((station + 0.5) * STATION_M);
             middle + Vec3::Y * (height(middle) + 0.66)
         };
-        if state.com.y < height(state.com) + 0.4 {
+        if real.com.y < height(real.com) + 0.4 {
             report.fell = true;
             // The film shows it go down, its motors off.
             let slack = vec![0.0; torque.len()];
@@ -330,7 +427,7 @@ pub fn run(ground: &dyn Ground, knows: Knows, film: bool) -> (Report, Vec<Moment
             for _ in 0..lies as usize {
                 let com = plant.state(0).com;
                 recorder.record(&plant, looked_at(com), SHOT, || {
-                    let mut items = footprints(ground, &strider);
+                    let mut items = footprints(ground, &prints, &strider);
                     items.extend(ground.drawn_now(&plant));
                     items
                 });
@@ -344,8 +441,8 @@ pub fn run(ground: &dyn Ground, knows: Knows, film: bool) -> (Report, Vec<Moment
                 break;
             }
         }
-        recorder.record(&plant, looked_at(state.com), SHOT, || {
-            let mut items = footprints(ground, &strider);
+        recorder.record(&plant, looked_at(real.com), SHOT, || {
+            let mut items = footprints(ground, &prints, &strider);
             items.extend(map.iter().cloned());
             items.extend(meant(&strider));
             items.extend(ground.drawn_now(&plant));
@@ -365,6 +462,7 @@ pub fn run(ground: &dyn Ground, knows: Knows, film: bool) -> (Report, Vec<Moment
     report.steps = landings.len();
     report.moved_steps = landings.iter().filter(|l| l.off_m > MOVED_M).count();
     report.furthest_m = landings.iter().map(|l| l.off_m).fold(0.0, f64::max);
-    report.edge_steps = landings.iter().filter(|l| on_edge(ground, l.at)).count();
+    report.edge_steps = prints.iter().filter(|(_, at)| on_edge(ground, *at)).count();
+    report.lost = sensing.lost;
     (report, recorder.moments)
 }

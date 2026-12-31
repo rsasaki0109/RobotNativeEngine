@@ -2,16 +2,14 @@
 //! the legs' giving the torques that keep the balance, and its hands moved along
 //! straight lines.
 
-use crate::estimate::Estimate;
 use crate::motion::{Motion, MOVED, PER_HAND};
 use crate::room::{frame_names, Room, Shove, DRAWERS, ROLL, SHOVE_S, TABLE_M};
-use crate::senses::Senses;
 use crate::sight::{Limb, Seen};
-use crate::stance::{
-    base_twist, heading, tilt_angles, turn, upright, Moving, Stance, BASE, PELVIS_M,
-};
+use crate::stance::{base_twist, tilt_angles, upright, Moving, Stance, BASE, PELVIS_M};
 use crate::touch::{Steps, Touch};
+use g1_parkour::estimate::{heading, turn, Estimate};
 use g1_parkour::plant::Body;
+use g1_parkour::senses::Senses;
 use g1_parkour::walk::{stand_angle, Walker};
 use rne_ai::{UrdfJointPositionTarget, UrdfSceneSim};
 use rne_core::{SimDuration, SimTime};
