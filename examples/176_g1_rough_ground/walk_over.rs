@@ -4,6 +4,7 @@ use g1_parkour::plant::{upright, Plant, State, CONTROL_HZ};
 use g1_parkour::stage::{tiles, Moment, Recorder};
 use g1_parkour::vault::{add_contact_shapes, GUARDS};
 use g1_parkour::walk::{self, soles, Foothold, FEET, SOLE};
+use g1_shoved::footing::Footing;
 use g1_shoved::rough::{Lies, Place, Sight};
 use g1_shoved::strider::Strider;
 use g1_stepping_stones::eyes::{Eyes, CELL_M, SOLE_HALF_M};
@@ -59,8 +60,16 @@ pub trait Ground {
     /// The LiDAR does not see the ground at the feet. The robot is told that it
     /// is flat from its heels to this far ahead of them.
     fn told_m(&self) -> f64;
+    /// Friction of the soles; a contact has the mean of both sides.
+    fn soles_friction(&self) -> f64 {
+        1.0
+    }
     /// Puts it into the world of the robot.
     fn lay(&self, plant: &mut Plant);
+    /// What there is to draw of it now, if it moves.
+    fn drawn_now(&self, _plant: &Plant) -> Vec<RenderSceneItem> {
+        Vec::new()
+    }
 }
 
 /// What the robot knows of the ground.
@@ -70,7 +79,9 @@ pub enum Knows {
     Nothing,
     /// What its soles feel.
     Feels,
-    /// Also what the LiDAR in its head has seen so far.
+    /// Also how slippery it is, and whether it is loose, as it finds out.
+    Learns,
+    /// What its soles feel, and what the LiDAR in its head has seen so far.
     Sees,
     /// The same, and it picks where to step from that.
     Picks,
@@ -89,6 +100,8 @@ pub struct Report {
     pub furthest_m: f64,
     /// Steps on an edge: the ground under the corners of the sole is not even.
     pub edge_steps: usize,
+    /// The least friction it has counted on, if it learns that.
+    pub least_grip: f64,
     pub trunk_tilt_deg: f64,
     pub torque_share: f64,
 }
@@ -114,7 +127,9 @@ fn load(ground: &dyn Ground) -> Plant {
     add_contact_shapes(&mut plant, &GUARDS);
     ground.lay(&mut plant);
     for name in FEET {
-        assert!(plant.sim.set_named_collider_friction(name, 1.0));
+        assert!(plant
+            .sim
+            .set_named_collider_friction(name, ground.soles_friction()));
     }
     let feet = [-HALF_STANCE_M, HALF_STANCE_M].map(|side| Foothold {
         sole: Vec3::new(0.0, LOW_M, side),
@@ -256,6 +271,7 @@ pub fn run(ground: &dyn Ground, knows: Knows, film: bool) -> (Report, Vec<Moment
         strider = strider.on_rough();
     }
     strider.picks = knows == Knows::Picks;
+    strider.footing = (knows == Knows::Learns).then(Footing::default);
     let start = Vec3::new(0.0, LOW_M, 0.0);
     let mut eyes = matches!(knows, Knows::Sees | Knows::Picks).then(|| {
         Sees(
@@ -272,6 +288,7 @@ pub fn run(ground: &dyn Ground, knows: Knows, film: bool) -> (Report, Vec<Moment
         moved_steps: 0,
         furthest_m: 0.0,
         edge_steps: 0,
+        least_grip: f64::INFINITY,
         trunk_tilt_deg: 0.0,
         torque_share: 0.0,
     };
@@ -291,6 +308,9 @@ pub fn run(ground: &dyn Ground, knows: Knows, film: bool) -> (Report, Vec<Moment
         let touches = FEET.map(|foot| plant.touching(&[foot]));
         let sight = eyes.as_ref().map(|eyes| eyes as &dyn Sight);
         let torque = strider.control(&plant.bodies[0], &state, touches, sight);
+        if let Some(footing) = &strider.footing {
+            report.least_grip = report.least_grip.min(footing.grip);
+        }
         for (torque, limit) in torque.iter().zip(&plant.bodies[0].torque_limit_nm) {
             report.torque_share = report.torque_share.max(torque.abs() / limit);
         }
@@ -310,7 +330,9 @@ pub fn run(ground: &dyn Ground, knows: Knows, film: bool) -> (Report, Vec<Moment
             for _ in 0..lies as usize {
                 let com = plant.state(0).com;
                 recorder.record(&plant, looked_at(com), SHOT, || {
-                    footprints(ground, &strider)
+                    let mut items = footprints(ground, &strider);
+                    items.extend(ground.drawn_now(&plant));
+                    items
                 });
                 plant.step(std::slice::from_ref(&slack));
             }
@@ -326,6 +348,7 @@ pub fn run(ground: &dyn Ground, knows: Knows, film: bool) -> (Report, Vec<Moment
             let mut items = footprints(ground, &strider);
             items.extend(map.iter().cloned());
             items.extend(meant(&strider));
+            items.extend(ground.drawn_now(&plant));
             items
         });
         plant.step(&[torque]);
