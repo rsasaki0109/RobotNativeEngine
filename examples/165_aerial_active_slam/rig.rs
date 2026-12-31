@@ -26,7 +26,7 @@
 
 use crate::air::Gusts;
 use crate::map3d::CameraModel;
-use crate::scale::scale;
+use crate::scale::{scale, Scale};
 use crate::simulated::{gaussian, Estimator, Simulation, FRAMES_PER_PICTURE, MATCH_INLIERS};
 use crate::world::Stage;
 use rne_core::SimDuration;
@@ -940,6 +940,22 @@ fn texture_mask(rgba: &[u8], width: u32, look: Texture) -> Vec<bool> {
     mask
 }
 
+/// The server's options for its own loops at this scale.
+fn loop_options(scale: &Scale) -> Vec<String> {
+    [
+        ("--loop-depth", scale.loop_depth_m),
+        ("--loop-pointwise", scale.loop_pointwise_deg),
+        ("--loop-sigma-scale", scale.loop_sigma_scale),
+        ("--loop-tilt", scale.loop_tilt_deg),
+        ("--loop-yaw", scale.loop_yaw_deg),
+        ("--odometry-yaw-sigma", scale.odometry_yaw_sigma_deg),
+    ]
+    .into_iter()
+    .filter_map(|(name, value)| Some([name.to_string(), value?.to_string()]))
+    .flatten()
+    .collect()
+}
+
 /// `extra`: more of the server's options (`--odometry-sigma` with `--meet`).
 fn start_server(server: &str, extra: &[String], dir: &Path) -> Server {
     let config = std::env::var("VISLOC_CONFIG").unwrap_or_else(|_| {
@@ -964,30 +980,7 @@ fn start_server(server: &str, extra: &[String], dir: &Path) -> Server {
         // rather than when the background optimization merges, a minute
         // later at this map size.
         .arg("--pose-graph")
-        .args(
-            scale()
-                .loop_depth_m
-                .map(|m| vec!["--loop-depth".to_string(), m.to_string()])
-                .unwrap_or_default(),
-        )
-        .args(
-            scale()
-                .loop_pointwise_deg
-                .map(|d| vec!["--loop-pointwise".to_string(), d.to_string()])
-                .unwrap_or_default(),
-        )
-        .args(
-            scale()
-                .loop_sigma_scale
-                .map(|s| vec!["--loop-sigma-scale".to_string(), s.to_string()])
-                .unwrap_or_default(),
-        )
-        .args(
-            scale()
-                .loop_tilt_deg
-                .map(|d| vec!["--loop-tilt".to_string(), d.to_string()])
-                .unwrap_or_default(),
-        )
+        .args(loop_options(scale()))
         // It starts from rest; without this the first window's velocity is
         // free, and over plain ground the images throw it half a metre off.
         .arg("--static-hold")
@@ -1182,5 +1175,16 @@ mod tests {
         }
         assert!((velocity - expected).length() < 1e-9);
         assert!(rotation.angle_between(attitude(400)) < 1e-6);
+    }
+
+    #[test]
+    fn the_city_tells_the_server_how_far_to_trust_its_own_loops() {
+        let options = loop_options(&crate::scale::CITY).join(" ");
+        assert_eq!(
+            options,
+            "--loop-depth 60 --loop-pointwise 0.5 --loop-sigma-scale 2 \
+             --loop-tilt 0.2 --loop-yaw 0.3 --odometry-yaw-sigma 0.02"
+        );
+        assert!(loop_options(&crate::scale::APARTMENT).is_empty());
     }
 }
