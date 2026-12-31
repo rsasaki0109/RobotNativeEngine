@@ -211,10 +211,9 @@ impl GetUp {
 }
 
 /// The legs' angles to stand as the `gait` stands on ground square to the body, where `up` is up in the
-/// body's frame: on
-/// a slope the feet are out of the middle, downhill, so that the weight is above them. With `less`
-/// the body then leans [`LESS_RAD`] less than the ground.
-fn standing(go2: &Quadruped, gait: &TrotParams, up: Vec3, less: bool) -> [Leg; 4] {
+/// body's frame: on a slope the feet are out of the middle, downhill, so that the weight is above them.
+/// With `less` the body then leans [`LESS_RAD`] less than the ground.
+pub fn standing(go2: &Quadruped, gait: &TrotParams, up: Vec3, less: bool) -> [Leg; 4] {
     let lean_rad = up.x.hypot(up.y).atan2(up.z);
     let feet = gait.stand_feet_m(go2, lean_rad.tan());
     let less_rad = if less { lean_rad.min(LESS_RAD) } else { 0.0 };

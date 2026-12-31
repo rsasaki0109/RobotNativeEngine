@@ -975,6 +975,63 @@ fn gets_up_by_its_own_motors_however_it_lies() {
 }
 
 #[test]
+fn set_on_its_feet_on_the_side_of_a_bank_it_stays_up() {
+    let stays_up = |k: u32| {
+        let mut sim = Sim::new(&Options {
+            course: Kind::Field,
+            level: Some(20.0),
+            seed: 1 + u64::from(k) / 4,
+            // On either side of the bank, facing any way.
+            start: [
+                if k.is_multiple_of(2) { 4.0 } else { 6.0 },
+                0.5 * f64::from(k % 7) - 1.5,
+                1.1 * f64::from(k),
+            ],
+            ..Options::default()
+        })
+        .unwrap();
+        sim.throw_down(u64::from(k)).unwrap();
+        sim.step(1000).unwrap();
+        let falls = sim.status().unwrap().falls;
+        sim.stand_up().unwrap();
+        sim.step(1500).unwrap();
+        sim.status().unwrap().falls == falls
+    };
+    let up = (0..48).filter(|k| stays_up(*k)).count();
+    // 47 now; 37 if it is set down level.
+    assert!(up >= 44, "{up} of 48");
+}
+
+#[test]
+fn goes_on_after_any_number_of_falls_as_long_as_it_gets_nearer() {
+    let mut sim = Sim::new(&Options {
+        course: Kind::Field,
+        level: Some(8.0),
+        seed: 1,
+        ..Options::default()
+    })
+    .unwrap();
+    sim.step(500).unwrap();
+    assert!(sim.go_round(&[[8.0, 0.0]], 0.5));
+    // Thrown down on the level ground before, between and behind the bank and the gully.
+    let mut at_x_m = [-6.5, -0.5, 0.8, 5.5].into_iter().peekable();
+    for _ in 0..3000 {
+        sim.step(50).unwrap();
+        let status = sim.status().unwrap();
+        if status.round.as_ref().unwrap().is_over() {
+            break;
+        }
+        if status.phase == Phase::Up && at_x_m.next_if(|x_m| status.position_m[0] > *x_m).is_some()
+        {
+            sim.throw_down(3).unwrap();
+        }
+    }
+    let round = sim.status().unwrap().round.unwrap();
+    assert!(round.stops[0].falls >= 4);
+    assert_eq!(round.stops[0].outcome, Some(Outcome::Arrived), "{round:?}");
+}
+
+#[test]
 fn having_got_up_on_the_side_of_a_bank_it_stands_wider_and_lower_for_a_while() {
     // How far the feet are out to the sides and below the body, in the body's frame, on average.
     let stance = |sim: &Sim| {

@@ -80,7 +80,8 @@ alone (`sim/src/get_up.rs`):
 
 If that fails it tries again, over the other side. If it leaned too far as it pushed itself up, on the side of a bank, it stretches
 the legs downhill the next time, so that its body leans up to 23 degrees less than the ground. After five tries the simulator sets it on its
-feet, and the page says so. On the field that is on level ground, if there is any within 60 cm.
+feet, and the page says so. On the field that is where the ground is about level, if there is such a place within 60 cm,
+and the body leans as the ground there does. Set down level instead on the sides of the bank and the gully, it had only a foot or two on the ground, and fell at once in 81 of 300 trials; now in 4.
 
 The legs could pass through each other and through the body here, as the robot does not touch itself. So the motion was chosen
 to keep them apart: between the middle lines of two legs, or of a leg and the body's box, there are always at least 3.5 cm (a test
@@ -189,20 +190,20 @@ it keeps the map from before the fall, and looks every three seconds whether wha
 
 Where it got up on the side of a bank it easily fell again, nearly always sideways, whichever way the ground sloped. So for 20 s after it
 got up on the field it braces itself on slopes of more than 5 to 11 degrees, and beside steps that it sees within 35 cm: its feet stand 2 cm further out to each side,
-and its body 4 cm lower. Thrown down on the sides of the bank and the gully 640 times, it fell again within 12 s of getting up after 24, not 79.
+and its body 4 cm lower. Thrown down on the sides of the bank and the gully 640 times, it fell again within 12 s of getting up after 19, not 76.
 Braced, it takes high steps less well, so it does not walk like that all the time.
 
 This is harder than with walls. Sent there and back and pushed over twice on the way, 128 seeds for each of the three gentle ways:
 
 | Of 384 runs | |
 | --- | --- |
-| Both places within 50 cm | 345 |
-| Both places reached by its own reckoning | 361 |
-| Falls without a push | 25 |
-| Off by more than 1 m, 15 s after a fall | 7 of 773 falls |
-| Distance from the place on arrival, mean · worst | 18 cm · 2.1 m |
+| Both places within 50 cm | 355 |
+| Both places reached by its own reckoning | 374 |
+| Falls without a push | 18 |
+| Off by more than 1 m, 15 s after a fall | 4 of 769 falls |
+| Distance from the place on arrival, mean · worst | 18 cm · 3.6 m |
 
-In 19 of the others it fell three times on the way to one place, mostly at the bank or the gully, in 16 it was further off than it knew, and in 4 it found no way on.
+In 19 of the others it was further off than it knew, in 8 it found no way on or got no nearer, and in 2 it fell three times without getting nearer.
 
 ### A round, and falls
 
@@ -210,8 +211,8 @@ Places clicked one after the other are visited in that order (`sim/src/round.rs`
 add to the round** off, a click sends it straight there instead. The page lists each place and how it went:
 
 - A place it finds no way to, or gets no nearer to, is left out, with the reason, and it goes on to the next.
-- When it falls it lies for two seconds, gets up and goes on. After three falls on the way to
-  one place it leaves that one out.
+- When it falls it lies for two seconds, gets up and goes on. After three falls on the way to one place
+  without getting a metre nearer to it, by its own reckoning, it leaves that one out.
 
 In the house, it slides up to a metre or two while it falls, and only the IMU tells how far. So it
 looks around for half a second and searches the pose around the place of the fall at which the walls fit its map
@@ -220,7 +221,7 @@ best, and then lies on their faces. If none fits well, it searches further, but 
 beside that if it lies against a wall or a box.
 
 In 62 rounds of three places among three people, pushed over with 45 N·s up to four times in each, 28 s apart, it was off by 4 cm on average 8 s after it got up, and by 26 cm at worst.
-In 31 of the rounds it got to all three places. In most of the others it fell three times on the way to the first.
+In 56 of the rounds it got to all three places. In five of the others it fell three times without getting nearer to one of them.
 
 ### People
 
@@ -480,12 +481,12 @@ Both navigations walk on the built-in gait and get the same sensors' readings, w
 | field-14 | 5/5 · 42.2 s · 0.17 m · 0.04 m | 5/5 · 46.0 s · 0.12 m · 0.03 m |
 | field-20 | 5/5 · 49.7 s · 0.18 m · 0.05 m | 5/5 · 56.7 s · 0.14 m · 0.03 m |
 | field-fast | 5/5 · 36.2 s · 0.17 m · 0.05 m | 5/5 · 43.1 s · 0.14 m · 0.03 m |
-| pushed-field | 4/5 · 109.5 s · 0.26 m · 0.20 m | 4/5 · 99.0 s · 0.16 m · 0.11 m |
-| **All** | 104/105 · 58.6 s · 0.15 m · 0.03 m | 104/105 · 58.9 s · 0.14 m · 0.02 m |
+| pushed-field | 4/5 · 109.5 s · 0.26 m · 0.20 m | 5/5 · 98.4 s · 0.16 m · 0.10 m |
+| **All** | 104/105 · 58.6 s · 0.15 m · 0.03 m | 105/105 · 59.3 s · 0.14 m · 0.02 m |
 
-There is little between the two, but after a push on the field the example finds its place less often. In 16 runs there, with seeds 1 to 16, it succeeded in 13, and RNE in 14.
+There is little between the two, but after a push on the field the example finds its place less often. In 16 runs there, with seeds 1 to 16, it succeeded in 13, and RNE in 15.
 Not pushed, it crossed the field in 63 of 64 runs with those seeds. RNE
-once fell three times after it had been pushed over, and once was not where it took itself to be. With seeds 6 to 13 as well, both succeed in 24 of 24 rounds, and the example in 32 of 32 other
+once was not where it took itself to be after it had been pushed over. With seeds 6 to 13 as well, both succeed in 24 of 24 rounds, and the example in 32 of 32 other
 runs with people.
 
 ## Evaluate fetching
