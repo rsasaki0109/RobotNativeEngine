@@ -216,17 +216,19 @@ add to the round** off, a click sends it straight there instead. The page lists 
   without getting a metre nearer to it, by its own reckoning, it leaves that one out.
 
 In the house, it slides up to a metre or two while it falls, and only the IMU tells how far. So it
-looks around for half a second and searches the pose around the place of the fall at which the walls fit its map
-best, and then lies on their faces. If none fits well, it searches further, but not another way round: how it turned the gyro knows to a degree or two, and rooms look alike. Its height is off by up to 40 cm by then. It takes the one at which most of what it sees within 3 m, but for the walls,
+looks around for half a second and searches the places up to 2 m around the place of the fall, about the way round that the gyro tells,
+where what it sees fits the walls on its map. Rooms and corridors look alike, so it looks closer at the best twelve, and takes the one that
+fits best. A place from which it would have seen through a wall that it knows counts far less, and one further from where the IMU takes it to be a little less.
+Then it lies on the faces of the walls. Its height is off by up to 40 cm by then. It takes the one at which most of what it sees within 3 m, but for the walls,
 fits its map, and if it sees no floor that it knows, that of the floor under it. What it mapped
 within 1.5 m of itself while it fell is wrong, so there it goes back to its map of a second or two before the fall, which still holds
 the box that its LiDAR is too close to see. Beside a wall or a box it then first steps away from it for up to 3 s, without
 turning: its feet would hit it. If it finds no way from there, it maps the nearest 1.5 m anew, once. After that it is as sure of its place as before the fall. It [gets up by itself](#getting-up); where it cannot, the simulator puts it on its feet where it lies, or up to 60 cm
 beside that if it lies against a wall or a box.
 
-In 740 rounds of three places among three people, pushed over with 45 N·s up to four times in each, 28 s apart, it was off by 3 cm on average 8 s after it got up, and by 1.8 m at worst.
-In 730 of the rounds it got to all three places. In 7 of the others it fell three times without getting nearer to one of them, mostly from the pushes.
-In the last three it was a metre or two off its place after a fall, and did not notice. In all the rounds it fell 18 times without a push.
+In 860 rounds of three places among three people, pushed over with 45 N·s up to four times in each, 28 s apart, it was off by 2 cm on average 8 s after it got up, and by 53 cm at worst.
+In 851 of the rounds it got to all three places. In the other 9 it fell three times without getting nearer to one of them, mostly from the pushes.
+In all the rounds it fell 22 times without a push.
 
 ### People
 
