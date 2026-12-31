@@ -41,7 +41,8 @@ fn every_game_can_be_shown_and_played() {
 fn a_player_steers_the_snowboard() {
     let aside = |steer: f64| {
         let mut party = Party::new("snowboard", 1).expect("a game");
-        for _ in 0..300 {
+        // It gathers speed first: there is nothing to steer for four seconds.
+        for _ in 0..375 {
             assert_eq!(party.play(&[steer, 0.0]), Ok(true));
         }
         let status: Value = serde_json::from_str(&party.status()).expect("status");
