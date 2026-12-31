@@ -506,6 +506,7 @@ impl Rules for Bowling {
             moving,
             follow: Vec3::new(along, DECK_M + 0.45, 0.1),
             shot: (Vec3::new(-0.6, 0.85, 2.3), Vec3::new(0.7, -0.1, 0.0)),
+            ..Scenery::default()
         }
     }
 }

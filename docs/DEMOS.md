@@ -404,6 +404,16 @@ simulator, without noise, and some motors reach their limits. A flat spin was tr
 too and came only half around.
 [source](../examples/177_g1_snowboard/main.rs)*
 
+![Six games of a Unitree G1 at once: a snowboard run with a back flip, a turning bar, stepping stones, archery, bowling and an obstacle race](media/showcase-humanoid-party.gif)
+
+*Humanoid Party and Humanoid Sports: six games for the G1 in physics, with one
+interface for learners, planners with a world model and hand-written controllers.
+The hand-made player shown wins on 12 of 12 layouts at the bar, archery and
+bowling, 10 at the snowboard, 9 in the race and 7 on the stones. Nothing was
+learned. A spring holds the bowling ball at the rubber hand, the arrow flies by its
+own equations, and the second jump of the snowboard run can only be landed with the
+flip. [source](../examples/178_humanoid_party/README.md)*
+
 The searched torque overlays walk much worse. Example 68 holds the v0.3
 sustained envelope upright for 3000 ticks / 50 s, turning the commanded way the
 whole time (+1.6 / −2.2 rad) without holding its heading target, but **that walk

@@ -78,7 +78,7 @@ pub fn layout(seed: u64) -> Box<dyn Rules> {
         ));
     };
     for k in 0..OBSTACLES {
-        if (k + first) % 2 == 0 {
+        if (k + first).is_multiple_of(2) {
             let far = dice.uniform_f64(0.55, 0.85);
             let up = dice.uniform_f64(-0.12, 0.12);
             let gap = far - TOES_M - HEELS_M;
@@ -349,6 +349,7 @@ impl Rules for Race {
             moving: Vec::new(),
             follow: Vec3::new(state.com.x, DECK_M + 0.55, 0.0),
             shot: (Vec3::new(0.7, 0.85, 2.7), Vec3::new(0.25, 0.0, 0.0)),
+            ..Scenery::default()
         }
     }
 }

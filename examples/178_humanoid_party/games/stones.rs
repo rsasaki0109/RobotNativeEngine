@@ -247,6 +247,7 @@ impl Rules for Stones {
             moving: g1_stepping_stones::film::field_items(&self.stones),
             follow: Vec3::new(state.com.x, DECK_M + 0.5, 0.0),
             shot: (Vec3::new(1.6, 0.9, 2.3), Vec3::new(0.2, 0.0, 0.0)),
+            ..Scenery::default()
         }
     }
 }

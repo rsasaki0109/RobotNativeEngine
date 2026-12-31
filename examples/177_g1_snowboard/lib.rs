@@ -2,9 +2,11 @@
 //! rider, who follows the course on its own or goes where a player sends it.
 
 pub mod course;
+#[cfg(feature = "film")]
+pub mod film;
 mod fly;
 mod pose;
-mod ride;
+pub mod ride;
 pub mod rider;
 pub mod snow;
 mod tumble;

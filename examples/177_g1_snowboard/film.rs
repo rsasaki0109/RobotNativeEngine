@@ -1,10 +1,10 @@
 //! What a run looks like: a slope with trees on a clear day.
 
+use crate::course::Course;
+use crate::rider::{Rider, STANCE_M};
+use crate::snow::{Board, LENGTH_M, SIDECUT_M, WIDTH_M};
 use g1_parkour::plant::State;
 use g1_parkour::stage::{write_png, Finish, Mesh, Moment, Recorder, FILM_HZ};
-use g1_snowboard::course::Course;
-use g1_snowboard::rider::{Rider, STANCE_M};
-use g1_snowboard::snow::{Board, LENGTH_M, SIDECUT_M, WIDTH_M};
 use rne_math::{Mat4, Quat, Transform3, Vec3};
 use rne_render::{
     Camera, EnvironmentLighting, EnvironmentMap, RenderBackend, RenderScene, RenderSceneItem,
@@ -23,8 +23,10 @@ const PRESSED_M: f64 = 0.015;
 const TRACK: usize = 150;
 
 /// Records a run.
-pub(crate) struct Film {
-    pub(crate) recorder: Recorder,
+#[derive(Debug)]
+pub struct Film {
+    /// What it has recorded.
+    pub recorder: Recorder,
     board: RenderSceneItem,
     straps: RenderSceneItem,
     track: Vec<RenderSceneItem>,
@@ -34,7 +36,8 @@ pub(crate) struct Film {
 }
 
 impl Film {
-    pub(crate) fn new(wanted: bool) -> Self {
+    /// Records only if `wanted`.
+    pub fn new(wanted: bool) -> Self {
         Self {
             recorder: Recorder::new(wanted),
             board: board(),
@@ -46,14 +49,7 @@ impl Film {
     }
 
     /// Call at every control step, with what presses the board to the snow.
-    pub(crate) fn see(
-        &mut self,
-        course: &Course,
-        rider: &Rider,
-        state: &State,
-        board: &Board,
-        load: f64,
-    ) {
+    pub fn see(&mut self, course: &Course, rider: &Rider, state: &State, board: &Board, load: f64) {
         if self.steps.is_multiple_of(20) {
             let edge = |side: f64| {
                 let at = board.at + board.turned * Vec3::new(0.0, 0.0, 0.5 * side * WIDTH_M);
@@ -84,18 +80,25 @@ impl Film {
         let (deck, straps, track) = (&self.board, &self.straps, &self.track);
         self.recorder.record(&rider.plant, follow, shot, || {
             let mut items: Vec<_> = track.iter().rev().skip(1).take(TRACK).cloned().collect();
-            for part in [deck, straps] {
-                let mut part = part.clone();
-                part.transform = Transform3 {
-                    translation: board.at,
-                    rotation: board.turned,
-                    scale: Vec3::ONE,
-                };
-                items.push(part);
-            }
+            items.extend([deck, straps].map(|part| placed(part, board)));
             items
         });
     }
+}
+
+fn placed(part: &RenderSceneItem, board: &Board) -> RenderSceneItem {
+    let mut part = part.clone();
+    part.transform = Transform3 {
+        translation: board.at,
+        rotation: board.turned,
+        scale: Vec3::ONE,
+    };
+    part
+}
+
+/// The board and its bindings where they are now.
+pub fn deck(at: &Board) -> [RenderSceneItem; 2] {
+    [board(), straps()].map(|part| placed(&part, at))
 }
 
 /// The board with its ends bent up, narrow in the middle like its edges.
@@ -222,19 +225,28 @@ fn slope(course: &Course) -> Vec<RenderSceneItem> {
     {
         items.push(mesh.item(Finish::matte(colour)));
     }
-    items.extend(trees(course));
+    items.extend(forest(course));
     items
 }
 
-fn trees(course: &Course) -> [RenderSceneItem; 3] {
+fn forest(course: &Course) -> [RenderSceneItem; 3] {
+    let places: Vec<(Vec3, f64)> = (0..520)
+        .map(|k| {
+            let x = -20.0 + 480.0 * dice(3 * k);
+            let side = if k % 2 == 0 { 1.0 } else { -1.0 };
+            let z = side * (TREES_M + 1.5 + 34.0 * dice(3 * k + 1).powf(1.4));
+            let tall = 2.6 + 3.6 * dice(3 * k + 2);
+            (Vec3::new(x, course.height(x), z), tall)
+        })
+        .collect();
+    trees(&places)
+}
+
+/// Snowy firs: where they stand and how tall they are.
+pub fn trees(places: &[(Vec3, f64)]) -> [RenderSceneItem; 3] {
     const SIDES: usize = 7;
     let [mut trunks, mut green, mut white] = [(); 3].map(|()| Mesh::default());
-    for k in 0..520 {
-        let x = -20.0 + 480.0 * dice(3 * k);
-        let side = if k % 2 == 0 { 1.0 } else { -1.0 };
-        let z = side * (TREES_M + 1.5 + 34.0 * dice(3 * k + 1).powf(1.4));
-        let tall = 2.6 + 3.6 * dice(3 * k + 2);
-        let foot = Vec3::new(x, course.height(x), z);
+    for &(foot, tall) in places {
         let trunk = Vec3::new(0.09, 0.12 * tall, 0.09);
         trunks.cuboid(foot + Vec3::Y * trunk.y, Quat::IDENTITY, trunk);
         for tier in 0..3 {
@@ -347,28 +359,33 @@ fn look_at(eye: Vec3, target: Vec3) -> Transform3 {
 
 /// Which frames to draw.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct Cut {
+pub struct Cut {
     /// Small, and every other one, for the GIF.
-    pub(crate) small: bool,
+    pub small: bool,
     /// Seconds from where to where.
-    pub(crate) from_s: f64,
-    pub(crate) to_s: f64,
+    pub from_s: f64,
+    pub to_s: f64,
     /// Only this one.
-    pub(crate) still: Option<usize>,
+    pub still: Option<usize>,
 }
 
-/// Draws the moments as PNG files.
+/// Draws the moments as PNG files, on the slope with `more` standing on it.
 ///
 /// # Errors
 ///
 /// When there is no renderer or a file cannot be written.
-pub(crate) fn render(moments: &[Moment], frames: &Path, cut: &Cut) -> std::io::Result<()> {
+pub fn render(
+    course: &Course,
+    more: &[RenderSceneItem],
+    moments: &[Moment],
+    frames: &Path,
+    cut: &Cut,
+) -> std::io::Result<()> {
     if cut.still.is_none() && frames.exists() {
         std::fs::remove_dir_all(frames)?;
     }
     std::fs::create_dir_all(frames)?;
-    let course = Course::whole();
-    let views = views(&course, moments);
+    let views = views(course, moments);
     let within = (cut.from_s * FILM_HZ) as usize..(cut.to_s * FILM_HZ) as usize;
     let shown: Vec<_> = moments
         .iter()
@@ -380,7 +397,8 @@ pub(crate) fn render(moments: &[Moment], frames: &Path, cut: &Cut) -> std::io::R
         .enumerate()
         .filter(|(k, _)| cut.still.is_none_or(|wanted| wanted == *k))
         .collect();
-    let slope = slope(&course);
+    let mut slope = slope(course);
+    slope.extend(more.iter().cloned());
     // Each part with a renderer of its own.
     let part = shown.len().div_ceil(4).max(1);
     std::thread::scope(|scope| {

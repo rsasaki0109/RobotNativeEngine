@@ -261,6 +261,7 @@ impl Match {
         };
         assert_eq!(given, wanted, "numbers in an action");
         let mut effort = 0.0;
+        let went_on = self.ended == Outcome::Playing;
         for _ in 0..ticks {
             if self.ended != Outcome::Playing {
                 break;
@@ -302,7 +303,7 @@ impl Match {
         self.steps += 1;
         let worth = self.rules.worth();
         let mut reward = worth - self.worth - EFFORT * effort;
-        if effort > 0.0 {
+        if went_on {
             // It ends only once.
             reward += match self.ended {
                 Outcome::Won => WON,

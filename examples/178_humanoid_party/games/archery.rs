@@ -420,6 +420,7 @@ impl Rules for Archery {
             moving,
             follow,
             shot,
+            ..Scenery::default()
         }
     }
 }

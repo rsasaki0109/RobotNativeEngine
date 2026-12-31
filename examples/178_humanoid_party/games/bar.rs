@@ -282,6 +282,7 @@ impl Rules for Bar {
             ],
             follow: Vec3::new(0.0, DECK_M + 0.55, -0.3),
             shot: (Vec3::new(2.4, 0.9, 2.6), Vec3::ZERO),
+            ..Scenery::default()
         }
     }
 }

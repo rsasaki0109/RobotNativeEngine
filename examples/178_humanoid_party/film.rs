@@ -3,6 +3,8 @@
 use crate::play::Match;
 use g1_parkour::plant::CONTROL_HZ;
 use g1_parkour::stage::{render_film, Block, Finish, Mesh, Recorder, FILM_HZ};
+use g1_snowboard::course::Course;
+use g1_snowboard::film::{render, Cut};
 use rne_math::{Quat, Vec3};
 use rne_render::RenderSceneItem;
 use rne_world::Transform3;
@@ -13,6 +15,10 @@ use std::path::{Path, PathBuf};
 pub struct Scenery {
     /// What stays in place.
     pub blocks: Vec<Block>,
+    /// More that stays in place, and the slope if it is all on snow.
+    pub still: Vec<RenderSceneItem>,
+    /// The slope that it is played on, instead of the arena.
+    pub slope: Option<Course>,
     /// What moves.
     pub moving: Vec<RenderSceneItem>,
     /// What the camera follows.
@@ -171,12 +177,57 @@ pub fn bow(grip: Vec3, string: Vec3, loaded: bool) -> Vec<RenderSceneItem> {
     items
 }
 
+/// A row of coins, seen from the side they are met from.
+pub fn coins(places: &[Vec3], turn_rad: f64) -> RenderSceneItem {
+    let mut mesh = Mesh::default();
+    let turned = Quat::from_rotation_y(turn_rad);
+    for at in places {
+        // Three boxes make a disc of twelve corners.
+        for k in 0..3 {
+            let about = turned * Quat::from_rotation_x(f64::from(k) * std::f64::consts::FRAC_PI_6);
+            mesh.cuboid(*at, about, Vec3::new(0.03, 0.2, 0.2));
+        }
+    }
+    mesh.item(finish([1.0, 0.72, 0.05], 0.9))
+}
+
+/// A gate of two poles with a flag each, `wide_m` apart.
+pub fn gate(foot: Vec3, wide_m: f64, red: bool) -> RenderSceneItem {
+    let mut mesh = Mesh::default();
+    for side in [-0.5, 0.5] {
+        let pole = foot + Vec3::new(0.0, 0.8, side * wide_m);
+        mesh.cuboid(pole, Quat::IDENTITY, Vec3::new(0.03, 0.8, 0.03));
+        let flag = pole + Vec3::new(0.0, 0.5, side * 0.6);
+        mesh.cuboid(flag, Quat::IDENTITY, Vec3::new(0.01, 0.25, 0.3));
+    }
+    let colour = if red {
+        [0.95, 0.05, 0.08]
+    } else {
+        [0.05, 0.25, 0.95]
+    };
+    mesh.item(finish(colour, 0.5))
+}
+
+fn encode(frames: &Path, gif: &Path) -> std::io::Result<()> {
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/encode_gif.py");
+    let status = std::process::Command::new("python3")
+        .arg(script)
+        .args([frames, gif])
+        .args(["--fps", "12", "--colors", "128"])
+        .status()?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(std::io::Error::other("encode_gif.py failed"))
+    }
+}
+
 /// Films a match as it is played.
 #[derive(Debug)]
 pub struct Camera {
     recorder: Recorder,
     ticks: u64,
-    blocks: Vec<Block>,
+    fixed: Option<Scenery>,
 }
 
 impl Camera {
@@ -185,7 +236,7 @@ impl Camera {
         Self {
             recorder: Recorder::new(wanted),
             ticks: 0,
-            blocks: Vec::new(),
+            fixed: None,
         }
     }
 
@@ -193,14 +244,19 @@ impl Camera {
     pub fn look(&mut self, game: &Match) {
         let every = (CONTROL_HZ / FILM_HZ) as u64;
         self.ticks += 1;
-        let scenery = if (self.ticks - 1).is_multiple_of(every) {
+        let mut scenery = if (self.ticks - 1).is_multiple_of(every) {
             game.rules().scenery()
         } else {
             Scenery::default()
         };
         let plant = game.rules().plant();
-        if self.blocks.is_empty() {
-            self.blocks = scenery.blocks;
+        if self.fixed.is_none() {
+            self.fixed = Some(Scenery {
+                blocks: std::mem::take(&mut scenery.blocks),
+                still: std::mem::take(&mut scenery.still),
+                slope: scenery.slope.take(),
+                ..Scenery::default()
+            });
         }
         self.recorder
             .record(plant, scenery.follow, scenery.shot, || scenery.moving);
@@ -217,6 +273,23 @@ impl Camera {
         gif: Option<PathBuf>,
         still: Option<usize>,
     ) -> std::io::Result<()> {
-        render_film(&self.blocks, &self.recorder.moments, frames, gif, still)
+        let Some(fixed) = &self.fixed else {
+            return Ok(());
+        };
+        let moments = &self.recorder.moments;
+        let Some(course) = &fixed.slope else {
+            return render_film(&fixed.blocks, moments, frames, gif, still);
+        };
+        let cut = Cut {
+            small: gif.is_some(),
+            from_s: 0.0,
+            to_s: f64::INFINITY,
+            still,
+        };
+        render(course, &fixed.still, moments, frames, &cut)?;
+        if let (Some(gif), None) = (gif, still) {
+            encode(frames, &gif)?;
+        }
+        Ok(())
     }
 }

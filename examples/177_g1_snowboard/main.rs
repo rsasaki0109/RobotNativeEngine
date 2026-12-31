@@ -13,13 +13,11 @@
 //! little at the start. `--film` writes frames to `target/g1-snowboard` and
 //! `--gif` the demo GIF.
 
-mod film;
-
-use film::{Cut, Film};
 use g1_parkour::plant::{State, CONTROL_HZ};
 use g1_parkour::stage::Moment;
 use g1_parkour::walk::GRAVITY_M_S2;
 use g1_snowboard::course::Course;
+use g1_snowboard::film::{self, Cut, Film};
 use g1_snowboard::rider::{Rider, SOLVER_ITERATIONS};
 use g1_snowboard::snow::{self, Board};
 use rne_math::Vec3;
@@ -243,7 +241,7 @@ fn main() {
             still,
         };
         let frames = root().join("target/g1-snowboard");
-        film::render(&moments, &frames, &cut).expect("render");
+        film::render(&Course::whole(), &[], &moments, &frames, &cut).expect("render");
         if gif && still.is_none() {
             encode(&frames, &root().join(GIF)).expect("encode");
         }

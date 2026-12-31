@@ -3,6 +3,7 @@
 
 use crate::games::archery::{DRAG_1_M, SPEED_M_S};
 use crate::games::race::{HEELS_M, SEEN, STEP_M, TOES_M, VAULTS_M};
+use crate::games::snowboard::steer_to;
 use crate::games::stones;
 use crate::play::{Action, Channel, Match, Outcome, Spec, Turn};
 use g1_parkour::walk::GRAVITY_M_S2;
@@ -93,6 +94,7 @@ impl Player for Coach {
                 see("arrow_points_aside"),
                 see("arrow_points_up"),
             ]),
+            "snowboard" => ride(&seen[names.at("speed")..]),
             "race" => race(&seen[names.at("goal_ahead")..]),
             other => panic!("no rule for {other}"),
         })
@@ -207,6 +209,21 @@ fn bowl(seen: &[f64]) -> Vec<f64> {
         .max_by(|a, b| near(*a).total_cmp(&near(*b)))
         .unwrap_or(0.0);
     vec![aim, 0.8, 1.0]
+}
+
+/// At the gate after the one that is too near to change anything, or to the
+/// middle of the slope; and a flip.
+fn ride(seen: &[f64]) -> Vec<f64> {
+    /// So long it takes the board to come around.
+    const LATE_S: f64 = 1.3;
+    let (speed, heads, middle) = (seen[0], seen[1], seen[2]);
+    let gates = [[seen[7], seen[8]], [seen[9], seen[10]]];
+    let (on, over) = (speed * heads.cos() * LATE_S, speed * heads.sin() * LATE_S);
+    let next = gates
+        .into_iter()
+        .find(|gate| gate[0] > on + 3.0 && gate[0] < 59.0)
+        .unwrap_or([on + 15.0, -middle]);
+    vec![steer_to((next[1] - over).atan2(next[0] - on)), 1.0]
 }
 
 /// Tries aims in its head until the arrow would hit.
