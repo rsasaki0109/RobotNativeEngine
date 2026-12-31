@@ -110,6 +110,8 @@ const NUDGE_UP_IN_M: [[f32; 2]; 3] = [[0.045, 0.012], [0.055, 0.006], [0.065, 0.
 const NUDGE_FROM_M: f32 = 0.07;
 const NUDGE_REACH_M: f32 = 0.09;
 const NUDGE_M: [f32; 4] = [0.05, 0.04, 0.03, 0.02];
+/// A place from which the arm has no way to push it is as bad as so much more driving.
+const NO_NUDGE_COST_M: f64 = 6.0;
 /// Something is lower than it can be from so much on.
 const PART_SEEN_M: f32 = 0.02;
 /// The fingertips are this far past the grasp point.
@@ -281,6 +283,8 @@ pub struct Manip {
     /// It is looked at from above lower than its top may be: there was no other way.
     low: bool,
     long: Option<f64>,
+    /// How long its sides are, measured with that.
+    sides: [f32; 2],
     /// How often it has pushed it round, because it could not get to its narrow side.
     nudges: u32,
     /// How often grasping it went wrong: the next try takes the next way.
@@ -346,6 +350,7 @@ impl Manip {
             level: false,
             low: false,
             long: None,
+            sides: [0.0; 2],
             nudges: 0,
             misses: 0,
             lost: false,
@@ -700,9 +705,9 @@ impl Sim {
         let m = self.manip.as_ref().unwrap();
         let long = m.long;
         let push = long.is_some() && m.nudges < NUDGES;
-        let along = self.side_approach_along(item, seen, long, REACH_MARGIN_M);
+        let along = self.side_approach_along(item, seen, long, false);
         along.or_else(|| {
-            push.then(|| self.side_approach_along(item, seen, None, NUDGE_REACH_M))
+            push.then(|| self.side_approach_along(item, seen, long, true))
                 .flatten()
         })
     }
@@ -718,21 +723,25 @@ impl Sim {
         (map, 0.0)
     }
 
-    /// A base pose to take `item` from the side along `long`, that would still reach it `margin`
-    /// further away. If `long` is not known, rather along what was seen to be its longer side.
+    /// A base pose to take `item` from the side along `long`, if that is known, else rather along what
+    /// was seen to be its longer side. Or, to `push` it round, one from anywhere, but rather where the
+    /// arm has a way to do that.
     fn side_approach_along(
         &mut self,
         item: usize,
         seen: Sighting,
         long: Option<f64>,
-        margin: f32,
+        push: bool,
     ) -> Option<Pose2d> {
+        // It would still reach it so much further away.
+        let margin = if push { NUDGE_REACH_M } else { REACH_MARGIN_M };
+        let (long, turned) = if push { (None, long) } else { (long, None) };
         let at = [seen.x_m, seen.y_m];
         let support = self.support_m(at, seen.z_m);
         let z = (support - BASE_Z as f64) as f32 + side_height((seen.z_m - support) as f32);
         let (map, high) = self.side_map(at);
         let m = self.manip.as_ref().unwrap();
-        let avoid = m.avoid.clone();
+        let (avoid, sides) = (m.avoid.clone(), m.sides);
         let seen_long = match long {
             None => self.perception.longer(item),
             Some(_) => None,
@@ -767,7 +776,20 @@ impl Sim {
             } else {
                 (high > 0.0 && takes(-high)).then_some(SIDE_HOPE_COST_M)
             };
-            cost.map(|cost| cost + off(pose))
+            let pushes = |long: f64| {
+                let (r, yaw) = from_turret(to);
+                Push {
+                    support: (support - BASE_Z as f64) as f32,
+                    top: (seen.z_m - BASE_Z as f64) as f32,
+                    ..Push::of(sides, r, yaw, (long - pose.yaw_rad) as f32)
+                }
+                .steps(polar(yaw, r - SIDE_LOOK_M, z + SIDE_LOOK_UP_M), &map, pose)
+                .is_some()
+            };
+            cost.map(|cost| {
+                let stuck = turned.is_some_and(|long| !pushes(long));
+                cost + off(pose) + if stuck { NO_NUDGE_COST_M } else { 0.0 }
+            })
         };
         self.autonomy
             .approach(Vec3::new(at[0], at[1], 0.0), &SIDE_RADII, fits)
@@ -1382,6 +1404,7 @@ impl Sim {
             let yaw = self.autonomy.estimate.yaw_rad;
             let m = self.manip.as_mut().unwrap();
             m.long = front.long.map(|a| yaw + a as f64);
+            m.sides = front.sides;
             self.perception
                 .measured(item, target[2].max((front.top + BASE_Z) as f64));
             self.avoid_here();
@@ -1441,40 +1464,22 @@ impl Sim {
             m.attempts < NUDGE_AFTER,
         );
         let goes_round = seen.is_some_and(|s| {
-            let pose = self.side_approach_along(item, s, along, REACH_MARGIN_M);
+            let pose = self.side_approach_along(item, s, along, false);
             pose.is_some()
         });
         if early && goes_round {
             return false;
         }
-        // To the left of the way the hand points, if the far end is there.
-        let turn = sensors::wrap(2.0 * (long - toward) as f64) / 2.0;
-        let side = turn.signum() as f32;
-        let end = front.ends[usize::from(side > 0.0)];
-        let map = self.autonomy.height_map();
-        let push = |[up, inside]: [f32; 2], on: f32| {
-            // One of the open fingers meets it, and the other passes beside it.
-            let left = end[1] + side * (FINGER_OPEN_M - inside);
-            let at = |far: f32, z: f32| polar(toward + left.atan2(far), far.hypot(left), z);
-            let low = front.support + up;
-            // Across first, while still back from it: at a slant the hand runs into its near end.
-            let beside = at(from_turret([from[0], from[1]]).0, from[2]);
-            let before = at(end[0] - NUDGE_FROM_M, low);
-            let past = at(end[0] - TIP_M + on, low);
-            let mut steps = line_out(from, beside)?;
-            steps.extend(line_out(beside, before)?);
-            steps.extend(line_out(before, past)?);
-            steps.extend(line_out(past, before)?);
-            steps.extend(line_out(before, beside)?);
-            steps.extend(line_out(beside, from)?);
-            steps_clear(&map, self.autonomy.estimate, &steps, -SIDE_ALLOW_M).then_some(steps)
+        let side = far_side(long, toward);
+        let push = Push {
+            toward,
+            side,
+            end: front.ends[usize::from(side > 0.0)],
+            support: front.support,
+            top: front.top,
         };
-        // As far as the arm reaches.
-        let most = (front.top - front.support) / 2.0;
-        let mut ways = (NUDGE_UP_IN_M.into_iter())
-            .filter(|&at| at == NUDGE_UP_IN_M[0] || at[0] < most)
-            .flat_map(|at| NUDGE_M.map(|on| (at, on)));
-        let Some(steps) = ways.find_map(|(at, on)| push(at, on)) else {
+        let map = self.autonomy.height_map();
+        let Some(steps) = push.steps(from, &map, self.autonomy.estimate) else {
             return false;
         };
         let m = self.manip.as_mut().unwrap();
@@ -2054,6 +2059,71 @@ fn puts_level(p: [f32; 2], z: f32, margin: f32, map: &HeightMap, pose: Pose2d) -
         polar(yaw, r, z - PUT_PAST_M),
     ];
     ends.iter().all(|&at| hand_out(at, 0.0).is_some()) && steps_clear(map, pose, &out, 0.0)
+}
+
+/// To the left (1) or to the right (-1) of the way the hand points is the far end of a thing whose
+/// long side points along `long`.
+fn far_side(long: f32, toward: f32) -> f32 {
+    (sensors::wrap(2.0 * (long - toward) as f64) / 2.0).signum() as f32
+}
+
+/// A push with one open finger against the far end of a thing, by which it turns: base frame.
+struct Push {
+    /// The way the hand points, and to which side of it the far end is.
+    toward: f32,
+    side: f32,
+    /// That end: how far away, and to the left.
+    end: [f32; 2],
+    support: f32,
+    top: f32,
+}
+
+impl Push {
+    /// To push a thing with these `sides`, its middle `r` before the turret towards `toward`, and its
+    /// long side along `long`; with the heights still open.
+    fn of([length, width]: [f32; 2], r: f32, toward: f32, long: f32) -> Push {
+        let side = far_side(long, toward);
+        let turn = (sensors::wrap(2.0 * (long - toward) as f64) / 2.0).abs() as f32;
+        let (s, c) = turn.sin_cos();
+        let end = [
+            r + (c * length - s * width) / 2.0,
+            side * (s * length + c * width) / 2.0,
+        ];
+        let (support, top) = (0.0, 0.0);
+        Push {
+            toward,
+            side,
+            end,
+            support,
+            top,
+        }
+    }
+
+    /// The way of the hand from `from` and back, as far on as the arm can push it at `pose`.
+    fn steps(&self, from: [f32; 3], map: &HeightMap, pose: Pose2d) -> Option<Vec<Step>> {
+        let push = |[up, inside]: [f32; 2], on: f32| {
+            // One of the open fingers meets it, and the other passes beside it.
+            let left = self.end[1] + self.side * (FINGER_OPEN_M - inside);
+            let at = |far: f32, z: f32| polar(self.toward + left.atan2(far), far.hypot(left), z);
+            let low = self.support + up;
+            // Across first, while still back from it: at a slant the hand runs into its near end.
+            let beside = at(from_turret([from[0], from[1]]).0, from[2]);
+            let before = at(self.end[0] - NUDGE_FROM_M, low);
+            let past = at(self.end[0] - TIP_M + on, low);
+            let mut steps = line_out(from, beside)?;
+            steps.extend(line_out(beside, before)?);
+            steps.extend(line_out(before, past)?);
+            steps.extend(line_out(past, before)?);
+            steps.extend(line_out(before, beside)?);
+            steps.extend(line_out(beside, from)?);
+            steps_clear(map, pose, &steps, -SIDE_ALLOW_M).then_some(steps)
+        };
+        let most = (self.top - self.support) / 2.0;
+        (NUDGE_UP_IN_M.into_iter())
+            .filter(|&at| at == NUDGE_UP_IN_M[0] || at[0] < most)
+            .flat_map(|at| NUDGE_M.map(|on| (at, on)))
+            .find_map(|(at, on)| push(at, on))
+    }
 }
 
 /// Whether the arm, with the hand level, looks at something at base point `p` and takes it at height
