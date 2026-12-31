@@ -3103,6 +3103,29 @@ without a change were at 57 to 59% at 150 s, the others at 63 to 72%. Nor did
 it cost anything in the end: those 5 saw 84.1% when explored, the other 7
 82.7%. What is seen at 150 s says little about the whole flight.
 
+###### After the time is up
+
+The exploring is to end after 240 s, but the last drone lands 28 s later on
+average in the five full flights at 330 m and 25 s later in simulated ones, for
+0.5 points more seen. Two things take that time. A drone sets off to its next
+view however far it is, up to 29 s past the end, while a revisit is only begun
+if it gets there in time. And it comes down at 1.5 m/s, nearly 20 s from 28 m to
+the street, most of it still on the way to the point over the site.
+
+Tried in simulated flights (seeds 108 to 115, against the same seeds without):
+only views the drone reaches in time, and 3 m/s down to 6 m over the site.
+
+| | Now | With both | Difference |
+| --- | --- | --- | --- |
+| Last drone landed (s) | 264.7 | 253.5 | -11.2 ± 1.2 |
+| Seen in the end (%) | 83.2 | 82.7 | -0.5 ± 0.2 |
+| Map error after the joint solve (m) | 0.16 | 0.16 | 0.00 ± 0.01 |
+
+Of the 11 s, 5.3 ± 1.0 are the faster descent. The last drone landed sooner in
+all eight, nothing collided, and all touched down at 1.5 m/s as before. The
+simulated flights do not run the visual-inertial odometry, so how it takes the
+faster descent is for a full flight to show.
+
 ## Decisions
 
 - P1 scene: the warehouse of example 127 (2026-11-26).
