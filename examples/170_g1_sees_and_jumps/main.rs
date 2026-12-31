@@ -145,7 +145,7 @@ fn main() -> std::process::ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use g1_parkour::stage::Look;
+    use g1_parkour::scene::Look;
 
     #[test]
     fn crosses_courses_it_has_only_seen_and_repeats_itself() {

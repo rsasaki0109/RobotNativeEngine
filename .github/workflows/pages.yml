@@ -8,6 +8,12 @@ on:
       - "web/lidar_sim/**"
       - "web/robot_sim/**"
       - "web/legged_sim/**"
+      - "web/g1_party/**"
+      - "examples/167_g1_parkour/**"
+      - "examples/169_g1_stepping_stones/**"
+      - "examples/170_g1_sees_and_jumps/**"
+      - "examples/177_g1_snowboard/**"
+      - "examples/179_humanoid_party/**"
       - "web/bridge/**"
       - "web/portal/**"
       - "assets/environments/voxel51_drjohnson_3dgs/**"
@@ -26,6 +32,12 @@ on:
       - "web/lidar_sim/**"
       - "web/robot_sim/**"
       - "web/legged_sim/**"
+      - "web/g1_party/**"
+      - "examples/167_g1_parkour/**"
+      - "examples/169_g1_stepping_stones/**"
+      - "examples/170_g1_sees_and_jumps/**"
+      - "examples/177_g1_snowboard/**"
+      - "examples/179_humanoid_party/**"
       - "web/bridge/**"
       - "web/portal/**"
       - "assets/environments/voxel51_drjohnson_3dgs/**"
@@ -190,7 +202,7 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  # The mobile manipulator and the legged robot simulator.
+  # The mobile manipulator, the legged robot simulator and Humanoid Party.
   robots:
     if: github.event.action != 'closed'
     runs-on: ubuntu-latest
@@ -200,11 +212,12 @@ jobs:
         with:
           workspaces: web/robot_sim/sim
           tools: wasm-bindgen@0.2.130
-      # Both are built of the same crates, with the same profile: compile those once.
+      # All are built of the same crates, with the same profile: compile those once.
       - name: Share one target directory
         run: |
           mkdir -p web/robot_sim/sim/target
           ln -s ../../robot_sim/sim/target web/legged_sim/sim/target
+          ln -s ../../robot_sim/sim/target web/g1_party/sim/target
       - name: Check the mobile manipulator simulator
         working-directory: web/robot_sim/sim
         run: |
@@ -246,6 +259,23 @@ jobs:
           mkdir -p site/legged_sim/bridge && cp web/bridge/*.py site/legged_sim/bridge/
           test -f site/legged_sim/pkg/rne_legged_sim_bg.wasm
           test -f site/legged_sim/pkg/models/base.glb
+      # Humanoid Party: the games of examples/179_humanoid_party, played on a phone.
+      - name: Check Humanoid Party
+        working-directory: web/g1_party/sim
+        run: |
+          cargo fmt --all --check
+          cargo clippy --locked --release --all-targets -- -D warnings
+          cargo clippy --locked --release --target wasm32-unknown-unknown -- -D warnings
+          cargo test --locked --release
+      - name: Build Humanoid Party
+        run: |
+          web/g1_party/build.sh
+          for f in web/g1_party/*.js; do node --check "$f"; done
+          node --test web/g1_party/g1_party.test.mjs
+          mkdir -p site/g1_party
+          cp -r web/g1_party/index.html web/g1_party/*.js web/g1_party/pkg site/g1_party/
+          test -f site/g1_party/pkg/rne_g1_party_bg.wasm
+          test -f site/g1_party/pkg/models/pelvis.glb
       - uses: actions/upload-artifact@v4
         with:
           name: site-robots
@@ -271,7 +301,7 @@ jobs:
           path: site
       - name: Check that every page is there
         run: |
-          for page in . g1 vio_sim lidar_sim robot_sim legged_sim; do test -f "site/$page/index.html"; done
+          for page in . g1 vio_sim lidar_sim robot_sim legged_sim g1_party; do test -f "site/$page/index.html"; done
       - uses: actions/upload-pages-artifact@v3
         with:
           path: site

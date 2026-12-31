@@ -2,11 +2,11 @@
 //! small or too slanted, one foot after the other.
 
 use crate::arena::{self, Kind, Shape, Thing, HALF_STANCE_M};
-use crate::film::Scenery;
 use crate::legs::Legs;
+use crate::look::Scenery;
 use crate::play::{channel, is_down, Event, Outcome, Rules, Series, Spec, TICKS};
 use g1_parkour::plant::{Plant, State, CONTROL_HZ};
-use g1_parkour::stage::Block;
+use g1_parkour::scene::Block;
 use g1_parkour::walk::Foothold;
 use g1_stepping_stones::field::{under, Field, Stone, DECK_M, GOAL_X_M, START_X_M};
 use rne_math::Vec3;

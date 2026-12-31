@@ -2,7 +2,7 @@
 //! over.
 
 use g1_parkour::plant::{Plant, State, CONTROL_HZ};
-use g1_parkour::stage::Recorder;
+use g1_parkour::scene::Recorder;
 use g1_parkour::vault;
 use g1_parkour::walk::{self, soles, Foothold, Step, Walker, FEET};
 use g1_stepping_stones::eyes::{Eyes, SOLE_HALF_M};

@@ -6,9 +6,11 @@
 //! of the world.
 
 pub mod arena;
+#[cfg(feature = "film")]
 pub mod film;
 pub mod games;
 pub mod legs;
+pub mod look;
 pub mod play;
 pub mod players;
 pub mod serve;

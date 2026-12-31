@@ -4,17 +4,22 @@
 //! The player says where to head and whether to flip. The balance on the
 //! board is the skill's.
 
-use crate::film::{self, Scenery};
+use crate::look::{self, Scenery};
 use crate::play::{channel, Event, Outcome, Rules, Series, Spec};
 use g1_parkour::plant::{Plant, State, CONTROL_HZ};
 use g1_snowboard::course::Course;
 use g1_snowboard::ride::{PLAYER_HEADS_RAD, PLAYER_M};
-use g1_snowboard::rider::{Guide, Rider, SOLVER_ITERATIONS};
+use g1_snowboard::rider::{Guide, Rider};
 use rne_core::DeterministicRng;
 use rne_math::Vec3;
 
+/// Constraint iterations of the physics: few, so that a phone keeps up.
+const ITERATIONS: usize = 2;
 const FINISH_M: f64 = 320.0;
 const GATES: usize = 4;
+/// The least that the middle of a gate is beside that of the slope: more than half
+/// of its width, so that nobody gets through without a turn.
+const NEAR_M: f64 = 1.25;
 const GATE_WIDE_M: f64 = 2.4;
 /// How near the board or the body must come to take a coin, and to hit a tree.
 const TAKES_M: f64 = 0.8;
@@ -60,8 +65,8 @@ pub fn layout(seed: u64) -> Box<dyn Rules> {
         -1.0
     };
     for k in 0..GATES {
-        let x = 25.0 + 17.0 * k as f64 + dice.uniform_f64(-1.0, 1.0);
-        gates.push((x, side * dice.uniform_f64(0.3, 1.0)));
+        let x = 22.0 + 19.0 * k as f64 + dice.uniform_f64(-1.0, 1.0);
+        gates.push((x, side * dice.uniform_f64(NEAR_M, NEAR_M + 0.3)));
         side = -side;
     }
     // Three coins on the way to each gate, a little beside it.
@@ -81,11 +86,11 @@ pub fn layout(seed: u64) -> Box<dyn Rules> {
         .map(|k| {
             let gate = gates[k % GATES];
             let aside = if gate.1 > 0.0 { -1.0 } else { 1.0 };
-            let away = dice.uniform_f64(3.0, 4.5);
+            let away = dice.uniform_f64(4.5, 6.0);
             (gate.0 + dice.uniform_f64(-3.0, 3.0), gate.1 + aside * away)
         })
         .collect();
-    let mut rider = Rider::new(&course, SOLVER_ITERATIONS);
+    let mut rider = Rider::new(&course, ITERATIONS);
     rider.guide = Guide::Player {
         steer: 0.0,
         flip: false,
@@ -320,14 +325,14 @@ impl Rules for Snowboard {
         let on = |(x, z): (f64, f64), up: f64| Vec3::new(x, self.course.height(x) + up, z);
         let mut still = Vec::new();
         for (k, gate) in self.gates.iter().enumerate() {
-            still.push(film::gate(on(*gate, 0.0), GATE_WIDE_M, k % 2 == 0));
+            still.push(look::gate(on(*gate, 0.0), GATE_WIDE_M, k % 2 == 0));
         }
         let trees: Vec<_> = self
             .trees
             .iter()
             .map(|tree| (on(*tree, 0.0), 2.6))
             .collect();
-        still.extend(g1_snowboard::film::trees(&trees));
+        still.extend(g1_snowboard::look::trees(&trees));
         let left: Vec<Vec3> = self
             .coins
             .iter()
@@ -336,9 +341,9 @@ impl Rules for Snowboard {
             .map(|(coin, _)| on(*coin, 0.6))
             .collect();
         let board = self.rider.board();
-        let mut moving = g1_snowboard::film::deck(&board).to_vec();
+        let mut moving = g1_snowboard::look::deck(&board).to_vec();
         if !left.is_empty() {
-            moving.push(film::coins(&left, 3.0 * self.t));
+            moving.push(look::coins(&left, 3.0 * self.t));
         }
         let state = self.rider.plant.state(0);
         let x = board.at.x;

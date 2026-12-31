@@ -22,6 +22,9 @@ pub const TALL_M: f64 = 0.62;
 /// Half of the air's density times the area that the robot shows it.
 const DRAG_NS2_M2: f64 = 0.25;
 
+/// So many control steps the last torques may hold on.
+const LOST_STEPS: u64 = 10;
+
 /// Constraint iterations of the physics. With two it also gets down the course,
 /// in half the computing time.
 pub const SOLVER_ITERATIONS: usize = 4;
@@ -68,8 +71,14 @@ pub struct Rider {
     pub aim: f64,
     pub turned: usize,
     pub share: f64,
+    /// Control steps in a row without torques that would do, and the last that
+    /// did.
+    lost: u64,
+    last: Vec<f64>,
     /// Control steps since the snow last touched the board.
     air: u64,
+    /// Control steps since it last came down.
+    pub rides: u64,
     /// Whether the next jump is a flip, how far around the board is, and how
     /// high the center of mass is over the soles in it.
     pub flips: bool,
@@ -216,7 +225,10 @@ impl Rider {
             aim: 0.0,
             turned: 0,
             share: 0.0,
+            lost: 0,
+            last: Vec::new(),
             air: 0,
+            rides: 0,
             flips: false,
             spun: 0.0,
             tall: TALL_M,
@@ -331,9 +343,20 @@ impl Rider {
         } else {
             self.ride(state, &board, course)
         };
-        // Where no torques are left that would do, it is a fall.
-        self.down |= held.is_none();
-        held.unwrap_or_else(|| tumble::slack(&self.plant, state, &self.stand))
+        // Where for a moment no torques would do, as in a hard landing, the last
+        // ones hold on; where none do for longer, it is a fall.
+        if let Some(torque) = held {
+            self.lost = 0;
+            self.last.clone_from(&torque);
+            return torque;
+        }
+        self.lost += 1;
+        self.down |= self.lost > LOST_STEPS || self.last.is_empty();
+        if self.down {
+            tumble::slack(&self.plant, state, &self.stand)
+        } else {
+            self.last.clone()
+        }
     }
 
     /// One control step with these torques.
@@ -359,5 +382,6 @@ impl Rider {
         } else {
             self.air += 1;
         }
+        self.rides = if self.on_snow() { self.rides + 1 } else { 0 };
     }
 }

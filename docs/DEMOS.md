@@ -437,7 +437,7 @@ too and came only half around.
 *Humanoid Party and Humanoid Sports: six games for the G1 in physics, with one
 interface for learners, planners with a world model and hand-written controllers.
 The hand-made player shown wins on 12 of 12 layouts at the bar, archery and
-bowling, 10 at the snowboard, 9 in the race and 7 on the stones. Nothing was
+bowling, 9 at the snowboard and in the race, and 7 on the stones. Nothing was
 learned. A spring holds the bowling ball at the rubber hand, the arrow flies by its
 own equations, and the second jump of the snowboard run can only be landed with the
 flip. [source](../examples/179_humanoid_party/README.md)*

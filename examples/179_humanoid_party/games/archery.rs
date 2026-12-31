@@ -5,11 +5,11 @@
 //! of the shot. In the air it has weight and drag against the wind.
 
 use crate::arena::{self, pair, Thing};
-use crate::film::{self, Scenery};
 use crate::legs::Legs;
+use crate::look::{self, Scenery};
 use crate::play::{channel, is_down, Event, Outcome, Rules, Series, Spec};
 use g1_parkour::plant::{Plant, State, CONTROL_HZ, PHYSICS_STEPS};
-use g1_parkour::stage::{Block, Look};
+use g1_parkour::scene::{Block, Look};
 use g1_parkour::walk::{smooth, GRAVITY_M_S2};
 use rne_core::DeterministicRng;
 use rne_math::{Quat, Vec3};
@@ -386,12 +386,12 @@ impl Rules for Archery {
         let state = self.plant.state(0);
         let deck = Block::new("deck", Look::Deck, [-1.0, 1.0], 0.0, DECK_M, [0.2, 2.0]);
         let (middle, _) = self.target().at(self.t);
-        let mut moving = film::target(middle, RADIUS_M);
+        let mut moving = look::target(middle, RADIUS_M);
         for (_, off, way) in self.stuck.iter().filter(|(shot, _, _)| *shot == self.shot) {
-            moving.push(film::arrow(middle + *off, *way));
+            moving.push(look::arrow(middle + *off, *way));
         }
         let [bow, string] = self.palms(&state);
-        moving.extend(film::bow(
+        moving.extend(look::bow(
             bow,
             string,
             matches!(self.phase, Phase::Aims | Phase::Draws { .. }),
@@ -400,7 +400,7 @@ impl Rules for Archery {
         let mut shot = (Vec3::new(-1.7, 0.6, 1.3), Vec3::new(1.6, 0.1, 0.0));
         match self.phase {
             Phase::Flies(arrow) => {
-                moving.push(film::arrow(arrow.at, arrow.velocity.normalize()));
+                moving.push(look::arrow(arrow.at, arrow.velocity.normalize()));
                 follow = arrow.at;
                 shot = (Vec3::new(-1.4, 0.3, 0.6), Vec3::new(1.0, 0.0, 0.0));
             }
@@ -412,7 +412,7 @@ impl Rules for Archery {
         }
         if !self.trail.is_empty() && !matches!(self.phase, Phase::Draws { .. } | Phase::Aims) {
             for at in &self.trail {
-                moving.push(film::ball(*at, 0.012, [1.0, 0.8, 0.2], 2.0));
+                moving.push(look::ball(*at, 0.012, [1.0, 0.8, 0.2], 2.0));
             }
         }
         Scenery {

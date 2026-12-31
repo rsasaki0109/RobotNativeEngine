@@ -3,7 +3,7 @@
 
 use crate::eyes::{Eyes, CELL_M, SOLE_HALF_M};
 use crate::field::{Stone, DECK_M};
-use g1_parkour::stage::{block_items, tiles, Block};
+use g1_parkour::scene::{block_items, tiles, Block};
 use g1_parkour::walk::Foothold;
 use rne_math::{Transform3, Vec3};
 use rne_nav::GridCoord;

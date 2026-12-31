@@ -12,11 +12,16 @@ workspace = true
 [lib]
 path = "lib.rs"
 
+[features]
+default = ["film"]
+# Drawing what the robot does. The rest alone builds for the browser.
+film = ["g1_parkour/film", "g1_sees_and_jumps/film", "g1_snowboard/film", "g1_stepping_stones/film"]
+
 [dependencies]
-g1_parkour = { path = "../167_g1_parkour", version = "0.4.4" }
-g1_sees_and_jumps = { path = "../170_g1_sees_and_jumps", version = "0.4.4" }
-g1_snowboard = { path = "../177_g1_snowboard", version = "0.4.4" }
-g1_stepping_stones = { path = "../169_g1_stepping_stones", version = "0.4.4" }
+g1_parkour = { path = "../167_g1_parkour", version = "0.4.4", default-features = false }
+g1_sees_and_jumps = { path = "../170_g1_sees_and_jumps", version = "0.4.4", default-features = false }
+g1_snowboard = { path = "../177_g1_snowboard", version = "0.4.4", default-features = false }
+g1_stepping_stones = { path = "../169_g1_stepping_stones", version = "0.4.4", default-features = false }
 rne_ai = { workspace = true }
 rne_core = { workspace = true }
 rne_ecs = { workspace = true }
@@ -33,3 +38,4 @@ serde_json = { workspace = true }
 name = "179_humanoid_party"
 path = "main.rs"
 test = true
+required-features = ["film"]

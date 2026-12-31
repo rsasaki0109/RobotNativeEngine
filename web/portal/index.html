@@ -22,6 +22,7 @@
     --lidar: #6aa8e8;
     --robot: #6cc48a;
     --legged: #c79be8;
+    --party: #f0c24b;
     --mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
   }
   * { box-sizing: border-box; }
@@ -57,6 +58,7 @@
   .lidar { --tint: var(--lidar); }
   .robot { --tint: var(--robot); }
   .legged { --tint: var(--legged); }
+  .party { --tint: var(--party); }
   .own { margin-top: 32px; padding: 18px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }
   .own h2 { font-size: 18px; margin: 0 0 6px; font-weight: 600; }
   .own p { color: var(--muted); font-size: 14px; margin: 0; max-width: 72ch; }
@@ -151,6 +153,21 @@
       <span class="open"><span lang="en">Open the robot simulator →</span><span lang="ja">ロボットシミュレータを開く →</span></span>
     </a></li>
 
+    <li><a class="card party" href="g1_party/" data-keep-lang>
+      <h2><span lang="en">Humanoid Party</span><span lang="ja">Humanoid Party（ミニゲーム）</span></h2>
+      <p class="what">
+        <span lang="en">Ride a snowboard as a Unitree G1: through gates, for coins, and over a big jump with a back flip. Or jump over a turning bar. Made for phones too, and all in physics.</span>
+        <span lang="ja">人型ロボット Unitree G1 でスノーボード。旗を通り、コインを集め、大ジャンプで宙返り。回転する棒のジャンプもあります。スマホでも遊べて、動きはすべて物理計算です。</span>
+      </p>
+      <dl>
+        <dt><span lang="en">Runs</span><span lang="ja">中身</span></dt>
+        <dd><span lang="en">rne_wbc: whole-body control at 500 Hz; contact physics at 2000 Hz</span><span lang="ja">rne_wbc（毎秒 500 回の全身制御）、毎秒 2000 回の接触物理</span></dd>
+        <dt><span lang="en">Needs</span><span lang="ja">必要</span></dt>
+        <dd><span lang="en">any current browser, on a phone too</span><span lang="ja">最近のブラウザ（スマホ可）</span></dd>
+      </dl>
+      <span class="open"><span lang="en">Play Humanoid Party →</span><span lang="ja">Humanoid Party で遊ぶ →</span></span>
+    </a></li>
+
     <li><a class="card legged" href="legged_sim/" data-keep-lang>
       <h2><span lang="en">Legged robot simulator</span><span lang="ja">脚ロボット シミュレータ</span></h2>
       <p class="what">
@@ -194,7 +211,8 @@ rne-asset new my_robot --urdf robot.urdf --environment room.glb</pre>
       <a href="https://github.com/rsasaki0109/RobotNativeEngine/tree/main/web/vio_sim">web/vio_sim</a> ·
       <a href="https://github.com/rsasaki0109/RobotNativeEngine/tree/main/web/lidar_sim">web/lidar_sim</a> ·
       <a href="https://github.com/rsasaki0109/RobotNativeEngine/tree/main/web/robot_sim">web/robot_sim</a> ·
-      <a href="https://github.com/rsasaki0109/RobotNativeEngine/tree/main/web/legged_sim">web/legged_sim</a>
+      <a href="https://github.com/rsasaki0109/RobotNativeEngine/tree/main/web/legged_sim">web/legged_sim</a> ·
+      <a href="https://github.com/rsasaki0109/RobotNativeEngine/tree/main/web/g1_party">web/g1_party</a>
     </p>
   </footer>
 </main>

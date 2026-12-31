@@ -6,7 +6,7 @@ use crate::wall::{self, Wall};
 use crate::{skill, trial};
 use g1_parkour::jump::{Jump, JumpGoal};
 use g1_parkour::plant::{Plant, State, CONTROL_HZ};
-use g1_parkour::stage::Recorder;
+use g1_parkour::scene::Recorder;
 use g1_parkour::vault::{self, Vault};
 use g1_parkour::walk::{self, soles, standing_on, Foothold, Step, WalkPlan, Walker, FEET};
 use g1_stepping_stones::eyes::Eyes;

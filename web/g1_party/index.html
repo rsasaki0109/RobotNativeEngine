@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="theme-color" content="#1769d2">
+<title>Humanoid Party</title>
+<meta name="claude:search" content="Humanoid Party, a small 3D game for phones and computers. Ride a snowboard as a Unitree G1 humanoid robot: steer through gates, take coins, and call for a back flip over the big jump. Also a turning bar to jump over, and other games to watch. The robot runs in real physics in the browser; blue sky, snow and a red board.">
+<style>
+  :root { --sky: #1769d2; --snow: #fff; --ink: #0b1c36; --hot: #ff4a1c; --gold: #ffc414; color-scheme: light; }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  [hidden] { display: none !important; }
+  html, body { height: 100%; margin: 0; overflow: hidden; overscroll-behavior: none; background: var(--sky); }
+  body { font: 16px/1.5 "Hiragino Sans", "Noto Sans JP", system-ui, sans-serif; color: var(--ink); touch-action: none; user-select: none; -webkit-user-select: none; }
+  button { font: inherit; font-weight: 800; color: inherit; border: 0; cursor: pointer; touch-action: none; }
+  button:focus-visible { outline: 3px solid var(--gold); outline-offset: 2px; }
+  #view { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+  .big { font-weight: 900; font-style: italic; letter-spacing: -0.02em; line-height: 1; }
+
+  #hud { position: fixed; inset: 10px 12px auto; display: flex; justify-content: space-between; align-items: flex-start; color: #fff; text-shadow: 0 2px 6px #0b1c36b0; pointer-events: none; font-variant-numeric: tabular-nums; }
+  #hud .big { font-size: 40px; }
+  #hud small { display: block; font-size: 14px; font-weight: 700; }
+  #hud div:last-child { text-align: right; }
+  #way { position: fixed; top: 64px; left: 12px; right: 12px; height: 6px; border-radius: 3px; background: #0b1c3650; pointer-events: none; }
+  #way i { display: block; height: 100%; width: 0; border-radius: 3px; background: var(--gold); }
+  #cheers { position: fixed; top: 21%; left: 0; right: 0; text-align: center; pointer-events: none; }
+  #cheers p { margin: 0 0 4px; font-size: 30px; color: #fff; -webkit-text-stroke: 6px var(--ink); paint-order: stroke fill; animation: cheer 1.1s both; }
+  #cheers p.great { font-size: min(15vw, 84px); color: var(--gold); -webkit-text-stroke-width: 10px; animation-duration: 1.8s; }
+  @keyframes cheer { 0% { transform: scale(.4); opacity: 0; } 12% { transform: scale(1.15); opacity: 1; } 22%, 70% { transform: none; opacity: 1; } 100% { transform: translateY(-30px); opacity: 0; } }
+
+  #pads button { position: fixed; bottom: max(18px, env(safe-area-inset-bottom)); height: 118px; width: 31vw; max-width: 200px; border-radius: 26px; background: #1769d299; border: 3px solid #ffffffd0; color: #fff; font-size: 46px; }
+  #pads button.on { background: #ffffffe0; color: var(--sky); }
+  #left { left: 12px; } #right { right: 12px; }
+  #pads #act { left: 0; right: 0; margin: auto; background: var(--hot); border-color: #fff; font-size: 25px; font-style: italic; font-weight: 900; }
+  #pads #act:disabled { background: #0b1c3666; border-color: #ffffff80; color: #ffffffa0; }
+  #pads #act.now { animation: now .3s infinite alternate; }
+  #pads.one #act { width: min(76vw, 420px); max-width: none; }
+  #pads.one #left, #pads.one #right { display: none; }
+  @keyframes now { to { transform: scale(1.14); background: var(--gold); color: var(--ink); } }
+
+  .sheet { position: fixed; inset: 0; overflow-y: auto; display: grid; grid-template-columns: minmax(0, 1fr); align-content: space-between; justify-items: center; gap: 12px; padding: 66px 18px max(18px, env(safe-area-inset-bottom)); text-align: center; touch-action: pan-y; }
+  .sheet > * { width: 100%; max-width: 520px; }
+  h1 { margin: 0; color: #fff; font-size: min(14.5vw, 88px); text-shadow: 0 5px 0 var(--hot), 0 12px 24px #0b1c3680; }
+  .card { background: var(--snow); border-radius: 26px; padding: 16px; box-shadow: 0 12px 40px #0b1c3655; }
+  .card p { margin: 0 0 12px; font-size: 15px; }
+  .go { display: block; width: 100%; min-height: 62px; border-radius: 18px; background: var(--hot); color: #fff; font-size: 24px; font-style: italic; }
+  .more { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 8px; }
+  .more button, #lang { min-height: 48px; border-radius: 14px; background: #dcebff; font-size: 15px; padding: 4px 8px; }
+  .note { margin: 12px 0 0 !important; font-size: 13px !important; color: #42536e; }
+  #lang { position: fixed; top: 12px; right: 12px; min-height: 44px; padding: 0 14px; background: #ffffffd9; z-index: 2; }
+  #end { align-content: center; background: #0b1c3659; }
+  #rank { font-size: 104px; color: var(--hot); margin: 0; }
+  #end h2 { margin: 0 0 6px; font-size: 26px; }
+  #end ul { list-style: none; margin: 0 0 14px; padding: 0; font-weight: 700; font-variant-numeric: tabular-nums; }
+  #end li { display: flex; justify-content: space-between; padding: 5px 4px; border-bottom: 1px solid #dcebff; }
+  #error { position: fixed; inset: auto 12px 12px; background: #fff; border: 3px solid #c21818; border-radius: 14px; padding: 12px; z-index: 3; }
+  @media (max-height: 520px) {
+    .sheet { padding-top: 12px; } h1 { font-size: 46px; } #rank { font-size: 60px; }
+    #pads button { height: 84px; width: 22vw; } #way { left: 30%; right: 30%; top: 20px; } #cheers { top: 14%; }
+  }
+  @media (prefers-reduced-motion: reduce) { #cheers p, #pads #act.now { animation-name: none; } }
+</style>
+</head>
+<body>
+<canvas id="view" aria-label="The robot and its course"></canvas>
+<div id="hud" hidden>
+  <div><span class="big" id="score">0</span><small id="best"></small></div>
+  <div><span class="big" id="speed"></span><small id="time"></small></div>
+</div>
+<div id="way" hidden><i></i></div>
+<div id="cheers" aria-live="polite"></div>
+<div id="pads" hidden>
+  <button id="left" type="button" aria-label="Left">◀&#xFE0E;</button>
+  <button id="act" type="button"></button>
+  <button id="right" type="button" aria-label="Right">▶&#xFE0E;</button>
+</div>
+<button id="lang" type="button">日本語</button>
+<section class="sheet" id="title">
+  <h1 class="big">HUMANOID PARTY</h1>
+  <div class="card">
+    <p id="about"></p>
+    <button class="go" id="play" type="button" disabled></button>
+    <div class="more" id="more"></div>
+    <p class="note" id="note"></p>
+  </div>
+</section>
+<section class="sheet" id="end" hidden>
+  <div class="card">
+    <p class="big" id="rank"></p>
+    <h2 id="result"></h2>
+    <ul id="sums"></ul>
+    <button class="go" id="again" type="button"></button>
+    <div class="more"><button id="next" type="button"></button><button id="menu" type="button"></button></div>
+  </div>
+</section>
+<div id="error" hidden></div>
+<script type="module" src="app.js"></script>
+</body>
+</html>

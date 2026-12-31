@@ -121,7 +121,7 @@ fn main() -> std::process::ExitCode {
 mod tests {
     use super::*;
 
-    use g1_parkour::stage::Look;
+    use g1_parkour::scene::Look;
     use g1_stepping_stones::field::Field;
 
     #[test]

@@ -22,6 +22,8 @@ cargo run --release -p humanoid_party --example 179_humanoid_party -- --game sno
 
 The seed lays out the game: gates, stones, walls, pins, targets, wind.
 
+To play it on a phone, see [web/g1_party](../../web/g1_party/README.md).
+
 ## Interface
 
 - **Observation**: the robot first, the same in every game (attitude, velocity, 23
@@ -57,7 +59,7 @@ Layouts 0 to 11:
 | `bar` | 12 of 12 | 100.0 |
 | `archery` | 12 of 12 | 45.7 |
 | `bowling` | 12 of 12 | 37.6 |
-| `snowboard` | 10 of 12 | 146.9 |
+| `snowboard` | 9 of 12 | 121.8 |
 | `race` | 9 of 12 | 124.7 |
 | `stones` | 7 of 12 | 55.8 |
 
@@ -69,6 +71,6 @@ Layouts 0 to 11:
 - A rubber hand cannot grip: a spring holds the bowling ball at the fingertips, and
   pulls on the hand as much as on the ball. The arrow flies by its own equations
   from where the hands point; the string does not pull on the arms.
-- In the snowboard run a player steers for the first 94 m. Then the board goes
+- In the snowboard run a player steers from 6 m to 94 m. Then the board goes
   straight over both jumps. The second one the skill can only land with a flip.
 - On some layouts of the stepping stones the coach finds no way on, or falls.

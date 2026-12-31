@@ -3,7 +3,7 @@
 use crate::skill;
 use g1_parkour::jump::{Jump, JumpGoal};
 use g1_parkour::plant::{Plant, CONTROL_HZ};
-use g1_parkour::stage::Look;
+use g1_parkour::scene::Look;
 use g1_parkour::vault;
 use g1_parkour::walk::{self, soles, standing_on, Foothold, Walker, FEET};
 use g1_stepping_stones::field::{scene_toml, Stone};

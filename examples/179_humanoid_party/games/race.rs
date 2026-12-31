@@ -2,13 +2,13 @@
 //! against the clock.
 
 use crate::arena::{self, pair, Thing, HALF_STANCE_M};
-use crate::film::Scenery;
 use crate::games::stones::{beside, block, on_ground, thing};
 use crate::legs::Legs;
+use crate::look::Scenery;
 use crate::play::{channel, is_down, Event, Outcome, Rules, Series, Spec, TICKS};
 use g1_parkour::jump::JumpGoal;
 use g1_parkour::plant::{Plant, State, CONTROL_HZ};
-use g1_parkour::stage::Look;
+use g1_parkour::scene::Look;
 use g1_sees_and_jumps::skill::{self, FAR_M};
 use g1_sees_and_jumps::wall::{Wall, HIGH_M, THICK_M};
 use g1_stepping_stones::field::Stone;

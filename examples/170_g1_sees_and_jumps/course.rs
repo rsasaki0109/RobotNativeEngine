@@ -1,7 +1,7 @@
 //! Platforms in a row over water, different for every seed: gaps to step
 //! over and gaps to jump, up and down, and platforms that are no use.
 
-use g1_parkour::stage::Look;
+use g1_parkour::scene::Look;
 use g1_stepping_stones::field::Stone;
 use rne_core::DeterministicRng;
 use rne_math::Vec3;

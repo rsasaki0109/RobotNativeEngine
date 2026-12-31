@@ -156,7 +156,7 @@ pub trait Rules {
     /// Hands over what has happened since the last call.
     fn events(&mut self) -> Vec<Event>;
     /// How it looks.
-    fn scenery(&self) -> crate::film::Scenery;
+    fn scenery(&self) -> crate::look::Scenery;
 }
 
 /// Lays a game out for a seed.

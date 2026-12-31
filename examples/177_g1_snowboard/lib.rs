@@ -5,6 +5,7 @@ pub mod course;
 #[cfg(feature = "film")]
 pub mod film;
 mod fly;
+pub mod look;
 mod pose;
 pub mod ride;
 pub mod rider;

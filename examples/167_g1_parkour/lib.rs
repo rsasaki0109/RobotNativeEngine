@@ -7,6 +7,7 @@
 mod catch;
 pub mod jump;
 pub mod plant;
+pub mod scene;
 #[cfg(feature = "film")]
 pub mod stage;
 pub mod trot;

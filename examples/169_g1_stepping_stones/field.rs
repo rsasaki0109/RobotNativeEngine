@@ -1,6 +1,6 @@
 //! A field of stones between two decks, different for every seed.
 
-use g1_parkour::stage::Look;
+use g1_parkour::scene::Look;
 use rne_core::DeterministicRng;
 use rne_math::{Quat, Vec3};
 use std::fmt::Write as _;

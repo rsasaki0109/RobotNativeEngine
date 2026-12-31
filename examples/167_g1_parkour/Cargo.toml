@@ -15,7 +15,7 @@ path = "lib.rs"
 [features]
 default = ["film"]
 # Drawing what the robots do. The controllers alone build for the browser.
-film = ["dep:png", "dep:rne_render", "dep:rne_render_wgpu"]
+film = ["dep:png", "dep:rne_render_wgpu"]
 
 [dependencies]
 png = { workspace = true, optional = true }
@@ -26,7 +26,7 @@ rne_dynamics = { workspace = true }
 rne_ecs = { workspace = true }
 rne_math = { workspace = true }
 rne_physics = { workspace = true }
-rne_render = { workspace = true, optional = true }
+rne_render = { workspace = true }
 rne_render_wgpu = { workspace = true, features = ["viewer"], optional = true }
 rne_robot = { workspace = true }
 rne_wbc = { workspace = true }

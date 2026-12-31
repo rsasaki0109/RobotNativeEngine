@@ -28,6 +28,10 @@ const EDGE_M: f64 = 7.0;
 const FADES_M: f64 = 14.0;
 /// Time to go over from one turn to the next.
 const TURN_S: f64 = 0.5;
+/// So many control steps after the first landing the edges are put in only so
+/// far beyond what the balance needs at rest.
+const CATCHES: u64 = 300;
+const CAREFUL_RAD: f64 = 0.08;
 /// The part of the board's width that it stands on for sure.
 const EDGE_SHARE: f64 = 0.8;
 /// How far the trunk leans forward before a flip and back at its start, from
@@ -119,7 +123,7 @@ impl Rider {
             tall,
             ..
         } = stand;
-        let hold = self.steer(&stand, board);
+        let hold = self.steer(&stand, board, course);
         let bends = course.curve(board.at.x) * speed;
         let body = &self.plant.bodies[0];
         // The board and with it the feet.
@@ -221,7 +225,7 @@ impl Rider {
 
     /// How to hold the board so that it goes where it is to go, and stays
     /// under the robot.
-    fn steer(&mut self, stand: &Stand, board: &Board) -> Hold {
+    fn steer(&mut self, stand: &Stand, board: &Board, course: &Course) -> Hold {
         let Stand {
             gravity,
             normal,
@@ -278,7 +282,14 @@ impl Rider {
         let u = needs / (press * half * EDGE_SHARE / tall + carve);
         let mut edge = 0.08 * u.clamp(-1.0, 1.0);
         if u.abs() > 1.0 {
-            edge += u.signum() * (1.0 / u.abs()).acos().min(0.25);
+            // Right after the first landing a steep edge would catch. After the
+            // last, with the flip still in the body, it needs all of it.
+            let most = if self.rides < CATCHES && course.to_lip(board.at.x).is_some() {
+                CAREFUL_RAD
+            } else {
+                0.25
+            };
+            edge += u.signum() * (1.0 / u.abs()).acos().min(most);
         }
         // Enough of it for the snow to hold.
         edge += (falls / press).atan();

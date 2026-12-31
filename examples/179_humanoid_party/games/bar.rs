@@ -2,12 +2,12 @@
 //! the robot jumps over it.
 
 use crate::arena::{self, pair, Kind, Shape, Thing};
-use crate::film::{self, Scenery};
 use crate::legs::Legs;
+use crate::look::{self, Scenery};
 use crate::play::{channel, is_down, Event, Outcome, Rules, Series, Spec};
 use g1_parkour::jump::{Jump, JumpGoal, Style};
 use g1_parkour::plant::{Plant, State, CONTROL_HZ, PHYSICS_STEPS};
-use g1_parkour::stage::{Block, Look};
+use g1_parkour::scene::{Block, Look};
 use g1_parkour::walk::{soles, Walker, FEET};
 use rne_core::DeterministicRng;
 use rne_math::{Quat, Vec3};
@@ -271,8 +271,8 @@ impl Rules for Bar {
         Scenery {
             blocks: vec![deck],
             moving: vec![
-                film::cuboid(bar.translation, bar.rotation, BAR_M, [1.0, 0.15, 0.1], 1.5),
-                film::cuboid(
+                look::cuboid(bar.translation, bar.rotation, BAR_M, [1.0, 0.15, 0.1], 1.5),
+                look::cuboid(
                     POST + Vec3::Y * 0.12,
                     Quat::IDENTITY,
                     Vec3::new(0.16, 0.24, 0.16),

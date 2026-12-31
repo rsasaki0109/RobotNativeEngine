@@ -6,11 +6,11 @@
 //! weight and its swing are the robot's to bear.
 
 use crate::arena::{self, pair, Kind, Shape, Thing};
-use crate::film::{self, Scenery};
 use crate::legs::Legs;
+use crate::look::{self, Scenery};
 use crate::play::{channel, is_down, Event, Outcome, Rules, Series, Spec};
 use g1_parkour::plant::{Plant, State, CONTROL_HZ, PHYSICS_STEPS};
-use g1_parkour::stage::{Block, Look};
+use g1_parkour::scene::{Block, Look};
 use g1_parkour::walk::smooth;
 use rne_core::DeterministicRng;
 use rne_math::{Quat, Vec3};
@@ -488,11 +488,11 @@ impl Rules for Bowling {
             ),
         ];
         let (ball, _) = arena::motion(&self.plant, "ball");
-        let mut moving = vec![film::ball(ball.translation, BALL_M, [0.1, 0.35, 1.0], 0.5)];
+        let mut moving = vec![look::ball(ball.translation, BALL_M, [0.1, 0.35, 1.0], 0.5)];
         for k in 0..PINS {
             let (pin, _) = arena::motion(&self.plant, &format!("pin{k}"));
             if pin.translation.y > -3.0 {
-                moving.extend(film::pin(pin, PIN_M));
+                moving.extend(look::pin(pin, PIN_M));
             }
         }
         // Follows the ball down the lane.
