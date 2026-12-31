@@ -10,7 +10,7 @@
 //!
 //! `--smoke` sends two robots over the slabs that rock and the ice of example
 //! 179. Both go by the feet that touch the ground. The first takes every one of
-//! them to stand still, is wrong about its speed once one slides, and falls. The
+//! them to stand still, is wrong about its speed once one is moved, and falls. The
 //! other notices that a foot tells another speed than the inertial sensor, and
 //! goes by that sensor until the foot stands again. `--sweep` counts who gets
 //! over other grounds, against a robot that is told how it moves. `--film`
