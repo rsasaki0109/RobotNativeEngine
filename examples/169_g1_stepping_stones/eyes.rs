@@ -275,6 +275,29 @@ impl Eyes {
             .fold(f64::NEG_INFINITY, f64::max)
     }
 
+    /// Lowest thing seen where a sole at `(x, z)` would be; far below if a good
+    /// part of that has not been seen, as behind an edge.
+    pub fn lowest(&self, x: f64, z: f64) -> f64 {
+        let (low, high) = (
+            self.coord(x - SOLE_HALF_M[0], z - SOLE_HALF_M[1]),
+            self.coord(x + SOLE_HALF_M[0], z + SOLE_HALF_M[1]),
+        );
+        let few = self.few(low, high).unwrap_or(0.0);
+        let mut seen = 0;
+        let lowest = self
+            .cells(low, high)
+            .filter(|cell| f64::from(cell.count) > few)
+            .inspect(|_| seen += 1)
+            .map(|cell| cell.mean_y_m)
+            .fold(f64::INFINITY, f64::min);
+        let all = (high.x - low.x + 1) * (high.y - low.y + 1);
+        if 4 * seen < 3 * all {
+            f64::NEG_INFINITY
+        } else {
+            lowest
+        }
+    }
+
     /// Height of the top of whatever is at `(x, z)`, if it has been seen.
     pub fn top(&self, x: f64, z: f64) -> Option<f64> {
         let cell = self.map.cell(self.coord(x, z))?;
