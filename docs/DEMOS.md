@@ -403,6 +403,35 @@ or tips. The robot is told that the first 1 m is flat, and it reads its own posi
 and motion from the simulator without noise.
 [source](../examples/178_g1_footholds/main.rs)*
 
+![A Unitree G1 on slabs that rock, brown, and then on ice, blue: the first robot slips as it steps on the ice and falls, the second walks over the slabs, slows to small steps on the ice and gets to the end](media/showcase-g1-loose-ground.gif)
+
+*Slabs that rock on a stub under their middle (brown), their edges going down by up to
+2 cm, and then ice with a friction of 0.1 (blue). The robot sees neither. The first
+is the walk that feels bumps and ramps; it pushes harder than the ice can hold and
+falls. The second finds out with its feet. While a foot that stands slides, the
+friction is all that slows the body, so it tells the friction from that, asks no more
+of the ground from then on, and takes smaller, narrower and quicker steps. When the
+ground turns under a flat sole it takes shorter steps too.*
+
+| Rocking slabs | Slick slabs | Feels bumps and ramps | Learns its footing |
+|---|---|---|---|
+| all, by 2 cm | none | 8 of 16 | 11 of 16 |
+| all, by 3 cm | none | 4 of 16 | 11 of 16 |
+| none | all, friction 0.3 | 0 of 16 | 16 of 16 |
+| none | all, friction 0.1 | 0 of 16 | 15 of 16 |
+| none | half, friction 0.1 | 0 of 16 | 13 of 16 |
+| first half, by 2 cm | second half, friction 0.1 | 0 of 16 | 13 of 16 |
+| half, by 2 cm | half, friction 0.3 | 0 of 16 | 3 of 16 |
+| half, by 2 cm | half, friction 0.1 | 0 of 16 | 2 of 16 |
+
+*Who gets to the end of 11.3 m, on sixteen pavings from seeds that nothing was tuned
+on (`--sweep`). They were counted twice: after the first count one parameter was
+changed, chosen on other seeds. The film shows the first of the sixth row. In the last two rows the kinds are mixed, a quarter of the slabs
+are both, and it mostly falls. The slabs are level at rest. How the feet and the body
+move is read from the simulator without noise; a real robot would have to estimate
+that.
+[source](../examples/179_g1_loose_ground/main.rs)*
+
 ![A Unitree G1 on a snowboard: it turns down a slope between trees, jumps over a kicker, turns over backwards once over a second one, lands and rides on](media/showcase-g1-snowboard.gif)
 
 *A G1 with its feet fixed to a snowboard rides 328 m in 36 s: three curves, a
