@@ -37,6 +37,9 @@ const TEXT = {
     place_hint: 'オドメトリがずれていても再訪を見つけます。倉庫の通路のような似た場所は、ドリフトゲート（オドメトリの向きのずれで説明できる分しか補正を許さない）で除きます。オフではオドメトリの位置の近くだけを探します。',
     skip_moving: '動くものを除く',
     skip_moving_hint: '動いている人や車に当たった点を、スキャンとオドメトリだけから見つけて、オドメトリと地図から除きます。除いた点は黄色で描きます。車のいるトンネルで効きます。ほかのシーンでは動かないものが十分にあるので、ほとんど変わりません。',
+    guard: '過去のスキャンと矛盾する方向を除く',
+    guard_hint: '既知の壁の向こうや、何もなかったはずの場所に点が出る方向（スプーフィングで起きます）を、スキャンとオドメトリだけから見つけて、オドメトリと地図から除きます。除いた点は紫で描くので、オレンジのまま残る点は見逃しです。最初の数秒は正しいスキャンが必要です。',
+    l_doubted: '除いた点（矛盾）',
     drift: 'オドメトリに加えるずれ',
     drift_hint: '進むほどオドメトリの向きを少しずつ回し、精度の低い推定器のようにずらします。ループが閉じた瞬間に地図がまっすぐに直る様子を見られます。ループとループの間では、またずれがたまります。キャンパスのループは周回の最後に 1 本だけで、2° を超えると閉じないことがあります。0 ならオドメトリに手を加えません。',
     t_drift: (name, d) => `${name} ＋ ${d}°/100 m`,
@@ -194,6 +197,7 @@ function updateLabels() {
 // Whose odometry runs: the switch shows its address; the table names the one of the current run.
 function showEstimator() {
   $('bridge-row').hidden = $('estimator').value !== 'bridge';
+  $('guard-row').hidden = $('estimator').value === 'bridge';
   $('skip-moving-row').hidden = $('estimator').value === 'bridge';  // that one gets every point
   const own = config ? config.estimator : null;
   const name = own ? tr('t_odom_own', own.name || tr('own')) : tr('t_odom');
@@ -513,7 +517,7 @@ function cutAbove(scene, floor) {
     const planes = scene.storey_m ? [cutPlane] : null;
     clipWith(worldGroup, planes);
     clipWith(modelGroup, planes);
-    for (const mat of [mapMaterial, scanPoints.material, movingPoints.material, spoofedPoints.material]) { mat.clippingPlanes = planes; mat.needsUpdate = true; }
+    for (const mat of [mapMaterial, scanPoints.material, movingPoints.material, spoofedPoints.material, doubtedPoints.material]) { mat.clippingPlanes = planes; mat.needsUpdate = true; }
   }
   // Just under the beams of the slab above, following the platform up a ramp.
   if (scene.storey_m) {
@@ -580,6 +584,10 @@ scanPoints.add(movingPoints);  // shown and hidden with the scan
 const spoofedPoints = new THREE.Points(new THREE.BufferGeometry(), new THREE.PointsMaterial({ color: 0xff8a1f, size: 0.06, sizeAttenuation: true, ...OVERLAY }));
 spoofedPoints.frustumCulled = false;
 scanPoints.add(spoofedPoints);
+// Those that contradict the scans before (guard.js).
+const doubtedPoints = new THREE.Points(new THREE.BufferGeometry(), new THREE.PointsMaterial({ color: 0xa98bff, size: 0.06, sizeAttenuation: true, ...OVERLAY }));
+doubtedPoints.frustumCulled = false;
+scanPoints.add(doubtedPoints);
 const loopLines = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0xe05ad0, ...OVERLAY }));
 loopLines.frustumCulled = false;
 scene3.add(loopLines);
@@ -879,7 +887,7 @@ backendWorker.onmessage = (e) => {
 
 function clearRun() {
   movingPoints.geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(0), 3));
-  spoofedPoints.geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(0), 3));
+  for (const p of [spoofedPoints, doubtedPoints]) p.geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(0), 3));
   for (const g of [truthLine, odomLine, slamLine]) g.clear();
   for (const cloud of submapClouds.values()) { mapRoot.remove(cloud.object); cloud.object.geometry.dispose(); }
   submapClouds.clear();
@@ -909,6 +917,7 @@ function startRun() {
     backend: $('backend').checked, manual: $('drive').value === 'manual', laps: Number($('laps').value),
     speed: Number($('speed').value), record: $('record').checked,
     skipMoving: $('skip-moving').checked && $('estimator').value !== 'bridge',
+    guard: $('guard').checked && $('estimator').value !== 'bridge',
     estimator: $('estimator').value === 'bridge' ? { name: '' } : null,  // null: RKO-LIO
     interference: [{ from_s: 0, settings: interference() }],  // and what it was changed to, when
     model: model ? { name: model.name, keepScene: $('model-keep').checked } : null,
@@ -918,6 +927,7 @@ function startRun() {
   showRecording();
   showEstimator();
   $('legend-moving').hidden = !config.skipMoving;
+  $('legend-doubted').hidden = !config.guard;
   buildWorld(scene);
   clearRun();
   mapHeight = { campus: [0, 10], warehouse: [0, 8], garage: [0, 9], tunnel: [0, 7] }[sceneId] ?? [0, 2.6];
@@ -995,7 +1005,7 @@ function onFrame(m) {
     const kept = new Float32Array(m.scan.length);
     let n = 0;
     for (let i = 0; i < m.scan.length; i += 3) {
-      const kind = m.spoofed?.[i / 3] ? 2 : m.left?.[i / 3] ? 1 : 0;
+      const kind = m.doubted?.[i / 3] ? 3 : m.spoofed?.[i / 3] ? 2 : m.left?.[i / 3] ? 1 : 0;
       if (m.scan[i + 2] >= drawBelow || kind !== wanted) continue;
       kept[n++] = m.scan[i];
       kept[n++] = m.scan[i + 1];
@@ -1003,8 +1013,9 @@ function onFrame(m) {
     }
     return new THREE.BufferAttribute(kept.subarray(0, n), 3);
   };
-  scanPoints.geometry.setAttribute('position', m.left || m.spoofed || Number.isFinite(drawBelow) ? drawn(0) : new THREE.BufferAttribute(m.scan, 3));
+  scanPoints.geometry.setAttribute('position', m.left || m.doubted || m.spoofed || Number.isFinite(drawBelow) ? drawn(0) : new THREE.BufferAttribute(m.scan, 3));
   if (m.left) movingPoints.geometry.setAttribute('position', drawn(1));
+  if (m.doubted) doubtedPoints.geometry.setAttribute('position', drawn(3));
   spoofedPoints.geometry.setAttribute('position', m.spoofed ? drawn(2) : new THREE.BufferAttribute(new Float32Array(0), 3));
   scanPoints.geometry.computeBoundingSphere();
   moveRobot(lastTruth, m.t, m.movers);
@@ -1269,7 +1280,7 @@ updateLabels();
 // What a settings link carries: the world, the sensors, the SLAM and the speed, in the order
 // they depend on each other (a scene sets its platforms and laps). Not an estimator's address: a
 // link must not choose where the data goes.
-const SHARED = ['scene', 'platform', 'drive', 'laps', 'movers', 'fittings', 'model', 'model-keep', 'imu', 'range', 'seed', ...INTERFERENCE, 'estimator', 'skip-moving', 'drift', 'backend', 'place', 'speed'];
+const SHARED = ['scene', 'platform', 'drive', 'laps', 'movers', 'fittings', 'model', 'model-keep', 'imu', 'range', 'seed', ...INTERFERENCE, 'estimator', 'skip-moving', 'guard', 'drift', 'backend', 'place', 'speed'];
 let linkNote = null;
 const settingsLink = () => share.link(location.href, document, 'lidar_sim', SHARED);
 function showLink(url, note) {
@@ -1284,6 +1295,7 @@ try {
     // A link from before there were movers means a run without them.
     if (!('movers' in shared)) $('movers').value = 0;
     if (!('skip-moving' in shared)) $('skip-moving').checked = false;
+    if (!('guard' in shared)) $('guard').checked = false;
     // One from before there were these means the plain sensor, as the page starts with.
     for (const id of INTERFERENCE) if (!(id in shared)) shared[id] = $(id).tagName === 'SELECT' ? '' : $(id).defaultValue;
     share.apply(document, shared, SHARED);

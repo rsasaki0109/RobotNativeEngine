@@ -375,27 +375,55 @@ moves and the contacts of its soles it reads from the simulator, without noise, 
 the map does not drift as a real one would. Some motors reach their limits.
 [source](../examples/176_g1_rough_ground/main.rs)*
 
+![A Unitree G1 on uneven slabs: the one that only fits its feet to the ground stumbles and falls, the one that picks its footholds, its next steps drawn in white, walks over the slabs, up and down a flight of stairs and over more slabs to the end](media/showcase-g1-footholds.gif)
+
+*Slabs that differ in height by up to 6 cm, and three stairs of 7 cm up and down.
+Both robots see them with the LiDAR. The first is the walk from above, which steps
+where its stride takes it: a foot lands across an edge or catches on one. The second
+picks its places. It plans six steps ahead over ground with no edge under the sole
+and no riser right before the toes (white), leads its body to suit those steps, and
+at each moment puts the foot on the best place near where its balance wants it. Close
+to a riser it lifts the foot straight up first, and over an edge it keeps it up until
+it is past.*
+
+| Slabs differ by | Stairs | Sunk slabs | Fits its feet to the ground | Picks its places |
+|---|---|---|---|---|
+| 3 cm | 4 cm | none | 5 of 16 | 16 of 16 |
+| 6 cm | none | none | 3 of 16 | 16 of 16 |
+| level | 7 cm | none | 0 of 16 | 14 of 16 |
+| 6 cm | 7 cm | none | 0 of 16 | 14 of 16 |
+| 6 cm | 7 cm | 10 % | 0 of 16 | 9 of 16 |
+| 8 cm | 9 cm | none | 0 of 16 | 5 of 16 |
+
+*Who gets to the end of 11.3 m, on sixteen grounds from seeds that nothing was tuned
+on (`--sweep`); the film shows the first of the fourth row. Sunk slabs lie 30 cm
+lower. When balance leaves no good place in reach, it still steps on an edge: 95 of
+769 steps in the fourth row, against 108 of 273. All tops are level and nothing slips
+or tips. The robot is told that the first 1 m is flat, and it reads its own position
+and motion from the simulator without noise.
+[source](../examples/178_g1_footholds/main.rs)*
+
 ![A Unitree G1 on a snowboard: it turns down a slope between trees, jumps over a kicker, turns over backwards once over a second one, lands and rides on](media/showcase-g1-snowboard.gif)
 
 *A G1 with its feet fixed to a snowboard rides 328 m in 36 s: three curves, a
-straight jump of 5 m, and a back flip of 13 m and 1.5 s, at up to 18 m/s. The board
+straight jump of 5 m, and a back flip of 13 m and 1.5 s, at up to 17 m/s. The board
 cannot be pushed sideways: it is tilted, and then runs in a circle that the robot
-leans into. For the flip it bends forward and swings back before the edge, tucks
-in the air just as much as it needs to come around in time, and stretches its legs
-for the landing. In the hardest one its center of mass loses speed at 5 times
-gravity.*
+leans into. For the flip it bends forward and swings back before the edge, more or
+less hard so that it leaves with the planned angular momentum. In the air it tucks
+just as much as it needs to come around in time, and it stretches its legs for the
+landing. In the hardest one its center of mass loses speed at 6 times gravity.*
 
-| Of 20 runs, pushed aside by up to 19 N at the start | |
+| Of 20 runs, pushed aside by 2 to 20 N at the start | |
 |---|---|
-| fell in the turns | 1 |
-| fell while landing the flip | 2 |
-| fell 16 to 56 m after that landing | 4 |
-| rode to the end | 13 |
+| fell while landing the flip | 1 |
+| fell 47 m after that landing | 1 |
+| rode to the end | 18 |
 
 *The GIF shows seconds 16 to 33 of the run without a push. Nothing was learned; the
 motions are computed at every step, and only weight, snow, the drag of the air and
 the robot's motors move it. The slope and the gains were tuned until that run went
-well; the pushes in the table were not used for it (`--sweep`). The snow is a
+well, and then on other pushes than those in the table (`--sweep`). The run that
+fell in the landing had lost most of its turning at the edge. The snow is a
 simple model: it gives way like a stiff spring that swallows most of the shock,
 lets the board glide along its edges, and holds it across them as hard as it is
 tilted. Only the board feels the snow, not hands or knees, and the slope is the

@@ -116,12 +116,20 @@ const PART_SEEN_M: f32 = 0.02;
 const TIP_M: f32 = 0.02;
 /// It goes along a long side within this angle.
 const ALONG_RAD: f64 = 0.27;
+/// Until its long side is measured, a place is as bad as so much more driving if it is off the way
+/// that side was seen to point by the second of these, and not at all worse up to the first.
+const SEEN_ALONG_RAD: [f64; 2] = [0.1, 0.4];
+const SEEN_ALONG_COST_M: f64 = 8.0;
 /// With the hand level the upper arm comes low over a table's edge: at best this clear of it; closer
 /// is as bad as so much more driving. The base stops a little off, so once there this much less than
 /// none will do: the links are that much thinner than they are counted.
 const SIDE_CLEAR_M: f32 = 0.02;
 const SIDE_TIGHT_COST_M: f64 = 1.5;
 const SIDE_ALLOW_M: f32 = 0.006;
+/// Seen small and from afar, a thing is often thought to be nearer than it is. A place close to an
+/// edge from which the arm does not reach it so much further away costs this more.
+const SIDE_FURTHER_M: f64 = 0.02;
+const SIDE_FURTHER_COST_M: f64 = 1.0;
 /// The map has a table higher than it is by up to this. A look from the side measures it.
 const MAP_HIGH_M: f32 = 0.015;
 const LEVEL_M: f32 = 0.03;
@@ -667,7 +675,7 @@ impl Sim {
         ];
         ways.into_iter().find_map(|(level, top, low)| {
             let pose = if level {
-                self.side_approach(seen)
+                self.side_approach(item, seen)
             } else {
                 self.pick_approach(item, seen, top)
             }?;
@@ -688,13 +696,13 @@ impl Sim {
 
     /// A base pose to take something of unknown shape from the side; or, when there is none along its
     /// long side, one near enough to push it round.
-    fn side_approach(&mut self, seen: Sighting) -> Option<Pose2d> {
+    fn side_approach(&mut self, item: usize, seen: Sighting) -> Option<Pose2d> {
         let m = self.manip.as_ref().unwrap();
         let long = m.long;
         let push = long.is_some() && m.nudges < NUDGES;
-        let along = self.side_approach_along(seen, long, REACH_MARGIN_M);
+        let along = self.side_approach_along(item, seen, long, REACH_MARGIN_M);
         along.or_else(|| {
-            push.then(|| self.side_approach_along(seen, None, NUDGE_REACH_M))
+            push.then(|| self.side_approach_along(item, seen, None, NUDGE_REACH_M))
                 .flatten()
         })
     }
@@ -710,10 +718,11 @@ impl Sim {
         (map, 0.0)
     }
 
-    /// A base pose to take something from the side along `long`, that would still reach it `margin`
-    /// further away.
+    /// A base pose to take `item` from the side along `long`, that would still reach it `margin`
+    /// further away. If `long` is not known, rather along what was seen to be its longer side.
     fn side_approach_along(
         &mut self,
+        item: usize,
         seen: Sighting,
         long: Option<f64>,
         margin: f32,
@@ -724,6 +733,17 @@ impl Sim {
         let (map, high) = self.side_map(at);
         let m = self.manip.as_ref().unwrap();
         let avoid = m.avoid.clone();
+        let seen_long = match long {
+            None => self.perception.longer(item),
+            Some(_) => None,
+        };
+        let off = move |pose: Pose2d| {
+            let [most, all] = SEEN_ALONG_RAD;
+            seen_long.map_or(0.0, |long| {
+                let turn = (sensors::wrap(2.0 * (pose.yaw_rad - long)) / 2.0).abs();
+                SEEN_ALONG_COST_M * ((turn - most) / (all - most)).clamp(0.0, 1.0)
+            })
+        };
         let fits = move |pose: Pose2d| {
             if Manip::avoids(&avoid, pose) {
                 return None;
@@ -735,18 +755,19 @@ impl Sim {
                 }
             }
             let p = pose.inverse_transform_point(Vec3::new(at[0], at[1], 0.0));
-            let takes = |clear_m| {
-                let to = [p.x as f32, p.y as f32];
-                takes_level(to, z, margin, clear_m, &map, pose)
-            };
+            let to = [p.x as f32, p.y as f32];
+            let takes = |clear_m| takes_level(to, z, margin, clear_m, &map, pose);
             // Rather a little further away than with the arm close to a table's edge.
-            if takes(SIDE_CLEAR_M) {
+            let cost = if takes(SIDE_CLEAR_M) {
                 Some(0.0)
             } else if takes(0.0) {
-                Some(SIDE_TIGHT_COST_M)
+                let on = 1.0 + (SIDE_FURTHER_M / p.x.hypot(p.y)) as f32;
+                let still = takes_level(to.map(|v| v * on), z, 0.0, 0.0, &map, pose);
+                Some(SIDE_TIGHT_COST_M + if still { 0.0 } else { SIDE_FURTHER_COST_M })
             } else {
                 (high > 0.0 && takes(-high)).then_some(SIDE_HOPE_COST_M)
-            }
+            };
+            cost.map(|cost| cost + off(pose))
         };
         self.autonomy
             .approach(Vec3::new(at[0], at[1], 0.0), &SIDE_RADII, fits)
@@ -1420,7 +1441,7 @@ impl Sim {
             m.attempts < NUDGE_AFTER,
         );
         let goes_round = seen.is_some_and(|s| {
-            let pose = self.side_approach_along(s, along, REACH_MARGIN_M);
+            let pose = self.side_approach_along(item, s, along, REACH_MARGIN_M);
             pose.is_some()
         });
         if early && goes_round {
@@ -1462,6 +1483,7 @@ impl Sim {
         m.attempts = m.attempts.saturating_sub(1);
         m.long = None;
         m.avoid.pop();
+        self.perception.turned(item);
         let mut all = vec![Step::Grip(false)];
         all.extend(steps);
         self.set_stage(Stage::Looking, &all);

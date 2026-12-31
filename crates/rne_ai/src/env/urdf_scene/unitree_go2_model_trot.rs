@@ -478,6 +478,66 @@ mod tests {
         assert!(end.base_x_m < start.base_x_m - 0.5, "{start:?} -> {end:?}");
     }
 
+    /// Issue #346: importing the Go2 left its feet and head as loose bodies at
+    /// the spawn point while the robot walked off on its calves, and the "foot"
+    /// contacts read those loose bodies.
+    #[test]
+    fn the_dynamic_go2_takes_its_feet_and_head_along() {
+        let path = super::super::unitree_go2_dynamic_scene_path();
+        let mut sim = UrdfSceneSim::from_scene_path(&path).expect("spawn the Go2");
+        let attached = [
+            ("FL_calf", "FL_foot"),
+            ("FR_calf", "FR_foot"),
+            ("RL_calf", "RL_foot"),
+            ("RR_calf", "RR_foot"),
+            ("base", "Head_upper"),
+            ("base", "Head_lower"),
+        ];
+        let position = |sim: &UrdfSceneSim, name: &str| {
+            sim.named_transform(name)
+                .unwrap_or_else(|| panic!("link {name}"))
+                .translation
+        };
+        let distances = |sim: &UrdfSceneSim| {
+            attached.map(|(parent, child)| (position(sim, child) - position(sim, parent)).length())
+        };
+        let spawned = distances(&sim);
+        let mut trot = UnitreeGo2ModelTrot::stand_up(&mut sim);
+        let start = position(&sim, "base");
+        let command = UnitreeGo2TrotCommand {
+            forward_speed_m_s: 0.3,
+            yaw_rate_rad_s: 0.0,
+        };
+        let steps = (5.0 * UNITREE_GO2_MODEL_TROT_CONTROL_HZ) as usize;
+        let mut loaded = [0_usize; 4];
+        for _ in 0..steps {
+            trot.step(&mut sim, command);
+            for ((parent, child), (now, before)) in
+                attached.iter().zip(distances(&sim).iter().zip(&spawned))
+            {
+                assert!(
+                    (now - before).abs() < 1.0e-3,
+                    "{child} came off {parent} at {:.3} s: {before:.3} m, now {now:.3} m",
+                    trot.time_s()
+                );
+            }
+            for (count, leg) in loaded.iter_mut().zip(&LEGS) {
+                *count += usize::from(sim.link_contact_impulse_ns(leg[3]) > 0.0);
+            }
+        }
+        let walked = position(&sim, "base").x - start.x;
+        // Measured: 0.61 m, each foot loaded in 19 to 32 % of the steps.
+        assert!(walked > 0.4, "the Go2 should walk, moved {walked:.3} m");
+        // A loose foot on the floor is always loaded; a walking one also swings.
+        for (count, leg) in loaded.iter().zip(&LEGS) {
+            assert!(
+                (steps / 10..steps * 9 / 10).contains(count),
+                "{} should strike and swing: loaded {count} of {steps} steps",
+                leg[3]
+            );
+        }
+    }
+
     #[test]
     fn command_ease_in_shortens_the_first_steps() {
         let path = crate::asset_path::bundled_asset_path(

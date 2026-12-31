@@ -87,12 +87,18 @@ struct Track {
     belief: Vec<f32>,
     /// The kind the robot itself put down there, or measured up close.
     put: Option<usize>,
+    /// [`Candidate::longer`] in the map frame, summed over the pixels, and how many those were.
+    longer: [f64; 3],
 }
 
 /// How much each image counts: one after the other shows much the same.
 const EACH_IMAGE: f32 = 0.35;
 /// No kind is ruled out more than this.
 const LEAST_BELIEF: f32 = -12.0;
+/// The longer side is known once it was seen in so many pixels, and if it is this much the longer
+/// ([`Candidate::longer`]).
+const LONGER_SEEN: f64 = 15.0;
+const LONGER: f64 = 0.35;
 /// Something else is so much likelier than any kind, before it has been looked at.
 const ELSE_FIRST: f32 = 1.5;
 /// Likelier than this, it is taken for the kind; and less likely than this, it is not a thing.
@@ -158,6 +164,19 @@ impl Track {
             }
         }
         self.learn(&scores);
+    }
+
+    /// Learns which way its longer side points, seen with the base turned by `yaw` in the map.
+    fn see_longer(&mut self, one: &Candidate, yaw: f64) {
+        if one.longer == [0.0; 2] {
+            return;
+        }
+        let n = one.pixels.len() as f64;
+        let (s, c) = (2.0 * yaw).sin_cos();
+        let [u, v] = one.longer.map(f64::from);
+        self.longer[0] += n * (c * u - s * v);
+        self.longer[1] += n * (s * u + c * v);
+        self.longer[2] += n;
     }
 
     /// How much the two disagree about what it is.
@@ -365,8 +384,10 @@ impl Perception {
                 time_s,
                 belief,
                 put: None,
+                longer: [0.0; 3],
             };
             track.see(one);
+            track.see_longer(one, estimate.yaw_rad);
             self.tracks.push(track);
             return self.tracks.len() - 1;
         };
@@ -386,6 +407,7 @@ impl Perception {
             t.see(one);
         }
         t.time_s = time_s;
+        t.see_longer(one, estimate.yaw_rad);
         // Of what is cut off by the image's edge the middle is not known.
         let n = if !one.cut {
             n
@@ -515,6 +537,26 @@ impl Perception {
             .fold(0.0, f32::max)
     }
 
+    /// Which way the longer side of kind `k` points, map frame, if that was seen.
+    pub fn longer(&self, k: usize) -> Option<f64> {
+        let at = self.memory[k]?;
+        let t = (self.tracks.iter()).find(|t| t.x_m == at.x_m && t.y_m == at.y_m)?;
+        let [u, v, n] = t.longer;
+        (n >= LONGER_SEEN && u.hypot(v) > LONGER * n).then(|| v.atan2(u) / 2.0)
+    }
+
+    /// The robot has turned kind `k`: how it was seen to point does not count any more.
+    pub fn turned(&mut self, k: usize) {
+        let Some(at) = self.memory[k] else {
+            return;
+        };
+        for t in &mut self.tracks {
+            if t.x_m == at.x_m && t.y_m == at.y_m {
+                t.longer = [0.0; 3];
+            }
+        }
+    }
+
     /// Where things lie on the floor, map frame.
     pub fn on_floor(&self) -> Vec<[f64; 2]> {
         (self.memory.iter().enumerate())
@@ -546,6 +588,7 @@ impl Perception {
             time_s,
             belief,
             put: Some(k),
+            longer: [0.0; 3],
         });
         self.assign();
     }
@@ -709,6 +752,30 @@ mod tests {
     }
 
     #[test]
+    fn it_knows_which_way_a_long_thing_points_until_it_turns_it() {
+        let two = [0.1, 0.15].map(|y| ([0.7, y], 0.025, RED));
+        let seen = |blocks: &[([f32; 2], f32, u32)], yaw: f64| {
+            let mut p = knows(&[RED]);
+            for i in 0..5 {
+                let mut image = from_above(blocks);
+                p.look(&mut image, Pose2d::new(1.0, 2.0, yaw), i as f64, None);
+            }
+            assert!(p.memory[0].is_some());
+            p
+        };
+        // Across the base's way, which is turned in the map.
+        let mut p = seen(&two, 0.3);
+        let off = p.longer(0).unwrap() - (0.3 - std::f64::consts::FRAC_PI_2);
+        assert!(
+            (2.0 * off).sin().abs() < 0.1 && (2.0 * off).cos() > 0.0,
+            "{off}"
+        );
+        p.turned(0);
+        assert_eq!(p.longer(0), None);
+        assert_eq!(seen(&two[..1], 0.3).longer(0), None);
+    }
+
+    #[test]
     fn it_remembers_what_it_saw_and_notices_that_it_is_gone() {
         let mut p = knows(&[RED, GREEN]);
         let labels = look(&mut p, &[([0.65, 0.05], 0.025, RED)], 5);
@@ -744,6 +811,7 @@ mod tests {
             time_s: 0.0,
             belief: vec![0.0, ELSE_FIRST],
             put: None,
+            longer: [0.0; 3],
         };
         let seen = |score: f32, cut: bool| Candidate {
             pixels: vec![0],
@@ -752,6 +820,7 @@ mod tests {
             top: 0.0,
             cut,
             far: false,
+            longer: [0.0; 2],
         };
         let look = |t: &mut Track, one: &Candidate, n: usize| (0..n).for_each(|_| t.see(one));
         let mut cup = unnamed();
@@ -790,6 +859,7 @@ mod tests {
                 time_s: 10.0 + i as f64,
                 belief: vec![-0.1, 0.0],
                 put: None,
+                longer: [0.0; 3],
             });
         }
         let mut image = from_above(&[]);

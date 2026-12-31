@@ -188,10 +188,12 @@
      * sim: a LidarSim; odometry: the instantiated slam_web module; odometryParams: lidar_slam's
      * demo parameters; preset: a key of ODOMETRY_PRESETS; fields: LidarSim.cloudFields();
      * recorder: null, or a rosbag.js BagRecorder that gets every frame and output; moving: null, or
-     * a moving.js MovingPoints that keeps the points on what moves from the odometry.
+     * a moving.js MovingPoints that keeps the points on what moves from the odometry; guard: null, or
+     * a guard.js ScanGuard that keeps from it what contradicts the scans before.
      */
-    constructor({ sim, odometry, odometryParams, preset, fields, recorder = null, moving = null }) {
+    constructor({ sim, odometry, odometryParams, preset, fields, recorder = null, moving = null, guard = null }) {
       this.sim = sim;
+      this.guard = guard;
       this.moving = moving;
       this.recorder = recorder;
       this.M = odometry;
@@ -219,7 +221,8 @@
      * sample of the frame), collided, scan (Float32Array, the raw scan in the world), outputs:
      * [{ index, t, pose, points (Float32Array, the deskewed scan in the map frame) }], simMs,
      * odometryMs, left (null without `moving`; else 1 for each point of the scan kept from the
-     * odometry), spoofed (1 for each point a spoofer made or moved; empty without spoofers) }. t is
+     * odometry), doubted (likewise for `guard`), spoofed (1 for each point a spoofer made or moved;
+     * empty without spoofers) }. t is
      * in seconds since the start.
      */
     step(v, w) {
@@ -227,9 +230,18 @@
       const { truth, collided, scan, spoofed, imu, cloud: seen, simMs } = readSensors(sim, v, w, this.recorder);
 
       const o0 = now();
-      const points = this.moving && pointsOf(seen, sim.stampSec(), sim.stampNsec());
-      const left = this.moving && this.moving.find(points);
-      const cloud = left ? without(seen, left) : seen;
+      const all = (this.moving || this.guard) && pointsOf(seen, sim.stampSec(), sim.stampNsec());
+      const doubted = this.guard && this.guard.find(all);
+      // What the guard distrusts does not reach the search for what moves either.
+      const trusted = doubted ? without(seen, doubted) : seen;
+      const points = this.moving && (doubted ? pointsOf(trusted, sim.stampSec(), sim.stampNsec()) : all);
+      const moves = this.moving && this.moving.find(points);
+      const cloud = moves ? without(trusted, moves) : trusted;
+      let left = moves;
+      if (moves && doubted) {
+        left = new Uint8Array(doubted.length);
+        for (let i = 0, k = 0; i < left.length; i++) if (!doubted[i]) left[i] = moves[k++];
+      }
       const M = this.M;
       for (let i = 0; i < imu.length; i += 8) {
         heap(M, Float64Array).set(imu.subarray(i + 2, i + 8), this.imuPtr / 8);
@@ -259,10 +271,11 @@
       }
       M._slam_clear_outputs();
       if (this.moving && outputs.length) this.moving.learn(points, outputs[outputs.length - 1].pose);
+      if (this.guard && outputs.length) this.guard.learn(all, outputs[outputs.length - 1].pose);
       const nw = M._slam_warning_count();
       for (let i = 0; i < nw; i++) this.warnings.push(M.UTF8ToString(M._slam_warning_text(i)));
       if (nw) M._slam_clear_warnings();
-      return { truth, collided, scan, spoofed, left, outputs, simMs, odometryMs: now() - o0 };
+      return { truth, collided, scan, spoofed, left, doubted, outputs, simMs, odometryMs: now() - o0 };
     }
   }
 

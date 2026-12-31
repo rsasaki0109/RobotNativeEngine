@@ -3006,8 +3006,64 @@ no longer starts a revisit it could not reach before the exploring ends.
 | error after a joint solve | 0.16 m | 0.00 +- 0.00 m |
 
 A small gain: 7 of the 12 pairs change, and another drone's landing is mostly
-what then ends the flight. Three pairs explored 12 to 30 s sooner. No full
-flight has been flown with it yet.
+what then ends the flight. Three pairs explored 12 to 30 s sooner.
+
+One full flight with it, against the two before:
+
+| | 330 m, 2 full flights | no revisit past the end, 1 |
+| --- | --- | --- |
+| seen at 150 s | 59.6 and 60.1% | 59.6% |
+| seen at 200 s | 76.9 and 75.1% | 80.1% |
+| seen when explored | 88.0 and 85.5% | 88.3% |
+| all explored after | 269 and 262 s | 246 s |
+| all landed after | 281 and 271 s | 263 s |
+| flown by a drone | 718 and 732 m | 694 m |
+| meetings | 5 and 10 | 4 |
+| estimate steered on off | 0.26 and 0.13 m | 0.20 m |
+| map after the joint solve | 0.11 and 0.09 m | 0.13 m |
+
+No collision, 10.1 m apart at the closest. The change is not all of the
+difference: only one drone had flown 330 m since its last routine revisit
+before the exploring ended, so at most one such revisit was not begun. The
+map is the least true of the three. The drones met only 4 times, 3 of them at
+the first revisits; none made an extra one between 170 and 250 s, mostly for
+want of another drone's old frame within 37 m.
+
+**A true match dropped.** In that flight a match of 83 points was dropped
+because the frame next to it put the drone 0.48 m away. Matched again from the
+images, the 83 were 0.05 m off the truth and one of the frames next to it
+0.4 m; the neighbour had matched only 39 points. Of 40 matches made from the
+13 s of images around it all were true (0.27 m off at most), yet the check
+dropped 3. So a neighbour's match of fewer points no longer refutes one: that
+match counts as unchecked, believed within 1.5 m. It would have kept 2 of the
+3. In the full flights kept so far the check dropped 7 matches, of 50 to 111
+points each; the others' images are gone, so whether they were true is not
+known. Neither is what the change does with bad matches: there were none among
+the 40.
+
+A full flight with the change (2026-12-30) did not put it to the test: its 8
+matches were all taken, 3 agreeing with the frame next to them and 5 with none
+that matched. It saw 59.8% at 150 s, 71.7% at 200 s and 85.9% when explored,
+at 252 s, and all had landed after 263 s. The estimate steered on was 0.14 m
+off and the map after the joint solve 0.11 m (0.13 m the flight before). No
+collision, 6.0 m apart at the closest.
+
+**A mapper that slid away.** In that flight drone 1's own map from visloc-rs
+(`slam/trajectory_online.tum`) ended 254 m from where it started, whole: moved
+back rigidly it is 0.18 m off on average. The estimate steered on does not
+come from it, and the joint solve holds each drone by its start, so neither
+suffered. But the map visloc-rs saves lies 254 m off. Two earlier flights had
+the same at 7 to 8 m on average.
+
+The cause was in visloc-rs, and is fixed there (visloc-rs#793). Replaying drone
+1's images with other random numbers, the map slid 10 to 32 m in 4 of 5 runs,
+always in the optimization of the 240th keyframe: one nearly degenerate point
+cost the equations their precision, and as bundle adjustment leaves the map's
+position and yaw free, a step that moved all of it was as good as none. The
+online mapper now puts the map back at its first keyframe after every
+optimization. The first 76 s then slid in none of 8 runs (0.05 to 0.06 m off),
+and drone 1's whole flight ended 0.23 m off instead of 6.55 m with the same
+random numbers, its shape unchanged (0.18 m).
 
 Stopping the exploring at 200 s instead costs much more: 77 and 75% seen
 instead of 87 and 85% in the full flights, 73% instead of 82% in the simulated

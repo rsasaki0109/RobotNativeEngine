@@ -20,6 +20,10 @@ const SPREAD_M: f64 = 0.12;
 const AHEAD_M: f64 = 0.1;
 const AROUND_M: [f64; 2] = [0.30, 0.15];
 const TAKES_S: f64 = 0.1;
+/// The same from the places of the feet, how far before and behind.
+const TREAD_AHEAD_M: f64 = 0.05;
+const TREAD_M: f64 = 0.30;
+const TREAD_TAKES_S: f64 = 0.15;
 /// How far the middle of the body can be from a sole with the knee still bent.
 const REACH_M: f64 = 0.70;
 
@@ -65,6 +69,28 @@ impl Rough {
             self.slope += TICK_S / TAKES_S * (lies.rises[0] - self.slope);
             self.level_m += TICK_S / TAKES_S * (under - self.level_m);
         }
+    }
+
+    /// Height and slope under the body from the feet's places, in their order.
+    pub(crate) fn tread(&mut self, state: &State, places: &[Vec3]) {
+        let height = |x: f64| {
+            let after = places.iter().position(|place| place.x > x);
+            match after {
+                Some(0) => places[0].y,
+                None => places.last().expect("places").y,
+                Some(k) => {
+                    let (a, b) = (places[k - 1], places[k]);
+                    a.y + (b.y - a.y) * ((x - a.x) / (b.x - a.x).max(0.01)).clamp(0.0, 1.0)
+                }
+            }
+        };
+        let x = state.com.x + TREAD_AHEAD_M;
+        let heights = [-1.0, -0.5, 0.0, 0.5, 1.0].map(|k| height(x + k * TREAD_M));
+        let level = heights.iter().sum::<f64>() / 5.0;
+        let slope = (heights[4] - heights[0]) / (2.0 * TREAD_M);
+        let rate = TICK_S / TREAD_TAKES_S;
+        self.slope += rate * (slope - self.slope);
+        self.level_m += rate * (level - self.level_m) + self.slope * state.com_velocity.x * TICK_S;
     }
 
     /// Learns the slope from two feet that both stand: from the way between
@@ -117,9 +143,24 @@ pub struct Lies {
     pub rises: [f64; 2],
 }
 
+/// A place for a sole, by its middle.
+#[derive(Clone, Copy, Debug)]
+pub struct Place {
+    /// The highest thing seen where the sole would be.
+    pub highest_m: f64,
+    /// And the lowest; far below if some of it has not been seen.
+    pub lowest_m: f64,
+    /// Whether it is all seen, flat and level, and with room to spare.
+    pub stands: bool,
+    pub roomy: bool,
+}
+
 /// Ground that is seen before it is stepped on.
 pub trait Sight {
     /// The piece around `(x, z)` that reaches `half_m` along x and z, if it is
     /// known.
     fn lies(&self, x: f64, z: f64, half_m: [f64; 2]) -> Option<Lies>;
+
+    /// What it is like to step there.
+    fn place(&self, x: f64, z: f64) -> Place;
 }
