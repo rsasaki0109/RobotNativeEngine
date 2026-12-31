@@ -9,6 +9,10 @@ explores with RNE's frontier explorer, and finds, picks up, carries and puts
 down objects on its own, with a gripper that holds them by its pads' friction.
 Nothing is installed or downloaded at run time.
 
+![The robot drives through the three rooms of the apartment, seen from above, and brings eight things one by one from the tables, the desk and the floor to a ring on the living room floor](../../docs/media/robot-sim-tidy-up.gif)
+
+It finds eight household things and brings them to one place, in about nine minutes (20× speed).
+
 ## What runs
 
 Everything below is one WebAssembly module, `sim/` (Rust), in a Web Worker.
@@ -168,6 +172,12 @@ controls.
     away, the robot tries another, from another place. When the base cannot get to where the
     narrow side of a box points, because of a wall, one open finger pushes the far end of the box
     a few centimetres on, low down, until it has turned.
+    From near enough, the hand camera sees which way a box points before the robot sets
+    off, and it goes to the narrow side at once. Below, without that and with it (2× speed; in
+    this run it takes 18 s rather than 38 s, on average over many 30 s rather than 37 s):
+
+    ![Two runs side by side: on the left the robot goes to the wide side of a snack box on a desk, cannot take it, and drives round to the narrow side; on the right it goes there at once and takes the box in half the time](../../docs/media/robot-sim-narrow-side.gif)
+
   - **By feel:** the fingers close with 5 N. As the thing is lifted, they squeeze
     as hard as its pull at the pads needs at the friction they assume, half as
     much more to be safe, and assume less whenever it slides.
@@ -407,13 +417,13 @@ tidied, crushed, bumps into furniture):
 | take-sponge | 5/5 · 20.2 s · 1.6 m · – · 0 · 0 | 5/5 · 23.9 s · 1.5 m · – · 0 · 0 |
 | take-ball | 5/5 · 25.0 s · 1.4 m · – · 0 · 0 | 5/5 · 23.3 s · 1.2 m · – · 0 · 0 |
 | take-banana | 5/5 · 28.3 s · 1.9 m · – · 0 · 0 | 5/5 · 37.9 s · 2.3 m · – · 0 · 0 |
-| take-snack-box | 2/5 · 22.9 s · 0.8 m · – · 0 · 0 | 5/5 · 36.8 s · 1.5 m · – · 0 · 0 |
+| take-snack-box | 2/5 · 22.9 s · 0.8 m · – · 0 · 0 | 5/5 · 26.3 s · 1.2 m · – · 0 · 0 |
 | take-bottle | 0/5 · – · – · – · 0 · 0 | 5/5 · 58.5 s · 11.6 m · – · 0 · 0 |
 | take-cup | 4/5 · 76.5 s · 16.7 m · – · 0 · 0 | 5/5 · 69.9 s · 15.9 m · – · 0 · 0 |
 | tidy-five | 5/5 · 220.2 s · 28.2 m · 25/25 · 0 · 0 | 5/5 · 261.3 s · 31.1 m · 25/25 · 0 · 0 |
 | tidy-all | 0/5 · – · – · 31/40 · 0 · 14 | 5/5 · 539.0 s · 85.5 m · 40/40 · 0 · 0 |
-| office-tidy | 0/5 · – · – · 15/20 · 0 · 0 | 5/5 · 424.9 s · 102.6 m · 20/20 · 0 · 0 |
-| **All** | 35/55 · 58.5 s · 7.3 m · 71/85 · 0 · 14 | 55/55 · 138.9 s · 23.5 m · 85/85 · 0 · 0 |
+| office-tidy | 0/5 · – · – · 15/20 · 0 · 0 | 5/5 · 425.5 s · 102.9 m · 20/20 · 0 · 0 |
+| **All** | 35/55 · 58.5 s · 7.3 m · 71/85 · 0 · 14 | 55/55 · 138.0 s · 23.5 m · 85/85 · 0 · 0 |
 
 RNE's succeeds in all 55 runs; none of the things is crushed. How long it takes to find a
 single thing is partly luck: the cup took between 63 s and 76 s. The example takes things from above only, and never took

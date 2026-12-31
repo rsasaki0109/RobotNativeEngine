@@ -5,7 +5,7 @@
 //! them apart, so that a real robot could go through them too.
 
 use crate::own::Frame;
-use rne_locomotion::Quadruped;
+use rne_locomotion::{Quadruped, TrotParams};
 use rne_math::{Quat, Vec3};
 use std::array::from_fn;
 
@@ -84,11 +84,13 @@ pub struct GetUp {
     is_steep: bool,
     /// The legs stretched to stand.
     standing: [Leg; 4],
+    /// The gait that it stands up for.
+    gait: TrotParams,
 }
 
 impl GetUp {
-    /// Starts with joint angles `q`, in the order of [`Frame`].
-    pub fn new(q: [f64; 12]) -> Self {
+    /// Starts with joint angles `q`, in the order of [`Frame`], to stand as the `gait` stands.
+    pub fn new(q: [f64; 12], gait: TrotParams) -> Self {
         Self {
             part: Part::Fold,
             since_s: 0.0,
@@ -97,6 +99,7 @@ impl GetUp {
             tries: 0,
             is_steep: false,
             standing: [FOLDED; 4],
+            gait,
         }
     }
 
@@ -155,7 +158,7 @@ impl GetUp {
                 }
                 self.tries += 1;
                 if up.z >= ON_BELLY_COS {
-                    self.standing = standing(go2, up, self.is_steep);
+                    self.standing = standing(go2, &self.gait, up, self.is_steep);
                     self.go(Part::Rise);
                 } else {
                     // What stopped it on one side may not be on the other.
@@ -207,18 +210,19 @@ impl GetUp {
     }
 }
 
-/// The legs' angles to stand on ground square to the body, where `up` is up in the body's frame: on
-/// a slope the feet are out of the middle, downhill, so that the weight is above them. With `less`
-/// the body then leans [`LESS_RAD`] less than the ground.
-fn standing(go2: &Quadruped, up: Vec3, less: bool) -> [Leg; 4] {
+/// The legs' angles to stand as the `gait` stands on ground square to the body, where `up` is up in the
+/// body's frame: on a slope the feet are out of the middle, downhill, so that the weight is above them.
+/// With `less` the body then leans [`LESS_RAD`] less than the ground.
+pub fn standing(go2: &Quadruped, gait: &TrotParams, up: Vec3, less: bool) -> [Leg; 4] {
     let lean_rad = up.x.hypot(up.y).atan2(up.z);
+    let feet = gait.stand_feet_m(go2, lean_rad.tan());
     let less_rad = if less { lean_rad.min(LESS_RAD) } else { 0.0 };
     let axis = Vec3::new(-up.y, up.x, 0.0).normalize_or_zero();
     // How the ground turns in the body's frame as the body rights itself.
     let turn = Quat::from_axis_angle(axis, -less_rad);
     let up = turn * up;
     from_fn(|leg| {
-        let foot = go2.legs()[leg].stand_foot_m;
+        let foot = feet[leg];
         let middle = Vec3::new(0.0, 0.0, foot.z);
         let foot = middle + turn * (foot - middle);
         let lean = Vec3::new(up.x, up.y, 0.0) / up.z;

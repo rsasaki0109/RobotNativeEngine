@@ -882,6 +882,9 @@ pub struct FrameOut {
     pub cloud: Vec<u8>,
     /// The same points in the world (z-up), x y z, for drawing.
     pub world_points: Vec<f32>,
+    /// The world points as they would be without the scan window and the spoofers, to compare. Empty
+    /// without either.
+    pub plain_points: Vec<f32>,
     /// For each of the points, 1 if a spoofer made or moved it. Empty without spoofers.
     pub spoofed: Vec<u8>,
     /// IMU samples: sec, nsec, acceleration x y z (g), angular velocity x y z (rad/s); the order of
@@ -1416,10 +1419,15 @@ impl Sim {
             noise_key,
         );
         let spoofed;
+        let mut plain_points = Vec::new();
         let cloud = if self.window_spec.is_none() && self.spoofers.is_empty() {
             spoofed = Vec::new();
             cloud
         } else {
+            plain_points.reserve(cloud.points_m.len() * 3);
+            for point in &cloud.points_m {
+                plain_points.extend(from_y_up(*point).map(|v| v as f32));
+            }
             let middle = &poses[1 + IMU_PER_FRAME / 2];
             let sources: Vec<LidarSpoofSource> = self
                 .spoofers
@@ -1483,6 +1491,7 @@ impl Sim {
             stamp_ns,
             cloud: bytes,
             world_points,
+            plain_points,
             spoofed: marks,
             imu,
             truth,
@@ -1568,6 +1577,13 @@ impl LidarSim {
             .map_err(|e| JsError::new(&format!("spoofers: {e}")))?;
         self.sim.set_spoofers(spoofers);
         Ok(())
+    }
+
+    /// The last frame's points in the world as they would be without the scan window and the spoofers,
+    /// x y z; empty without either.
+    #[wasm_bindgen(js_name = plainPoints)]
+    pub fn plain_points(&self) -> Vec<f32> {
+        self.sim.out.plain_points.clone()
     }
 
     /// For each point of the last frame, 1 if a spoofer made or moved it; empty without spoofers.
@@ -1672,6 +1688,20 @@ mod tests {
             .collect()
     }
 
+    /// Both hold the same points, in whatever order.
+    fn assert_same_places(a: &[f32], b: &[f32]) {
+        let sorted = |points: &[f32]| {
+            let mut out: Vec<[u32; 3]> = points
+                .chunks_exact(3)
+                .map(|p| [p[0], p[1], p[2]].map(f32::to_bits))
+                .collect();
+            out.sort_unstable();
+            out
+        };
+        assert!(!a.is_empty());
+        assert_eq!(sorted(a), sorted(b));
+    }
+
     #[test]
     fn the_scan_window_changes_between_frames_and_leaves_no_trace() {
         let mut plain = Sim::new(&corridor(), Options::default()).unwrap();
@@ -1684,6 +1714,7 @@ mod tests {
             ..WindowSpec::default()
         }));
         let narrow = points(sim.step(0.0, 0.0));
+        assert_same_places(&sim.output().plain_points, &plain.output().world_points);
         let full = points(plain.output());
         assert!(narrow.len() > 500 && narrow.len() < full.len() / 3);
         for p in &narrow {
@@ -1716,6 +1747,7 @@ mod tests {
             .filter_map(|(p, mark)| (*mark == 1).then_some(p))
             .collect();
         assert_eq!(out.spoofed.len(), out.cloud.len() / POINT_STEP);
+        assert_same_places(&out.plain_points, &plain.output().world_points);
         assert!(fake.len() > 100, "{}", fake.len());
         for p in &fake {
             assert!((p[0] - 4.0).abs() < 1e-3 && p[1].abs() < 0.91 && p[2].abs() < 0.76);
@@ -1724,6 +1756,7 @@ mod tests {
         sim.set_spoofers(Vec::new());
         assert_eq!(sim.step(0.0, 0.0).cloud, plain.step(0.0, 0.0).cloud);
         assert!(sim.output().spoofed.is_empty());
+        assert!(sim.output().plain_points.is_empty());
         sim.set_spoofers(spoofer(SpoofMode::Remove, 0.0));
         assert!(sim.step(0.0, 0.0).cloud.len() < plain.step(0.0, 0.0).cloud.len());
         assert!(sim.output().spoofed.iter().all(|m| *m == 0));

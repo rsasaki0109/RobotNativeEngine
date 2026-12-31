@@ -8,8 +8,10 @@ use serde::Serialize;
 pub const MOST_PLACES: usize = 20;
 /// It lies this long before it gets up, in seconds.
 pub const GET_UP_AFTER_S: f64 = 2.0;
-/// After so many falls on the way to one place it goes on to the next.
+/// After so many falls on the way to one place, without getting so much nearer to it than at the
+/// first of them, in metres, it goes on to the next.
 const MOST_FALLS: u32 = 3;
+const NEARER_M: f64 = 1.0;
 
 /// How it went with one place.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -40,6 +42,11 @@ pub struct Stop {
     pub off_m: Option<f64>,
     /// Falls on the way to it.
     pub falls: u32,
+    /// Those since it last got nearer, and how far off it took itself to be then, in metres.
+    #[serde(skip)]
+    in_vain: u32,
+    #[serde(skip)]
+    fell_off_m: f64,
 }
 
 impl Stop {
@@ -50,6 +57,8 @@ impl Stop {
             reason: None,
             off_m: None,
             falls: 0,
+            in_vain: 0,
+            fell_off_m: f64::INFINITY,
         }
     }
 }
@@ -110,13 +119,20 @@ impl Round {
         true
     }
 
-    /// Counts a fall at `here`.
-    pub fn fell(&mut self, here: [f64; 2]) {
+    /// Counts a fall at `here`, where the robot takes itself to be at `believed`, if it knows.
+    pub fn fell(&mut self, here: [f64; 2], believed: Option<[f64; 2]>) {
         let Some(stop) = self.next() else {
             return;
         };
         stop.falls += 1;
-        if stop.falls >= MOST_FALLS {
+        if let Some([x, y]) = believed {
+            let off_m = (x - stop.at[0]).hypot(y - stop.at[1]);
+            if off_m < stop.fell_off_m - NEARER_M {
+                (stop.in_vain, stop.fell_off_m) = (0, off_m);
+            }
+        }
+        stop.in_vain += 1;
+        if stop.in_vain >= MOST_FALLS {
             self.end(Outcome::Fell, None, here);
         }
     }
@@ -148,9 +164,9 @@ mod tests {
         assert!(round.take(State::NoWay, None, [0.0; 2]));
         for _ in 0..MOST_FALLS {
             assert_eq!(round.left().next(), Some([2.0, 0.0]));
-            round.fell([1.5, 0.0]);
+            round.fell([1.5, 0.0], None);
         }
-        round.fell([1.5, 0.0]);
+        round.fell([1.5, 0.0], None);
         assert!(!round.is_over());
         assert!(round.add([4.0, 0.0]) && !round.add([f64::NAN, 0.0]));
         assert!(round.take(State::Arrived, None, [3.0, 0.1]));
@@ -167,5 +183,18 @@ mod tests {
         assert_eq!(outcomes, expected);
         assert_eq!(round.stops[2].falls, 1);
         assert!((round.stops[2].off_m.unwrap() - 0.1).abs() < 1e-9);
+    }
+
+    #[test]
+    fn gives_up_only_if_it_falls_without_getting_nearer() {
+        let mut round = Round::new(&[[10.0, 0.0]], 0.5).unwrap();
+        for x in [1.0, 1.5, 3.0, 4.5, 4.6] {
+            round.fell([x, 0.0], Some([x, 0.0]));
+            assert!(!round.is_over(), "{x}");
+        }
+        // It counts where it takes itself to be, not where it is.
+        round.fell([8.0, 0.0], Some([4.4, 0.0]));
+        assert_eq!(round.stops[0].outcome, Some(Outcome::Fell));
+        assert_eq!(round.stops[0].falls, 6);
     }
 }
