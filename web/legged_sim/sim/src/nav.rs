@@ -436,6 +436,8 @@ pub struct Nav {
     room_s: f64,
     /// In the house, its map as it was a while ago and before that, and when, in seconds.
     kept: [Option<(Vec<Cell>, f64)>; 2],
+    /// Whether it fell in the house and has not mapped the ground near it anew since.
+    fell: bool,
     /// In the open, until it is sure of its place again after a fall.
     before: Option<Before>,
     /// Whether it is on its way down from ground too steep.
@@ -489,6 +491,7 @@ impl Nav {
             turns_at: None,
             room_s: 0.0,
             kept: [None, None],
+            fell: false,
             before: None,
             goes_down: false,
             tips: false,
@@ -599,6 +602,8 @@ impl Nav {
     fn find_itself(&mut self) {
         self.lost_s = None;
         self.room_s = MAKE_ROOM_S;
+        self.fell = true;
+        self.looked_again = false;
         let Some((last, _)) = self.keyframe else {
             return;
         };
@@ -1940,7 +1945,8 @@ impl Nav {
             self.looked_again = true;
             self.no_way_s = 0.0;
             // Where it slid, the ground around it may be mapped where it is not.
-            let near_m = if self.open { ANEW_M } else { 0.0 };
+            let anew = self.open || std::mem::take(&mut self.fell);
+            let near_m = if anew { ANEW_M } else { 0.0 };
             self.forget(|away_m| away_m > FORGET_BEYOND_M || away_m < near_m);
             self.forget_doubted();
         }
