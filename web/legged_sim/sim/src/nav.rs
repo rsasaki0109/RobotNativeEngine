@@ -183,6 +183,8 @@ const DEEP_M: f64 = 0.25;
 const MAKE_ROOM_M: f64 = 0.15;
 const MAKES_ROOM_M: f64 = 0.1;
 const MAKES_ROOM_TURN: f64 = 0.3;
+/// In the house it makes room no longer than this after a fall, in seconds.
+const MAKE_ROOM_S: f64 = 3.0;
 /// Then it looks again every so often, until it was right so many times, or has looked so often at
 /// ground it knew: it may come back to that only at the end of a round.
 const LOOK_BACK_S: f64 = 3.0;
@@ -425,6 +427,8 @@ pub struct Nav {
     round_rad: Option<f64>,
     /// Where it stands while it turns on the spot in the open, in the odometry's frame.
     turns_at: Option<Vec3>,
+    /// In the house, how much longer it may make room after a fall before it goes on, in seconds.
+    room_s: f64,
     /// In the open, until it is sure of its place again after a fall.
     before: Option<Before>,
     /// Whether it is on its way down from ground too steep.
@@ -476,6 +480,7 @@ impl Nav {
             faced_rad: 0.0,
             round_rad: None,
             turns_at: None,
+            room_s: 0.0,
             before: None,
             goes_down: false,
             tips: false,
@@ -584,6 +589,7 @@ impl Nav {
     /// Finds its place on the map from the walls it has seen since it stands again.
     fn find_itself(&mut self) {
         self.lost_s = None;
+        self.room_s = MAKE_ROOM_S;
         let Some((last, _)) = self.keyframe else {
             return;
         };
@@ -681,6 +687,14 @@ impl Nav {
     /// edge. In the open it first makes room, and then goes back to where it began to turn.
     fn keep_place(&mut self) {
         let [ahead, left, turn] = self.command;
+        if !self.open && self.room_s > 0.0 && self.state == State::Walking {
+            self.room_s -= FRAME_S;
+            if let Some(way) = self.way_to_room() {
+                let way = Quat::from_rotation_z(-self.odometry.pose().yaw_rad) * way * KEEP_M_S;
+                self.command = [way.x, way.y, 0.0];
+            }
+            return;
+        }
         if !self.open || turn == 0.0 || ahead.hypot(left) > ON_THE_SPOT_M_S {
             self.turns_at = None;
             return;
