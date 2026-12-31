@@ -412,7 +412,7 @@ The hand-made player shown wins on 12 of 12 layouts at the bar, archery and
 bowling, 10 at the snowboard, 9 in the race and 7 on the stones. Nothing was
 learned. A spring holds the bowling ball at the rubber hand, the arrow flies by its
 own equations, and the second jump of the snowboard run can only be landed with the
-flip. [source](../examples/178_humanoid_party/README.md)*
+flip. [source](../examples/179_humanoid_party/README.md)*
 
 The searched torque overlays walk much worse. Example 68 holds the v0.3
 sustained envelope upright for 3000 ticks / 50 s, turning the commanded way the

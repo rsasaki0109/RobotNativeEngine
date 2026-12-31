@@ -1,8 +1,8 @@
 //! Humanoid Party and Humanoid Sports: small games for the Unitree G1.
 //!
 //! ```text
-//! cargo run --release -p humanoid_party --example 178_humanoid_party
-//! cargo run --release -p humanoid_party --example 178_humanoid_party -- --game bar --film
+//! cargo run --release -p humanoid_party --example 179_humanoid_party
+//! cargo run --release -p humanoid_party --example 179_humanoid_party -- --game bar --film
 //! ```
 //!
 //! Without more it plays every game with the hand-made player and prints how

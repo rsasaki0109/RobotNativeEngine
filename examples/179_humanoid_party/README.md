@@ -6,9 +6,9 @@ the same interface, for learning, planning and hand-written control alike.
 ![Six games at once: a snowboard run, the turning bar, stepping stones, archery, bowling and an obstacle race](../../docs/media/showcase-humanoid-party.gif)
 
 ```bash
-cargo run --release -p humanoid_party --example 178_humanoid_party                   # all games, by the coach
-cargo run --release -p humanoid_party --example 178_humanoid_party -- --game bar --seeds 8
-cargo run --release -p humanoid_party --example 178_humanoid_party -- --game snowboard --gif
+cargo run --release -p humanoid_party --example 179_humanoid_party                   # all games, by the coach
+cargo run --release -p humanoid_party --example 179_humanoid_party -- --game bar --seeds 8
+cargo run --release -p humanoid_party --example 179_humanoid_party -- --game snowboard --gif
 ```
 
 | Game | Series | Skill | Score | Won | Lost |

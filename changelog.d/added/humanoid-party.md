@@ -1,4 +1,4 @@
-- Example 178, Humanoid Party and Humanoid Sports: six games for a Unitree G1 in
+- Example 179, Humanoid Party and Humanoid Sports: six games for a Unitree G1 in
   physics (snowboard, turning bar, stepping stones, obstacle race, bowling, archery)
   with one interface: named observations, actions as skills, joint targets or
   torques, reward, score and outcome. Learners, planners with a world model and

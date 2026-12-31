@@ -13,7 +13,7 @@
 `gymnasium_env(...)` wraps a game for the usual libraries. Only the standard
 library is needed otherwise. Build the games first:
 
-    cargo build --release -p humanoid_party --example 178_humanoid_party
+    cargo build --release -p humanoid_party --example 179_humanoid_party
 
 Run as a program it plays at random and prints how that went, or, with
 `--record FILE`, also writes every step as a line of JSON: data to learn a
@@ -34,7 +34,7 @@ KINDS = ("skill", "joints", "torques")
 def program():
     """Where the games were built."""
     target = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target"))
-    return target / "release" / "examples" / "178_humanoid_party"
+    return target / "release" / "examples" / "179_humanoid_party"
 
 
 class Party:

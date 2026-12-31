@@ -30,6 +30,6 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 
 [[example]]
-name = "178_humanoid_party"
+name = "179_humanoid_party"
 path = "main.rs"
 test = true
