@@ -139,7 +139,9 @@
 
   /**
    * Runs the simulator one frame under the command (m/s, rad/s) and reads its sensors. Returns
-   * { truth: [{ t, pose }], collided, scan, imu, cloud, stampNs (BigInt), simMs }: imu, cloud and
+   * { truth: [{ t, pose }], collided, scan, plain (the scan as it
+   * would be without the scan window and spoofers; empty without either), spoofed, imu, cloud, stampNs
+   * (BigInt), simMs }: imu, cloud and
    * stampNs are what an estimator gets.
    */
   function readSensors(sim, v, w, recorder) {
@@ -149,6 +151,7 @@
     const truthRaw = sim.truth();
     const cloud = sim.cloud();
     const scan = sim.worldPoints();
+    const plain = sim.plainPoints();
     const stampNs = BigInt(sim.stampSec()) * 1000000000n + BigInt(sim.stampNsec());
     if (recorder) recorder.addFrame({ stampNs, cloud, imu, truth: truthRaw });
     const simMs = now() - s0;
@@ -156,7 +159,7 @@
     for (let i = 0; i < truthRaw.length; i += 8) {
       truth.push({ t: truthRaw[i], pose: Array.from(truthRaw.subarray(i + 1, i + 8)) });
     }
-    return { truth, collided: sim.collided(), scan, spoofed: sim.spoofed(), imu, cloud, stampNs, simMs };
+    return { truth, collided: sim.collided(), scan, plain, spoofed: sim.spoofed(), imu, cloud, stampNs, simMs };
   }
 
   /** A cloud's points (LidarSim.cloud()) as [x y z t ...], t in seconds since its stamp. */
@@ -227,7 +230,7 @@
      */
     step(v, w) {
       const sim = this.sim;
-      const { truth, collided, scan, spoofed, imu, cloud: seen, simMs } = readSensors(sim, v, w, this.recorder);
+      const { truth, collided, scan, plain, spoofed, imu, cloud: seen, simMs } = readSensors(sim, v, w, this.recorder);
 
       const o0 = now();
       const all = (this.moving || this.guard) && pointsOf(seen, sim.stampSec(), sim.stampNsec());
@@ -275,7 +278,7 @@
       const nw = M._slam_warning_count();
       for (let i = 0; i < nw; i++) this.warnings.push(M.UTF8ToString(M._slam_warning_text(i)));
       if (nw) M._slam_clear_warnings();
-      return { truth, collided, scan, spoofed, left, doubted, outputs, simMs, odometryMs: now() - o0 };
+      return { truth, collided, scan, plain, spoofed, left, doubted, outputs, simMs, odometryMs: now() - o0 };
     }
   }
 

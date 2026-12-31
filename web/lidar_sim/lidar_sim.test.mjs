@@ -1180,14 +1180,15 @@ test('office, handheld: the scan window and the spoofer change while it runs, an
   const seen = [];
   const plain = [];
   const options = { scene: 'office', platform: 'handheld', laps: 1, seconds: 14, backend: false };
-  await run({ ...options, watch: (sim, r) => plain.push(r.scan.length / 3) });
+  await run({ ...options, watch: (sim, r) => { plain.push(r.scan.length / 3); assert.equal(r.plain.length, 0); } });
   const r = await run({
     ...options,
     before: (sim, f) => { if (at[f]) applyTo(sim, at[f]); },
-    watch: (sim, r) => seen.push({ points: r.scan.length / 3, fake: r.spoofed.filter((m) => m).length }),
+    watch: (sim, r) => seen.push({ points: r.scan.length / 3, whole: r.plain.length / 3, fake: r.spoofed.filter((m) => m).length }),
   });
   assert.equal(seen.length, 140);
-  seen.forEach(({ points, fake }, f) => {
+  seen.forEach(({ points, whole, fake }, f) => {
+    assert.equal(whole, f >= 50 && f < 115 ? plain[f] : 0, `frame ${f}: the scan as it would be`);
     assert.equal(fake > 0, f >= 50 && f < 80, `frame ${f}: ${fake} spoofed points`);
     if (f < 50 || f >= 115) assert.equal(points, plain[f], `frame ${f}`);
     if (f >= 80 && f < 110) assert.ok(points > 1000 && points < plain[f] * 0.75, `frame ${f}: ${points} of ${plain[f]}`);

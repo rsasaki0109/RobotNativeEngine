@@ -66,6 +66,7 @@ WebAssembly builds of the same C++ its ROS 2 nodes run.
   which of a scene's paths (`traffic` in `scenes.js`) they take.
 - `moving.js`: finds the points on what moves and keeps them from the odometry, if asked to (below).
 - `interference.js`: the scan window and the spoofer (below), as the simulated LiDAR takes them.
+- `compare.js`: draws the scan beside itself, as it should be and as reported (below).
 - `guard.js`: finds the directions in which a scan contradicts those before, and keeps their points
   from the odometry, if asked to (below).
 - `autopilot.js`: pure pursuit along a scene's route on the true pose. The
@@ -280,6 +281,11 @@ data are those of the plain Mid-360.
 - A settings link carries the settings of the moment. The results file has every change with its
   time, under `config.interference`. A recorded bag holds the scans as they were spoofed, and the
   settings at its start.
+
+**Compare the scan side by side** (under **View**, `compare.js`) draws only the current scan: the true
+one on the left, and on the right the one that the window and the spoofer leave, from the same
+camera. The scene is faint edges, the spoofed points are orange, and a red sector shows where the
+spoofer acts (it goes on beyond the 9 m that are drawn). It works during a run.
 
 What RKO-LIO makes of it: the office among plain boxes, handheld, one lap, set 5 s into the run.
 Odometry ATE / final error in metres:

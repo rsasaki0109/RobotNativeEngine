@@ -5,6 +5,7 @@ import * as THREE from './vendor/three.js';
 import { OrbitControls, GLTFLoader } from './vendor/three.js';
 import * as share from './share.js';
 import { Look } from './look.js';
+import { Compare } from './compare.js';
 import { batch } from './batch.js';
 import { Robot, Crowd } from './robots.js';
 
@@ -65,6 +66,9 @@ const TEXT = {
     rec_hint: '/livox/lidar と /livox/imu（livox_ros_driver2 と同じ形式）、真値、RKO-LIO の推定を ros2 bag play で再生できます。開始から記録します。',
     start: '開始', pause: '一時停止', resume: '再開', stop: '停止', speed: '速度', speed_max: '最速',
     h_view: '表示', camera: 'カメラ', cam_chase: 'プラットフォームの後ろ', cam_orbit: '自由回転（ドラッグ）', cam_top: '真上から',
+    compare: 'スキャンを左右で比べる',
+    compare_hint: '現在のスキャンだけを描きます。左は本来のスキャン、右は上で設定したスキャン範囲とスプーフィングを受けたスキャンです。走行中も切り替えられます。',
+    half_left: '本来のスキャン', half_right: '実際に届くスキャン', half_none: '変更なし（左と同じ）', half_window: 'スキャン範囲を変更中',
     show_world: 'シーンの形状', show_scan: '現在のスキャン', show_map: 'SLAM の地図', show_odom: 'オドメトリの軌跡',
     about: 'センサ: <a href="https://github.com/rsasaki0109/RobotNativeEngine">Robot Native Engine</a> の Livox Mid-360 モデル（<code>rne_sensor</code>: 実機に合わせた非繰り返しパターン、測距ノイズ、検出しきい値、移動中のスイープでの点ごとの時刻）と 200 Hz の IMU を Rust からコンパイルしたもの。SLAM: <a href="https://github.com/rsasaki0109/lidar_slam">lidar_slam</a> の RKO-LIO と graph_based_slam（<code>LIDARSLAM_REV</code> のコミット）。地図は開始姿勢だけで世界に置いているので、見えるずれは推定そのもののずれです。ATE はヨーと並進の最良の位置合わせ後の値です。',
     vio_link: 'Visual-inertial SLAM シミュレータ', js_link: 'lidar_slam の 3D 解説版（JavaScript の SLAM）',
@@ -85,6 +89,7 @@ const TEXT = {
     p_cart: '1.0 m の高さの台車、最大 4 m/s: 速く、振動あり。RKO-LIO は Mid-360 の標準プリセット。',
   },
   en: {
+    half_none: 'Nothing changed: the same as on the left', half_window: 'Narrower scan range',
     resume: 'Resume', movers_n: (n) => (n ? `${n}` : 'none'),
     rec_info: (n, mb, full) => `${n} frames, ${mb} MB${full ? ' (full: stopped recording)' : ''}`,
     link_loaded: 'Settings from this link: press Start to run them.', link_copied: 'Copied.', link_manual: 'Copy the link above.',
@@ -184,6 +189,12 @@ function updateInterferenceLabels() {
   $('spoof-at-row').hidden = !s.spoof;
   $('spoof-range-row').hidden = !s.spoof || s.spoof === 'remove';
   $('legend-spoofed').hidden = !s.spoof;
+  // What makes the right side of the comparison differ from the left.
+  const changes = [];
+  if (s.spoof) changes.push($('spoof').selectedOptions[0].textContent + (s.spoof === 'remove' ? '' : ` (${s.spoofRange.toFixed(1)} m)`));
+  if (LidarSimInterference.windowOf(s)) changes.push(tr('half_window'));
+  $('half-note').textContent = changes.join(' · ') || tr('half_none');
+  $('half-right').classList.toggle('changed', changes.length > 0);
 }
 function updateLabels() {
   updateInterferenceLabels();
@@ -414,6 +425,8 @@ camera.up.set(0, 0, 1);
 const controls = new OrbitControls(camera, canvas);
 controls.enableDamping = true;
 const look = new Look(renderer, scene3);
+const compare = new Compare();
+const comparing = () => $('compare').checked;
 
 const COLORS = {
   floor: 0x2a2e33, ground: 0x263228, wall: 0xb9c0c7, pillar: 0x9aa3ac, cabinet: 0x8c7a62, desk: 0x7d6a52,
@@ -491,6 +504,7 @@ function buildWorld(scene) {
   const route = scene.route.concat([scene.route[0]]).map(([x, y, z = 0]) => new THREE.Vector3(x, y, z + 0.02));
   worldGroup.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(route),
     new THREE.LineBasicMaterial({ color: 0x4b545d, transparent: true, opacity: 0.6, ...OVERLAY })));
+  compare.setWorld(scene.boxes);
   look.light(scene, !!model);
   cutAbove(scene, 0);
   const platform = $('platform').value;
@@ -517,7 +531,7 @@ function cutAbove(scene, floor) {
     const planes = scene.storey_m ? [cutPlane] : null;
     clipWith(worldGroup, planes);
     clipWith(modelGroup, planes);
-    for (const mat of [mapMaterial, scanPoints.material, movingPoints.material, spoofedPoints.material, doubtedPoints.material]) { mat.clippingPlanes = planes; mat.needsUpdate = true; }
+    for (const mat of [mapMaterial, scanPoints.material, movingPoints.material, spoofedPoints.material, doubtedPoints.material, ...compare.materials]) { mat.clippingPlanes = planes; mat.needsUpdate = true; }
   }
   // Just under the beams of the slab above, following the platform up a ramp.
   if (scene.storey_m) {
@@ -719,10 +733,15 @@ function setSubmapMatrix(submap) {
 
 // --- camera ------------------------------------------------------------------------------------
 let followed = new THREE.Vector3();
+/** What the camera looks at: the platform; ahead of it beside each other, where the spoofer acts. */
+function aimOf(p, yaw) {
+  const ahead = comparing() && $('camera').value === 'chase' ? 4 : 0;
+  return new THREE.Vector3(p[0] + ahead * Math.cos(yaw), p[1] + ahead * Math.sin(yaw), p[2]);
+}
 let chaseYaw = 0;
 function resetCamera(p, yaw) {
   followed.set(p[0], p[1], p[2]);
-  controls.target.copy(followed);
+  controls.target.copy(aimOf(p, yaw));
   const mode = $('camera').value;
   if (mode === 'top') camera.position.set(p[0], p[1] - 0.01, p[2] + topHeight());
   else {
@@ -739,6 +758,7 @@ function resetCamera(p, yaw) {
 function chaseFrom() {
   const scene = chosenScene();
   if (scene.fittings !== undefined) return [6.5, 2.3];
+  if (comparing()) return [5, 3.3];  // nothing hides the scan: lower, to see what is far
   return scene.outdoor && !scene.storey_m ? [7.5, 4.8] : [4.6, 6.2];
 }
 /** How high the top view looks from: about half the scene's size. */
@@ -758,7 +778,7 @@ function followCamera(pose, dt) {
     const [back, up] = chaseFrom();
     const target = new THREE.Vector3(p.x - back * Math.cos(chaseYaw), p.y - back * Math.sin(chaseYaw), p.z + up);
     camera.position.lerp(target, Math.min(1, dt * 4));
-    controls.target.lerp(p, Math.min(1, dt * 6));
+    controls.target.lerp(aimOf(pose, chaseYaw), Math.min(1, dt * 6));
   } else {
     const delta = p.clone().sub(followed);
     camera.position.add(delta);
@@ -769,10 +789,24 @@ function followCamera(pose, dt) {
   }
   followed.copy(p);
 }
-$('camera').addEventListener('change', () => {
+function turnCamera() {
   if (lastTruth) resetCamera(lastTruth, chaseYaw);
   else resetCamera([followed.x, followed.y, followed.z], chaseYaw);
-});
+}
+$('camera').addEventListener('change', turnCamera);
+let lastScan = null;  // the last frame's points, to compare
+/** Switches between the whole view and the scan beside itself. */
+function showCompare() {
+  const on = comparing();
+  document.body.classList.toggle('compare', on);
+  $('half-left').hidden = !on;
+  $('half-right').hidden = !on;
+  fitCamera();
+  turnCamera();
+  if (on && lastScan) compare.show(lastScan, drawBelow, heightColor);
+  if (!on) drawChart();
+}
+$('compare').addEventListener('change', showCompare);
 
 // --- error chart -------------------------------------------------------------------------------
 const chart = $('chart');
@@ -886,6 +920,8 @@ backendWorker.onmessage = (e) => {
 };
 
 function clearRun() {
+  lastScan = null;
+  compare.clear();
   movingPoints.geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(0), 3));
   for (const p of [spoofedPoints, doubtedPoints]) p.geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(0), 3));
   for (const g of [truthLine, odomLine, slamLine]) g.clear();
@@ -1018,6 +1054,8 @@ function onFrame(m) {
   if (m.doubted) doubtedPoints.geometry.setAttribute('position', drawn(3));
   spoofedPoints.geometry.setAttribute('position', m.spoofed ? drawn(2) : new THREE.BufferAttribute(new Float32Array(0), 3));
   scanPoints.geometry.computeBoundingSphere();
+  lastScan = { scan: m.scan, plain: m.plain, spoofed: m.spoofed, doubted: m.doubted };
+  if (comparing()) compare.show(lastScan, drawBelow, heightColor);
   moveRobot(lastTruth, m.t, m.movers);
   cutAbove(chosenScene(), Math.max(0.001, lastTruth[2] - config.sensorHeight));
   lastMs.sim = m.ms.sim;
@@ -1215,13 +1253,17 @@ window.addEventListener('keydown', (e) => {
 window.addEventListener('keyup', (e) => { keys.delete(e.key.toLowerCase()); sendControl(); });
 
 // --- render loop -------------------------------------------------------------------------------
+/** The camera's shape: the canvas's, or half of it. */
+function fitCamera() {
+  camera.aspect = canvas.clientWidth / (comparing() ? 2 : 1) / Math.max(1, canvas.clientHeight);
+  camera.updateProjectionMatrix();
+}
 function resize() {
   const w = canvas.clientWidth;
   const h = canvas.clientHeight;
   if (canvas.width !== Math.floor(w * renderer.getPixelRatio()) || canvas.height !== Math.floor(h * renderer.getPixelRatio())) {
     renderer.setSize(w, h, false);
-    camera.aspect = w / Math.max(1, h);
-    camera.updateProjectionMatrix();
+    fitCamera();
     drawChart();
   }
 }
@@ -1265,7 +1307,12 @@ function animate() {
   if (shown && running) followCamera(shown, dt);
   watchSpeed(t);
   controls.update();
-  renderer.render(scene3, camera);
+  if (comparing()) {
+    const s = interference();
+    const at = shown || startPose(chosenScene(), $('platform').value);
+    compare.draw(renderer, camera, canvas.clientWidth, canvas.clientHeight, at,
+      PLATFORMS[$('platform').value].options.sensor_height_m, s.spoof ? s.spoofAt * Math.PI / 180 : null);
+  } else renderer.render(scene3, camera);
   requestAnimationFrame(animate);
 }
 
@@ -1280,7 +1327,7 @@ updateLabels();
 // What a settings link carries: the world, the sensors, the SLAM and the speed, in the order
 // they depend on each other (a scene sets its platforms and laps). Not an estimator's address: a
 // link must not choose where the data goes.
-const SHARED = ['scene', 'platform', 'drive', 'laps', 'movers', 'fittings', 'model', 'model-keep', 'imu', 'range', 'seed', ...INTERFERENCE, 'estimator', 'skip-moving', 'guard', 'drift', 'backend', 'place', 'speed'];
+const SHARED = ['scene', 'platform', 'drive', 'laps', 'movers', 'fittings', 'model', 'model-keep', 'imu', 'range', 'seed', ...INTERFERENCE, 'estimator', 'skip-moving', 'guard', 'drift', 'backend', 'place', 'speed', 'compare'];
 let linkNote = null;
 const settingsLink = () => share.link(location.href, document, 'lidar_sim', SHARED);
 function showLink(url, note) {
@@ -1296,6 +1343,7 @@ try {
     if (!('movers' in shared)) $('movers').value = 0;
     if (!('skip-moving' in shared)) $('skip-moving').checked = false;
     if (!('guard' in shared)) $('guard').checked = false;
+    if (!('compare' in shared)) $('compare').checked = false;
     // One from before there were these means the plain sensor, as the page starts with.
     for (const id of INTERFERENCE) if (!(id in shared)) shared[id] = $(id).tagName === 'SELECT' ? '' : $(id).defaultValue;
     share.apply(document, shared, SHARED);
@@ -1333,5 +1381,6 @@ $('results').addEventListener('click', () => {
 window.lidarSim.results = results;
 $('model').options[1].disabled = !hasModel();
 buildWorld(chosenScene());
+if (comparing()) showCompare();
 if ($('model').value === 'bundled' && !modelBusy && !model) loadModel();
 requestAnimationFrame(animate);
