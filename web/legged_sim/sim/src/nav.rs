@@ -18,10 +18,7 @@ use rne_nav::{
     integrate_scan, plan_path, Costmap, CostmapConfig, FrameId, GlobalPlannerConfig, GridCoord,
     LaserScan2d, OccupancyGrid, Path2d, PlanError, Pose2d, ScanIntegrationConfig, COST_LETHAL,
 };
-use rne_slam::{
-    scan_points_2d, LikelihoodConfig, LikelihoodField, ScanMatchConfig, ScanMatchResult,
-    ScanMatcher,
-};
+use rne_slam::{scan_points_2d, LikelihoodConfig, LikelihoodField, ScanMatchConfig, ScanMatcher};
 use serde::Serialize;
 use std::f32::consts::SQRT_2;
 use std::f64::consts::{PI, TAU};
@@ -199,11 +196,19 @@ const LEANS_RAD: [f64; 2] = [0.2, 0.44];
 const DOWN_M_S: f64 = 0.3;
 /// A step so high on the map is the side of a thing that stands there, in metres.
 const SIDE_STEP_M: f32 = 0.25;
-/// How far around the place and the heading that the IMU tells after a fall it searches, and in what
-/// steps; if the walls fit the map less well than this there, further. The gyro knows how it turned to
-/// a degree or two: what fits better another way round is another wall that looks alike.
-const SEARCH: [ScanMatchConfig; 2] = [search(1.0, 11, 0.2, 9), search(2.0, 21, 0.2, 9)];
-const FITS: f64 = 0.8;
+/// How far around the place that the IMU tells after a fall it searches, in metres, and around the
+/// heading, in radians, and in what steps. The gyro knows how it turned to a degree or two.
+const SEARCH: [[f64; 2]; 2] = [[2.0, 0.2], [0.2, 0.05]];
+/// It looks closer at so many of the best places, this far apart, in metres: walls look alike.
+const PLACES: usize = 12;
+const APART_M: f64 = 0.35;
+/// It cannot see through a wall that it knows. If it did there, that counts so many times as much as
+/// that what it sees fits its walls.
+const SEES_THROUGH: f64 = 6.0;
+/// It looks for such a wall no nearer to itself and to what it sees than this, in metres.
+const THROUGH_M: f64 = 0.35;
+/// What it costs to be as far from there as it may have slid; twice as far costs four times as much.
+const SLID: f64 = 0.05;
 /// Leaning further than this (its cosine), it is about to fall, slides, and maps nothing.
 const TIPS_COS: f64 = 0.92;
 /// Once it stands again it maps the ground anew this near, in metres.
@@ -325,16 +330,100 @@ fn is_it(found: &ground::Found, here: Pose2d, slid_off_m: f64) -> bool {
     found.known > KNOWS_LITTLE || is_near && found.off_m[1] < ground::MOST_OFF_M
 }
 
-const fn search(way_m: f64, ways: usize, turn_rad: f64, turns: usize) -> ScanMatchConfig {
-    ScanMatchConfig {
-        linear_window_m: way_m,
-        angular_window_rad: turn_rad,
-        levels: 1,
-        linear_samples: ways,
-        angular_samples: turns,
-        min_valid_beams: 10,
-        coarse_downsample_factor: 1,
+/// How it looks closer at a place.
+const REFINE: ScanMatchConfig = ScanMatchConfig {
+    linear_window_m: 0.2,
+    angular_window_rad: 0.06,
+    levels: 6,
+    linear_samples: 5,
+    angular_samples: 5,
+    min_valid_beams: 10,
+    coarse_downsample_factor: 1,
+};
+
+/// Where a robot that takes itself to be at `near`, and may have slid `slid_off_m` off, is on the
+/// `grid` of the walls, from the points of them in its `scan`.
+fn find_by_walls(
+    grid: &OccupancyGrid,
+    scan: &[Vec3],
+    near: Pose2d,
+    slid_off_m: f64,
+) -> Option<Pose2d> {
+    let field = |sigma_m| {
+        let config = LikelihoodConfig {
+            sigma_m,
+            ..LikelihoodConfig::default()
+        };
+        LikelihoodField::from_occupancy(grid, &config).ok()
+    };
+    let (wide, fine) = (field(0.2)?, field(0.1)?);
+    let slid = |at: Pose2d| {
+        let away_m = (at.x_m - near.x_m).hypot(at.y_m - near.y_m);
+        SLID * (away_m / slid_off_m).powi(2)
+    };
+    let refine = ScanMatcher::new(REFINE);
+    places(&wide, scan, near, slid)
+        .into_iter()
+        .filter_map(|at| refine.match_scan(&fine, scan, Pose2d::new(0.0, 0.0, 0.0), at))
+        .map(|found| {
+            let through = sees_through(grid, scan, found.pose);
+            let fits = found.score - SEES_THROUGH * through - slid(found.pose);
+            (fits, found.pose)
+        })
+        .max_by(|a, b| a.0.total_cmp(&b.0))
+        .map(|(_, at)| at)
+}
+
+/// The places around `near` where the points of `scan` fit the `walls` best, less what being there
+/// `costs`, some way apart.
+fn places(
+    walls: &LikelihoodField,
+    scan: &[Vec3],
+    near: Pose2d,
+    costs: impl Fn(Pose2d) -> f64,
+) -> Vec<Pose2d> {
+    let [reach, step] = SEARCH;
+    let [ways, turns] = std::array::from_fn(|i| (reach[i] / step[i]).round() as i32);
+    let mut fits = Vec::new();
+    for turn in -turns..=turns {
+        for x in -ways..=ways {
+            for y in -ways..=ways {
+                let at = Pose2d::new(
+                    near.x_m + f64::from(x) * step[0],
+                    near.y_m + f64::from(y) * step[0],
+                    near.yaw_rad + f64::from(turn) * step[1],
+                );
+                let sum: f64 = scan
+                    .iter()
+                    .map(|point| walls.score(at.transform_point(*point)))
+                    .sum();
+                fits.push((sum / scan.len().max(1) as f64 - costs(at), at));
+            }
+        }
     }
+    fits.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let mut places: Vec<Pose2d> = Vec::new();
+    for (_, at) in fits {
+        let is_apart = |place: &Pose2d| (place.x_m - at.x_m).hypot(place.y_m - at.y_m) > APART_M;
+        if places.len() < PLACES && places.iter().all(is_apart) {
+            places.push(at);
+        }
+    }
+    places
+}
+
+/// The share of the points of `scan` that lie behind a wall of the `grid`, seen from `at`.
+fn sees_through(grid: &OccupancyGrid, scan: &[Vec3], at: Pose2d) -> f64 {
+    let is_behind = |point: &&Vec3| {
+        let range_m = point.length();
+        let steps = ((range_m - 2.0 * THROUGH_M) / CELL_M).ceil().max(0.0) as usize;
+        (0..steps).any(|step| {
+            let share = (THROUGH_M + step as f64 * CELL_M) / range_m;
+            grid.world_to_grid(at.transform_point(**point * share))
+                .is_some_and(|cell| grid.is_occupied(cell))
+        })
+    };
+    scan.iter().filter(is_behind).count() as f64 / scan.len().max(1) as f64
 }
 
 /// What navigation is doing.
@@ -610,38 +699,12 @@ impl Nav {
         let odometry = self.odometry.pose();
         let near = self.pose();
         let scan = scan_points_2d(&self.scan(&self.gathered, odometry), 180);
-        let field = |sigma_m| {
-            let config = LikelihoodConfig {
-                sigma_m,
-                ..LikelihoodConfig::default()
-            };
-            LikelihoodField::from_occupancy(&self.grid, &config).ok()
-        };
-        let (Some(wide), Some(fine)) = (field(0.2), field(0.1)) else {
-            return;
-        };
-        let sensor = Pose2d::new(0.0, 0.0, 0.0);
-        let mut best: Option<ScanMatchResult> = None;
-        for config in SEARCH {
-            if best.is_some_and(|best| best.score > FITS) {
-                break;
-            }
-            let refine = ScanMatchConfig {
-                levels: 6,
-                ..search(0.2, 5, 0.06, 5)
-            };
-            let found = ScanMatcher::new(config)
-                .match_scan(&wide, &scan, sensor, near)
-                .and_then(|at| ScanMatcher::new(refine).match_scan(&fine, &scan, sensor, at.pose));
-            if found.is_some_and(|found| best.is_none_or(|best| found.score > best.score)) {
-                best = found;
-            }
-        }
-        let Some(best) = best else {
+        let slid_off_m = self.odometry.slid_off_m();
+        let Some(best) = find_by_walls(&self.grid, &scan, near, slid_off_m) else {
             return;
         };
         // The matcher goes on from its last frame by the odometry.
-        self.placed = best.pose.compose(odometry.inverse()).compose(last);
+        self.placed = best.compose(odometry.inverse()).compose(last);
         let to_map = self.map_from_odometry();
         // Not walls: a point anywhere on them says something else.
         let steps = self.steps();
@@ -650,7 +713,7 @@ impl Nav {
             .iter()
             .filter_map(|point| {
                 let at = to_map.transform_point(Vec3::new(point.x, point.y, 0.0));
-                let near = (at.x - best.pose.x_m).hypot(at.y - best.pose.y_m) < LIFT_RANGE_M;
+                let near = (at.x - best.x_m).hypot(at.y - best.y_m) < LIFT_RANGE_M;
                 let index = index(at).filter(|_| near)?;
                 let cell = self.cells[index];
                 let is_ground = cell.count >= 5 && f64::from(steps[index]) <= MAX_STEP_M;
@@ -661,7 +724,7 @@ impl Nav {
         let on_floor = || {
             let feet_m = self.odometry.position_m.z - STANDING_M;
             let mut floor_m = Vec::new();
-            self.for_cells([best.pose.x_m, best.pose.y_m], UNDER_M, |height_m| {
+            self.for_cells([best.x_m, best.y_m], UNDER_M, |height_m| {
                 floor_m.push(height_m);
             });
             floor_m.sort_unstable_by(f64::total_cmp);
@@ -2326,6 +2389,50 @@ mod tests {
         nav.forget_doubted();
         let kept = boxed.iter().filter(|index| nav.cells[**index].count > 0);
         assert_eq!(kept.copied().collect::<Vec<_>>(), [again]);
+    }
+
+    #[test]
+    fn of_two_places_alike_it_is_not_at_the_one_from_which_it_would_see_through_a_wall() {
+        // A corridor with a wall across at 3 m, and one behind that at 4.5 m.
+        let mut grid = empty_grid();
+        let mut wall = |x: f64, y: f64| {
+            let cell = grid.world_to_grid(Vec3::new(x, y, 0.0)).unwrap();
+            grid.apply_occupied(cell, 5.0);
+        };
+        for step in 0..=160 {
+            let along = -2.0 + 0.05 * f64::from(step) + 0.01;
+            wall(along, 1.0);
+            wall(along, -1.0);
+        }
+        for step in 0..=40 {
+            let across = -1.0 + 0.05 * f64::from(step) + 0.01;
+            wall(3.0, across);
+            wall(4.5, across);
+        }
+        let truth = Pose2d::new(0.0, 0.2, 0.0);
+        let mut scan = Vec::new();
+        for step in -80..=80 {
+            let angle = 0.02 * f64::from(step);
+            let (sin, cos) = angle.sin_cos();
+            let side = if sin > 0.0 { 0.8 } else { -1.2 };
+            let range_m = (3.0 / cos).min(if sin == 0.0 {
+                f64::INFINITY
+            } else {
+                side / sin
+            });
+            scan.push(Vec3::new(range_m * cos, range_m * sin, 0.0));
+        }
+        // It fell nearer to the place 1.5 m on, where the second wall across looks like the first.
+        for near_m in [0.3, 0.9, 1.4] {
+            let near = Pose2d::new(near_m, 0.1, 0.03);
+            let found = find_by_walls(&grid, &scan, near, 1.0).unwrap();
+            let off_m = (found.x_m - truth.x_m).hypot(found.y_m - truth.y_m);
+            assert!(off_m < 0.1, "from {near_m}: {found:?}");
+        }
+        // Where it looks along a wall, that wall's own cells may be in the way.
+        let through = sees_through(&grid, &scan, truth);
+        assert!(through < 0.03, "{through}");
+        assert!(sees_through(&grid, &scan, Pose2d::new(1.5, 0.2, 0.0)) > 0.1);
     }
 
     #[test]
