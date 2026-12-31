@@ -65,7 +65,7 @@ fn all<T: Send>(count: usize, job: impl Fn(usize) -> T + Sync) -> Vec<T> {
 /// Counts who gets to the end of grounds from seeds that nothing was tuned on.
 fn sweep() {
     const SEEDS: usize = 16;
-    const FIRST: u64 = 101;
+    const FIRST: u64 = 401;
     /// Shares and depth of loose slabs, share and grip of slick ones, and
     /// whether each kind has its own half.
     const ROWS: [(f64, f64, f64, f64, bool); 8] = [
