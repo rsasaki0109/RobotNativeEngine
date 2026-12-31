@@ -364,8 +364,9 @@ pub fn grip_points(robot: &Quadruped) -> Result<Vec<BodySphere>, LocomotionError
             }
         }
     }
-    for y in [-0.025, 0.025] {
-        for z in [-0.02, 0.02] {
+    // Not only its corners: the top of a round thing would fit in between.
+    for y in [-0.025, 0.0, 0.025] {
+        for z in [-0.02, 0.0, 0.02] {
             points.push(BodySphere {
                 link: link(robot, "arm_hand")?,
                 center_local_m: Vec3::new(0.05, y, z),

@@ -60,9 +60,16 @@ const MOST_M: f64 = 0.17;
 const WIDEST_M: f64 = 0.072;
 /// The grip point goes this far below the top, and at least so far above the floor, in metres.
 const DEEP_M: f64 = 0.020;
-const LOW_M: f64 = 0.028;
+const LOW_M: f64 = 0.032;
 /// From so far above it comes straight down, and so far it lifts the thing.
 const ABOVE_M: f64 = 0.10;
+/// On its way down to a thing the open hand has come against something if it lags so far behind, in metres, or
+/// once it has been sent all the way down, further than this. That is the thing itself if it is still so far too high.
+const BUMPS_M: [f64; 2] = [0.020, 0.005];
+/// It is all the way down once it has been sent this near to there for so long, in metres and seconds.
+const DOWN_M: f64 = 0.005;
+const DOWN_S: f64 = 0.15;
+const ON_TOP_M: f64 = 0.015;
 /// Fingers closer together than this hold nothing, in metres.
 const EMPTY_M: f64 = 0.006;
 /// How fast it sets it down, in m/s; how much deeper it tries than the floor should be, and how far the
@@ -276,6 +283,10 @@ pub struct Fetch {
     points: Vec<Vec3>,
     pictures: usize,
     grasp: Option<Grasp>,
+    /// Its fingers came down on the thing: it goes up from there and looks at it anew.
+    on_top: bool,
+    /// Since when the hand has been sent all the way down to the thing.
+    down_s: Option<f64>,
     size: Option<Size>,
     /// Height of the grip above the floor while it holds the thing.
     held_m: f64,
@@ -318,6 +329,8 @@ impl Fetch {
             points: Vec::new(),
             pictures: 0,
             grasp: None,
+            on_top: false,
+            down_s: None,
             size: None,
             held_m: 0.0,
             held_rad: FRAC_PI_2,
@@ -422,6 +435,7 @@ impl Fetch {
         self.in_line = false;
         self.since_s = time_s;
         self.there_s = None;
+        self.down_s = None;
         self.seen_s = time_s;
         self.sightings = 0;
         self.points.clear();
@@ -987,6 +1001,7 @@ impl Fetch {
         });
         if let Some(pitch_rad) = pitch {
             self.grasp = Some(Grasp { pitch_rad, ..grasp });
+            self.on_top = false;
             self.enter(Stage::Reaching, now_s);
         } else {
             self.again(Stage::Approaching, now_s);
@@ -1010,12 +1025,36 @@ impl Fetch {
         });
         // The body sways, the thing does not.
         if let Some(pose) = over(senses, &grasp, up) {
+            if (arm.sent() - arm::grip(&pose)).length() < DOWN_M {
+                self.down_s.get_or_insert(now_s);
+            }
             arm.go(pose);
         }
         let done = there_s > 0.3 || now_s - self.since_s > 4.0;
+        let is_down = self.down_s.is_some_and(|down_s| now_s - down_s > DOWN_S);
+        let bumps = senses.lag_m > BUMPS_M[usize::from(is_down)];
         match self.stage {
+            Stage::Reaching if self.on_top && there_s > 0.0 => {
+                self.on_top = false;
+                self.again(Stage::Approaching, now_s);
+            }
             Stage::Reaching if done && now_s - self.since_s > 0.6 => {
                 self.enter(Stage::Lowering, now_s)
+            }
+            Stage::Lowering if bumps => {
+                let grip = arm.sent() + Vec3::Z * senses.lag_m;
+                let is_at = senses.body.position_m + senses.body.rotation * grip;
+                if is_at.z - grasp.at.z > ON_TOP_M {
+                    self.on_top = true;
+                    self.enter(Stage::Reaching, now_s);
+                } else {
+                    // The floor: it takes it from there, and does not push itself away.
+                    self.grasp = Some(Grasp {
+                        at: Vec3::new(grasp.at.x, grasp.at.y, is_at.z),
+                        ..grasp
+                    });
+                    self.enter(Stage::Closing, now_s);
+                }
             }
             Stage::Lowering if done => self.enter(Stage::Closing, now_s),
             Stage::Closing if now_s - self.since_s > 0.8 => {
