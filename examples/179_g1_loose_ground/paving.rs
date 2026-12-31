@@ -24,36 +24,36 @@ const GRIP: f64 = 0.9;
 
 /// How much of it is not to be trusted.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct Kind {
-    pub(crate) seed: u64,
+pub struct Kind {
+    pub seed: u64,
     /// Share of loose slabs, and how far their edges can go down.
-    pub(crate) loose: f64,
-    pub(crate) rocks_m: f64,
+    pub loose: f64,
+    pub rocks_m: f64,
     /// Share of slick slabs, and the friction of a sole on them.
-    pub(crate) slick: f64,
-    pub(crate) grip: f64,
+    pub slick: f64,
+    pub grip: f64,
     /// Whether the loose ones are in the first half and the slick ones in the
     /// second, or all of them anywhere.
-    pub(crate) apart: bool,
+    pub apart: bool,
 }
 
 /// A slab by the middle of its top.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct Slab {
-    pub(crate) top: Vec3,
-    pub(crate) size: Vec3,
-    pub(crate) loose: bool,
-    pub(crate) grip: f64,
+pub struct Slab {
+    pub top: Vec3,
+    pub size: Vec3,
+    pub loose: bool,
+    pub grip: f64,
 }
 
 #[derive(Clone, Debug)]
-pub(crate) struct Paving {
+pub struct Paving {
     kind: Kind,
-    pub(crate) slabs: Vec<Slab>,
+    pub slabs: Vec<Slab>,
 }
 
 impl Paving {
-    pub(crate) fn new(kind: Kind) -> Self {
+    pub fn new(kind: Kind) -> Self {
         let mut dice = DeterministicRng::new(kind.seed);
         let mut any = |low: f64, high: f64| dice.uniform_f64(low, high);
         let mut slabs = Vec::new();

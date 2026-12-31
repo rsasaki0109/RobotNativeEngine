@@ -1670,15 +1670,21 @@ version = "0.4.4"
 dependencies = [
  "g1_parkour",
  "g1_rough_ground",
- "g1_shoved",
- "g1_stepping_stones",
  "rne_core",
  "rne_ecs",
  "rne_math",
- "rne_nav",
  "rne_physics",
  "rne_render",
  "rne_world",
+]
+
+[[package]]
+name = "g1_own_senses"
+version = "0.4.4"
+dependencies = [
+ "g1_loose_ground",
+ "g1_parkour",
+ "g1_rough_ground",
 ]
 
 [[package]]
@@ -1688,6 +1694,7 @@ dependencies = [
  "png",
  "rne_ai",
  "rne_core",
+ "rne_data",
  "rne_dynamics",
  "rne_ecs",
  "rne_math",
@@ -1695,6 +1702,7 @@ dependencies = [
  "rne_render",
  "rne_render_wgpu",
  "rne_robot",
+ "rne_sensor",
  "rne_wbc",
  "rne_world",
 ]

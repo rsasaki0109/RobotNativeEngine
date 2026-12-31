@@ -15,11 +15,9 @@
 //! `--sweep` counts who gets over other grounds. `--film` writes frames of the
 //! smoke run to `target/g1-loose-ground` and `--gif` the demo GIF.
 
-mod paving;
-
+use g1_loose_ground::paving::{Kind, Paving};
 use g1_parkour::stage::render_film;
 use g1_rough_ground::walk_over::{root, run, Knows, Report, GOAL_M};
-use paving::{Kind, Paving};
 use std::path::{Path, PathBuf};
 
 /// The ground of the smoke run and the film.
