@@ -9,6 +9,10 @@ explores with RNE's frontier explorer, and finds, picks up, carries and puts
 down objects on its own, with a gripper that holds them by its pads' friction.
 Nothing is installed or downloaded at run time.
 
+![The robot drives through the three rooms of the apartment, seen from above, and brings eight things one by one from the tables, the desk and the floor to a ring on the living room floor](../../docs/media/robot-sim-tidy-up.gif)
+
+It finds eight household things and brings them to one place, in about nine minutes (20× speed).
+
 ## What runs
 
 Everything below is one WebAssembly module, `sim/` (Rust), in a Web Worker.
@@ -168,6 +172,12 @@ controls.
     away, the robot tries another, from another place. When the base cannot get to where the
     narrow side of a box points, because of a wall, one open finger pushes the far end of the box
     a few centimetres on, low down, until it has turned.
+    From near enough, the hand camera sees which way a box points before the robot sets
+    off, and it goes to the narrow side at once. Below, without that and with it (2× speed; in
+    this run it takes 18 s rather than 38 s, on average over many 30 s rather than 37 s):
+
+    ![Two runs side by side: on the left the robot goes to the wide side of a snack box on a desk, cannot take it, and drives round to the narrow side; on the right it goes there at once and takes the box in half the time](../../docs/media/robot-sim-narrow-side.gif)
+
   - **By feel:** the fingers close with 5 N. As the thing is lifted, they squeeze
     as hard as its pull at the pads needs at the friction they assume, half as
     much more to be safe, and assume less whenever it slides.
