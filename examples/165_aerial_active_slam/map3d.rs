@@ -564,13 +564,13 @@ impl VoxelMap {
     /// The best view for drone `who` from `position`, if any sees
     /// `min_gain_voxels` (of frontier no other drone was promised), at
     /// least `separation_m` from every point in `keep_off` (the other
-    /// drones and where they are going), with its score. `score` compares
-    /// them. The drone that goes there says so with [`Self::promise`].
+    /// drones and where they are going), and is `within_s` of flying away,
+    /// with its score. `score` compares them. The drone that goes there says so with [`Self::promise`].
     pub(crate) fn best_view(
         &mut self,
         camera: &CameraModel,
         position: Vec3,
-        floor_y: f64,
+        within_s: f64,
         score: ViewScore,
         who: usize,
         keep_off: &[Vec3],
@@ -583,7 +583,7 @@ impl VoxelMap {
         let mut best: Option<(f64, Vec3, f64, usize, usize, usize)> = None;
         for height in scale().candidate_heights_m {
             let Some(j) = l
-                .index(Vec3::new(l.min.x, floor_y + height, l.min.z))
+                .index(Vec3::new(l.min.x, *height, l.min.z))
                 .map(|v| l.coords(v).1)
             else {
                 continue;
@@ -601,7 +601,8 @@ impl VoxelMap {
                         continue;
                     };
                     let at = l.centre(v);
-                    if (at - position).length() > scale().candidate_radius_m
+                    if flight_s(path_m, at.y - position.y) > within_s
+                        || (at - position).length() > scale().candidate_radius_m
                         || keep_off
                             .iter()
                             .any(|p| (*p - at).length() < scale().separation_m)
@@ -849,6 +850,11 @@ impl VoxelMap {
     }
 }
 
+/// How long `path_m` metres take that end `height_m` higher or lower (s).
+fn flight_s(path_m: f64, height_m: f64) -> f64 {
+    (path_m / scale().speed_m_s).max(height_m.abs() / scale().climb_m_s)
+}
+
 pub(crate) fn wrap(angle: f64) -> f64 {
     (angle + std::f64::consts::PI).rem_euclid(std::f64::consts::TAU) - std::f64::consts::PI
 }
@@ -978,7 +984,7 @@ mod tests {
     fn a_seen_room_offers_no_view_and_the_floor_is_a_landing_site() {
         let (mut map, eye) = room();
         // Everything inside was seen; only slivers can remain.
-        let view = map.best_view(&CAMERA, eye, 0.0, scale().view_score, 0, &[]);
+        let view = map.best_view(&CAMERA, eye, f64::INFINITY, scale().view_score, 0, &[]);
         assert!(view.is_none_or(|(_, v)| v.gain_voxels < 200));
         let landing = map.landing_site(&CAMERA, eye, &[]).expect("a landing site");
         let site = landing.site;
@@ -1006,13 +1012,45 @@ mod tests {
             .best_view(
                 &CAMERA,
                 Vec3::new(0.0, 1.1, 0.0),
-                0.0,
+                f64::INFINITY,
                 scale().view_score,
                 0,
                 &[],
             )
             .expect("a view of the unknown");
         assert!(view.gain_voxels >= scale().min_gain_voxels);
+    }
+
+    #[test]
+    fn a_view_too_far_for_the_time_left_is_not_offered() {
+        let lattice = Lattice::new(Vec3::new(-2.0, -0.05, -2.0), Vec3::new(2.0, 2.45, 2.0));
+        let mut map = VoxelMap::new(lattice);
+        map.assume_free(Vec3::new(0.0, 0.0, 0.0), 1.5, 0.0, 2.0);
+        let eye = Vec3::new(0.0, 1.1, 0.0);
+        let mut best = |within_s: f64| {
+            map.best_view(&CAMERA, eye, within_s, ViewScore::PerMetre(0.0), 0, &[])
+                .map(|(_, v)| (v.position - eye).length())
+        };
+        let far_m = best(f64::INFINITY).expect("a view of the unknown");
+        assert!(far_m > 0.3, "{far_m}");
+        let within_s = 0.5 * far_m / scale().speed_m_s;
+        // The path starts at the middle of the voxel it is in.
+        let most_m = within_s * scale().speed_m_s + scale().voxel_m;
+        let near_m = best(within_s).unwrap_or(0.0);
+        assert!(
+            near_m <= most_m && most_m < far_m,
+            "{near_m} {most_m} {far_m}"
+        );
+        assert!(best(-1.0).is_none());
+    }
+
+    #[test]
+    fn a_climb_takes_as_long_as_its_height() {
+        let (flat_m, up_m) = (scale().speed_m_s, 3.0 * scale().climb_m_s);
+        assert!((flight_s(flat_m, 0.0) - 1.0).abs() < 1e-9);
+        for height_m in [up_m, -up_m] {
+            assert!((flight_s(flat_m, height_m) - 3.0).abs() < 1e-9);
+        }
     }
 
     #[test]
@@ -1035,7 +1073,7 @@ mod tests {
         map.assume_free(Vec3::new(0.0, 0.0, 0.0), 0.8, 0.0, 2.0);
         let eye = Vec3::new(0.0, 1.1, 0.0);
         let mut best = || {
-            map.best_view(&CAMERA, eye, 0.0, scale().view_score, 0, &[])
+            map.best_view(&CAMERA, eye, f64::INFINITY, scale().view_score, 0, &[])
                 .expect("a view for the first drone")
                 .1
         };
@@ -1051,7 +1089,14 @@ mod tests {
             "the first drone's view holds nothing for the second"
         );
         // The second drone keeps off the first and its view.
-        let second = map.best_view(&CAMERA, eye, 0.0, scale().view_score, 1, &[first.position]);
+        let second = map.best_view(
+            &CAMERA,
+            eye,
+            f64::INFINITY,
+            scale().view_score,
+            1,
+            &[first.position],
+        );
         assert!(second
             .is_none_or(|(_, v)| (v.position - first.position).length() >= scale().separation_m));
         // Released, the first drone's promise counts for the second again.

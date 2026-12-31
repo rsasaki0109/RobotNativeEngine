@@ -93,6 +93,10 @@ pub(crate) struct Scale {
     /// turns, tilt.
     pub(crate) speed_m_s: f64,
     pub(crate) climb_m_s: f64,
+    /// How fast it comes down to land until it is `slow_above_site_m` over
+    /// the site, and at `climb_m_s` from there.
+    pub(crate) descent_m_s: f64,
+    pub(crate) slow_above_site_m: f64,
     pub(crate) acceleration_m_s2: f64,
     pub(crate) yaw_rate_rad_s: f64,
     pub(crate) tilt_rad: f64,
@@ -176,6 +180,8 @@ pub(crate) const APARTMENT: Scale = Scale {
     view_timeout_s: 40.0,
     speed_m_s: 0.7,
     climb_m_s: 0.4,
+    descent_m_s: 0.4,
+    slow_above_site_m: 0.0,
     acceleration_m_s2: 1.5,
     yaw_rate_rad_s: 0.8,
     tilt_rad: 0.3,
@@ -230,6 +236,8 @@ pub(crate) const CITY: Scale = Scale {
     view_timeout_s: 60.0,
     speed_m_s: 4.0,
     climb_m_s: 1.5,
+    descent_m_s: 3.0,
+    slow_above_site_m: 6.0,
     acceleration_m_s2: 2.5,
     yaw_rate_rad_s: 1.2,
     tilt_rad: 0.35,

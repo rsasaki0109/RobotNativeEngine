@@ -32,12 +32,12 @@ pub(crate) struct Mover {
     pub(crate) velocity: Vec3,
 }
 
-/// The velocity the flight controller takes up for `target`.
-fn velocity_for(at: Vec3, target: Vec3) -> Vec3 {
+/// The velocity the flight controller takes up for `target`, climbing or
+/// sinking at most at `climb` (m/s).
+fn velocity_for(at: Vec3, target: Vec3, climb: f64) -> Vec3 {
     let v = (target - at) * POSITION_GAIN_S_INV;
     let flat = Vec3::new(v.x, 0.0, v.z);
     let flat = flat * (scale().speed_m_s / flat.length().max(scale().speed_m_s));
-    let climb = scale().climb_m_s;
     Vec3::new(flat.x, v.y.clamp(-climb, climb), flat.z)
 }
 
@@ -75,15 +75,17 @@ fn closest(me: Mover, wanted: Vec3, others: &[Mover]) -> f64 {
 
 /// Where to steer instead of `target` to stay `keep_apart_m` from `others`,
 /// or `None` if the way to `target` keeps that already. `clear(a, b)` says
-/// whether the drone can fly from `a` to `b`.
+/// whether the drone can fly from `a` to `b`; it climbs or sinks at most at
+/// `climb_m_s` on the way to `target`.
 pub(crate) fn give_way(
     me: Mover,
     target: Vec3,
+    climb_m_s: f64,
     others: &[Mover],
     clear: impl Fn(Vec3, Vec3) -> bool,
 ) -> Option<Vec3> {
     let keep = scale().keep_apart_m;
-    let wanted = velocity_for(me.at, target);
+    let wanted = velocity_for(me.at, target, climb_m_s);
     if closest(me, wanted, others) >= keep {
         return None;
     }
@@ -151,9 +153,10 @@ mod tests {
                     .map(|j| movers[j])
                     .collect();
                 if avoid {
-                    target = give_way(me, target, &others, &clear).unwrap_or(target);
+                    target =
+                        give_way(me, target, scale().climb_m_s, &others, &clear).unwrap_or(target);
                 }
-                let v = towards(me.velocity, velocity_for(me.at, target));
+                let v = towards(me.velocity, velocity_for(me.at, target, scale().climb_m_s));
                 movers[i] = Mover {
                     at: me.at + (me.velocity + v) * (0.5 * STEP_S),
                     velocity: v,
@@ -205,16 +208,21 @@ mod tests {
             velocity: Vec3::ZERO,
         };
         let target = at(1.0, 0.0);
-        assert!(give_way(me, target, &[far], |_, _| true).is_none());
+        assert!(give_way(me, target, scale().climb_m_s, &[far], |_, _| true).is_none());
         let ahead = Mover {
             at: at(1.5, 0.0),
             velocity: Vec3::ZERO,
         };
         // Walls to the right (+z, facing +x) and above and below: left.
-        let to = give_way(me, target, &[ahead], |_, b| b.z <= 0.0 && b.y == 0.0)
-            .expect("the way is blocked");
+        let to = give_way(me, target, scale().climb_m_s, &[ahead], |_, b| {
+            b.z <= 0.0 && b.y == 0.0
+        })
+        .expect("the way is blocked");
         assert!(to.z <= 0.0 && to.y == 0.0, "{to:?}");
         // Nowhere to go: it stays.
-        assert_eq!(give_way(me, target, &[ahead], |_, _| false), Some(me.at));
+        assert_eq!(
+            give_way(me, target, scale().climb_m_s, &[ahead], |_, _| false),
+            Some(me.at)
+        );
     }
 }

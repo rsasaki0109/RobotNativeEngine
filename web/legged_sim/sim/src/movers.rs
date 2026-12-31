@@ -27,7 +27,8 @@ const MEMORY_S: f64 = 1.5;
 /// many seconds is a part of the house.
 const MOVED_M: f64 = 0.3;
 const PROVE_S: f64 = 1.0;
-/// So is what has moved, once it has stood for so long.
+/// So is what has moved, or stands in the robot's way, once it has stood for so long: someone may
+/// have stopped there to let the robot pass.
 const REST_S: f64 = 8.0;
 
 /// One of them, in the map's frame.
@@ -43,6 +44,8 @@ pub struct Mover {
     from: Vec3,
     since_s: f64,
     moved: bool,
+    /// Whether it is in the robot's way, or was: the way soon leads past it.
+    in_way: bool,
 }
 
 impl Mover {
@@ -53,7 +56,12 @@ impl Mover {
 
     /// Whether it may be a part of the house.
     fn stands(&self, time_s: f64) -> bool {
-        time_s - self.since_s > if self.moved { REST_S } else { PROVE_S }
+        let rests_s = if self.moved || self.in_way {
+            REST_S
+        } else {
+            PROVE_S
+        };
+        time_s - self.since_s > rests_s
     }
 
     fn found(&mut self, at: Vec3, time_s: f64, dt_s: f64) {
@@ -84,9 +92,17 @@ impl Movers {
 
     /// Takes in the points of a frame that are above the ground, each with whether the map has
     /// something there already, and tells of each whether it is of something that moves, or may.
-    pub fn see(&mut self, points: &[(Vec3, bool)], time_s: f64, dt_s: f64) -> Vec<bool> {
+    /// `in_way` tells whether a place is in the robot's way.
+    pub fn see(
+        &mut self,
+        points: &[(Vec3, bool)],
+        in_way: impl Fn(Vec3) -> bool,
+        time_s: f64,
+        dt_s: f64,
+    ) -> Vec<bool> {
         for mover in &mut self.all {
             mover.at = mover.after(dt_s);
+            mover.in_way |= in_way(mover.at);
         }
         let mut moves = vec![false; points.len()];
         // Those known to move, even close to a wall.
@@ -149,6 +165,7 @@ impl Movers {
                 // What the map has already has stood long enough.
                 since_s: if mapped { f64::NEG_INFINITY } else { time_s },
                 moved: false,
+                in_way: false,
             });
             return !mapped;
         };
@@ -239,7 +256,7 @@ mod tests {
             let mut points = upright(walker.x, walker.y, false);
             points.extend(upright(1.0, -1.5, false));
             points.extend(wall(-3.0, -1.0 + 0.5 * time_s));
-            let moves = movers.see(&points, time_s, dt_s);
+            let moves = movers.see(&points, |_| false, time_s, dt_s);
             assert!(moves[..30].iter().all(|moves| *moves), "at {time_s}");
             assert!(moves[60..].iter().all(|moves| !*moves), "at {time_s}");
             if time_s > 3.0 {
@@ -253,7 +270,12 @@ mod tests {
         }
         // Out of sight it is soon forgotten.
         for frame in 60..80 {
-            movers.see(&upright(1.0, -1.5, true), f64::from(frame) * dt_s, dt_s);
+            movers.see(
+                &upright(1.0, -1.5, true),
+                |_| false,
+                f64::from(frame) * dt_s,
+                dt_s,
+            );
         }
         assert!(movers.around().is_empty());
     }
@@ -265,9 +287,23 @@ mod tests {
         for frame in 0..200 {
             let time_s = f64::from(frame) * 0.1;
             let x = 0.6 * time_s.min(2.0);
-            last = movers.see(&upright(x, 0.0, false), time_s, 0.1);
+            last = movers.see(&upright(x, 0.0, false), |_| false, time_s, 0.1);
             assert!(time_s > 9.0 || last[0], "at {time_s}");
         }
         assert!(!last[0] && movers.around().is_empty());
+    }
+
+    #[test]
+    fn who_stands_in_the_way_is_given_time_to_go() {
+        // Never seen to move, as after a fall: how long it takes to be a part of the house.
+        let proven_s = |in_way: bool| {
+            let mut movers = Movers::default();
+            (0..200)
+                .map(|frame| f64::from(frame) * 0.1)
+                .find(|time_s| !movers.see(&upright(1.0, 0.0, false), |_| in_way, *time_s, 0.1)[0])
+                .unwrap()
+        };
+        assert!((proven_s(false) - PROVE_S).abs() < 0.2);
+        assert!((proven_s(true) - REST_S).abs() < 0.2);
     }
 }

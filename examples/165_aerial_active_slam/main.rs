@@ -37,10 +37,15 @@
 //! nearby. `--simulate SEED` flies such a fleet in minutes, without a GPU
 //! and without visloc-rs, on a stand-in for its estimates and matches
 //! ([`simulated`]): for comparing planners over many flights
-//! (`tools/aerial_simulate.py`). The run goes to `DIR` (default
+//! (`tools/aerial_simulate.py`). `--drag K` slows the drones by K times their
+//! airspeed (1/s; about 0.25 for a small quadrotor), and with it `--wind W`
+//! blows a steady wind of W m/s towards +x and `--gust G` gusts of G m/s
+//! (standard deviation) round it ([`air`]); without them the air does
+//! nothing. The run goes to `DIR` (default
 //! `target/aerial_active_slam`) as a `EuRoC` tree that
 //! `tools/visual_active_slam_tsdf.py` takes (each drone's in `DIR/droneN`).
 
+mod air;
 mod avoid;
 mod city;
 mod map3d;
@@ -51,6 +56,7 @@ mod simulated;
 mod views;
 mod world;
 
+use air::{Air, Gusts};
 use avoid::Mover;
 use map3d::{CameraModel, Landing, View, VoxelMap};
 use rig::{PeerMatch, Rig, Snapshot, Source};
@@ -342,6 +348,30 @@ fn descend_to_m(at_m: f64, site_m: f64) -> f64 {
     at_m.min(site_m + scale().rest_height_m) - scale().descend_below_m
 }
 
+/// How fast a drone may come down to land, `above_m` over the site.
+fn descent_m_s(above_m: f64) -> f64 {
+    if above_m > scale().slow_above_site_m {
+        scale().descent_m_s
+    } else {
+        scale().climb_m_s
+    }
+}
+
+/// The air to fly through: `--drag K` (1/s), `--wind W` and `--gust G` (m/s).
+fn air_from_args() -> Air {
+    let number = |name: &str| number_arg(name).unwrap_or(0.0);
+    let air = Air {
+        drag_s_inv: number("--drag"),
+        wind_m_s: number("--wind"),
+        gust_m_s: number("--gust"),
+    };
+    assert!(
+        air.drag_s_inv > 0.0 || (air.wind_m_s == 0.0 && air.gust_m_s == 0.0),
+        "wind only acts through drag: --wind and --gust need --drag"
+    );
+    air
+}
+
 /// The server's options for `--meet`.
 fn meet_options() -> Vec<String> {
     vec![
@@ -562,11 +592,20 @@ struct Drone {
     /// in all.
     giving_way: bool,
     gave_way_s: f64,
+    /// How fast it may climb or sink now.
+    climb_m_s: f64,
 }
 
 impl Drone {
-    fn new(id: usize, stage: &Stage, pad: Vec3, dir: &std::path::Path, source: Source) -> Self {
-        let rig = Rig::new(id, stage, pad, PAD_YAW_RAD, dir, source);
+    fn new(
+        id: usize,
+        stage: &Stage,
+        pad: Vec3,
+        dir: &std::path::Path,
+        source: Source,
+        air: Gusts,
+    ) -> Self {
+        let rig = Rig::new(id, stage, pad, PAD_YAW_RAD, dir, source, air);
         let hover = pad + Vec3::new(0.0, scale().takeoff_m, 0.0);
         let last = rig.truth().translation;
         let last_est = rig.estimate().translation;
@@ -605,6 +644,7 @@ impl Drone {
             asked_ahead: false,
             giving_way: false,
             gave_way_s: 0.0,
+            climb_m_s: scale().climb_m_s,
         }
     }
 
@@ -634,9 +674,16 @@ impl Drone {
     }
 
     /// The best view for this drone from `at`, with its score.
-    fn next_view(&self, m: &mut Mission, at: Vec3, others: &[Vec3]) -> Option<(f64, View)> {
+    fn next_view(
+        &self,
+        m: &mut Mission,
+        at: Vec3,
+        time_s: f64,
+        others: &[Vec3],
+    ) -> Option<(f64, View)> {
+        let within_s = m.max_time_s - time_s;
         m.map
-            .best_view(&m.camera, at, 0.0, m.view_score, self.id, others)
+            .best_view(&m.camera, at, within_s, m.view_score, self.id, others)
     }
 
     /// Sets off to `view`.
@@ -679,7 +726,8 @@ impl Drone {
         let meeting_due = m.meet
             && flown_m - self.met_at_m > m.meet_after_m
             && flown_m - self.meet_try_at_m > 0.25 * m.meet_after_m;
-        let (score, mut next) = self.next_view(m, view.position, others)?;
+        let there_s = time_s + (view.position - at).length() / scale().speed_m_s;
+        let (score, mut next) = self.next_view(m, view.position, there_s, others)?;
         if meeting_due && score < meeting_waits_score() {
             return None;
         }
@@ -796,7 +844,7 @@ impl Drone {
         }
         let me = self.mover();
         let clear = |a: Vec3, b: Vec3| m.map.line_clear(a, b);
-        if let Some(target) = avoid::give_way(me, self.target, fleet, clear) {
+        if let Some(target) = avoid::give_way(me, self.target, self.climb_m_s, fleet, clear) {
             self.target = target;
             self.giving_way = true;
             self.gave_way_s += CONTROL_S;
@@ -865,7 +913,14 @@ impl Drone {
         self.radius = scale().drone_radius_m;
         let phase = std::mem::replace(&mut self.phase, Phase::Landed);
         self.phase = self.decide(m, phase, at, est_yaw, time_s, others);
+        self.climb_m_s = match self.phase {
+            Phase::Approach { site, .. } | Phase::Descend { site } if self.target.y < at.y => {
+                descent_m_s(at.y - site.y)
+            }
+            _ => scale().climb_m_s,
+        };
         self.keep_apart(m, fleet);
+        self.rig.limit_climb(self.climb_m_s);
         self.rig
             .fly(m.stage, self.target, self.yaw, CONTROL_S, self.radius, seen);
         if let Some(direction) = self.rig.take_bump() {
@@ -935,7 +990,7 @@ impl Drone {
                 // are good, the meeting waits, until the routine revisit is
                 // due: a drone called away does not come back to them.
                 let good = if self.flown_est_m - self.fix_at_m <= m.revisit_after_m {
-                    self.next_view(m, at, others)
+                    self.next_view(m, at, time_s, others)
                         .filter(|(score, _)| *score >= meeting_waits_score())
                 } else {
                     None
@@ -1111,7 +1166,7 @@ impl Drone {
                     if time_s > m.max_time_s {
                         return None;
                     }
-                    let (_, chosen) = self.next_view(m, at, others)?;
+                    let (_, chosen) = self.next_view(m, at, time_s, others)?;
                     self.go_to(m, &chosen, time_s);
                     Some((chosen, time_s))
                 });
@@ -1682,6 +1737,7 @@ fn main() {
     let count = number_arg("--drones").map_or(1, |n| n.max(1.0) as usize);
     let flag = |name: &str| std::env::args().any(|a| a == name);
     let seed = number_arg("--simulate").map(|n| n as u64);
+    let air = air_from_args();
     assert!(
         seed.is_none() || (server.is_none() && count > 1 && flag("--meet") && !flag("--movers")),
         "--simulate is for --drones N --meet, without --visloc and --movers"
@@ -1757,7 +1813,8 @@ fn main() {
             } else {
                 dir.clone()
             };
-            Drone::new(id, &stage, *pad, &dir, source)
+            let gusts = Gusts::new(air, 1009 * seed.unwrap_or(0) + 17 + id as u64);
+            Drone::new(id, &stage, *pad, &dir, source, gusts)
         })
         .collect();
 
@@ -1930,6 +1987,18 @@ mod tests {
         let way = [Vec3::ZERO, Vec3::new(10.0 * scale().speed_m_s, 0.0, 0.0)];
         assert!(back_in_time(&way, 230.0, 240.5));
         assert!(!back_in_time(&way, 231.0, 240.5));
+    }
+
+    #[test]
+    fn a_drone_slows_down_before_it_touches_the_ground() {
+        let slow_m = scale::CITY.slow_above_site_m;
+        // Room to brake from the one speed to the other, twice over.
+        let (fast, slow) = (scale::CITY.descent_m_s, scale::CITY.climb_m_s);
+        let brake_m = (fast * fast - slow * slow) / (2.0 * scale::CITY.acceleration_m_s2);
+        assert!(slow_m > 2.0 * brake_m, "{slow_m} m for {brake_m} m");
+        let above_m = scale().slow_above_site_m;
+        assert!((descent_m_s(above_m + 0.1) - scale().descent_m_s).abs() < 1e-9);
+        assert!((descent_m_s(above_m - 0.1) - scale().climb_m_s).abs() < 1e-9);
     }
 
     #[test]
