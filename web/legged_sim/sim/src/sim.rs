@@ -46,6 +46,11 @@ const TOLD_OFF_M: f64 = 0.2;
 const IN_WALL_M: f64 = 0.2;
 /// It stands still at the start of a run for this long, in seconds.
 const SETTLE_S: f64 = 0.5;
+/// Having got up on a slope of the field, or beside a step there, its feet stand so much further out to
+/// each side and its body is so much lower, in metres: it mostly fell over sideways again.
+const FIELD_BRACE_M: [f64; 2] = [0.02, 0.04];
+/// It does so for so long after it got up, in seconds: later it is where it chose to go.
+const BRACE_S: f64 = 20.0;
 /// Joint gains while it walks (N·m/rad, N·m·s/rad), and damping alone once it has fallen.
 const GAINS: [f64; 2] = [100.0, 3.0];
 const LIMP_GAINS: [f64; 2] = [0.0, 2.0];
@@ -260,6 +265,7 @@ pub struct Sim {
     plant: QuadrupedTerrainSim,
     /// It is set on its feet where the ground is this level, in metres, if there is such a place.
     stand_level_m: f64,
+    course: Kind,
     trot: TrotController,
     /// Kinematic links drawn: the body, then hip, thigh, calf and foot of each leg.
     drawn: Vec<usize>,
@@ -647,7 +653,8 @@ impl Sim {
             go2,
             stand_level_m,
             plant,
-            trot: TrotController::new(gait_params()),
+            course: options.course,
+            trot: TrotController::new(gait_params(options.course)),
             drawn,
             time_s: 0.0,
             settle_until_s: SETTLE_S,
@@ -1017,7 +1024,7 @@ impl Sim {
             self.trot = TrotController::new(TrotParams {
                 period_s: period_s.clamp(0.24, 0.6),
                 swing_height_m: lift_m.clamp(0.02, 0.15),
-                ..gait_params()
+                ..gait_params(self.course)
             });
         }
     }
@@ -1149,7 +1156,7 @@ impl Sim {
         let own = self.own.as_ref().is_some_and(|own| own.gets_up);
         let q = in_leg_order(&self.go2, self.plant.joint_positions_rad());
         self.getting_up = Some(Rising {
-            built_in: (!own).then(|| GetUp::new(q)),
+            built_in: (!own).then(|| GetUp::new(q, *self.trot.params())),
             from_s: self.time_s,
             stands_from_s: None,
         });
@@ -1697,7 +1704,12 @@ impl Sim {
             self.stepping = asked;
         } else if !self.stepping && (asked || pushed) {
             self.stepping = true;
-            self.trot.reset();
+            // Having got up it may stand on a slope; it starts, and mostly stops, on level ground.
+            if self.course == Kind::Field && self.falls > 0 {
+                self.trot.step_off();
+            } else {
+                self.trot.reset();
+            }
         } else if self.stepping && !asked {
             // Stops when a pair of feet has just come down and it no longer moves.
             let half = (self.trot.phase() * 2.0).fract();
@@ -2013,8 +2025,16 @@ fn clutter(plant: &QuadrupedTerrainSim) -> Clutter {
 }
 
 /// The built-in gait's tuning.
-fn gait_params() -> TrotParams {
+fn gait_params(course: Kind) -> TrotParams {
+    let [brace_wider_m, brace_lower_m] = if course == Kind::Field {
+        FIELD_BRACE_M
+    } else {
+        [0.0; 2]
+    };
     TrotParams {
+        brace_wider_m,
+        brace_lower_m,
+        brace_s: BRACE_S,
         swing_height_m: 0.10,
         raibert_gain_s: 0.08,
         attitude_gain: 0.0,

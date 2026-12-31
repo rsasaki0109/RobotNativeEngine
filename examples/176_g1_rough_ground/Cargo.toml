@@ -20,6 +20,9 @@ rne_physics = { workspace = true }
 rne_render = { workspace = true }
 rne_world = { workspace = true }
 
+[lib]
+path = "lib.rs"
+
 [[example]]
 name = "176_g1_rough_ground"
 path = "main.rs"
