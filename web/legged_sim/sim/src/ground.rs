@@ -21,7 +21,7 @@ const STEEPEST: f64 = 3.0;
 /// How strongly the lean is held to the IMU's, the place and the heading to the odometry's from one
 /// frame to the next, against one point below the LiDAR. Held up by a step its feet slip, and the
 /// odometry goes on: then the ground has to outweigh it.
-const HOLD: [f64; 3] = [20.0, 8.0, 100.0];
+const HOLD: [f64; 3] = [20.0, 8.0, 30.0];
 const ROUNDS: usize = 2;
 
 /// The known ground at a place: its height, and its rise along x and y.
@@ -131,19 +131,20 @@ pub fn lay(points: &[Vec3], here: Pose2d, known: &impl Fn(Vec3) -> Option<Known>
     Some(shift)
 }
 
-/// After a fall it searches this far around the place of the fall, and in such steps, in metres, and then
-/// closer around so many of the best places that lie apart. How it turned the gyro knows better than the
-/// ground tells.
-const SEARCH: [f64; 2] = [3.0, 0.12];
+/// A search around a place: how far to each side, in metres, and in radians, and in what steps.
+type Around = ([f64; 2], [f64; 2]);
+/// After a fall it searches this far around the place of the fall, and then closer around so many
+/// of the best places that lie apart. How it turned the gyro knows well.
+const SEARCH: Around = ([3.0, 0.0], [0.12, 0.05]);
 /// At first it goes by one in so many of the points.
 const FEW: usize = 3;
 const PLACES: usize = 12;
 const APART_M: f64 = 0.25;
-const CLOSER: [f64; 2] = [0.1, 0.05];
-const CLOSEST: [f64; 2] = [0.04, 0.02];
-/// Its place counts as so far off, in metres, if it is as far away as it may have slid, and twice as
-/// far away as four times as much.
-const SLID_M: f64 = 0.0005;
+const CLOSER: Around = ([0.1, 0.02], [0.05, 0.02]);
+const CLOSEST: Around = ([0.04, 0.01], [0.02, 0.01]);
+/// The gyro knows how it turned: 0.02 radians off that count as so far off, in metres, and twice as
+/// many four times as much. So does its place, for each time as far as it may be off.
+const TURNED_M: f64 = 0.0005;
 /// It searches so many times as far as its place may be off, at most.
 const REACH: f64 = 3.0;
 /// It goes by one point for each such square of ground, in metres.
@@ -220,33 +221,36 @@ pub fn find(
         let sum = not_known + offs.iter().map(off).sum::<f64>();
         let known = offs.len() as f64 / count as f64;
         let all = (count + sides.len()) as f64;
+        let turned = ((at.yaw_rad - near.yaw_rad) / 0.02).powi(2) * TURNED_M;
         let slid_m2 = (at.x_m - near.x_m).powi(2) + (at.y_m - near.y_m).powi(2);
-        let slid = slid_m2 / (off_m * off_m) * SLID_M;
+        let slid = slid_m2 / (off_m * off_m) * TURNED_M;
         Some((
-            slid + (sum + sides.map(side).sum::<f64>()) / all,
+            turned + slid + (sum + sides.map(side).sum::<f64>()) / all,
             at,
             plane,
             known,
         ))
     };
-    let mut around = |middle: Pose2d, [reach_m, step_m]: [f64; 2], every: usize| {
+    let mut around = |middle: Pose2d, (reach, step): Around, every: usize| {
         let mut fits = Vec::new();
-        let ways = (reach_m / step_m).round() as i32;
-        for x in -ways..=ways {
-            for y in -ways..=ways {
-                let at = Pose2d::new(
-                    middle.x_m + f64::from(x) * step_m,
-                    middle.y_m + f64::from(y) * step_m,
-                    middle.yaw_rad,
-                );
-                fits.extend(fit(at, every));
+        let [ways, turns] = std::array::from_fn(|i| (reach[i] / step[i]).round() as i32);
+        for turn in -turns..=turns {
+            for x in -ways..=ways {
+                for y in -ways..=ways {
+                    let at = Pose2d::new(
+                        middle.x_m + f64::from(x) * step[0],
+                        middle.y_m + f64::from(y) * step[0],
+                        middle.yaw_rad + f64::from(turn) * step[1],
+                    );
+                    fits.extend(fit(at, every));
+                }
             }
         }
         fits.sort_by(|a, b| a.0.total_cmp(&b.0));
         fits
     };
     let mut search = SEARCH;
-    search[0] = search[0].min(REACH * off_m).max(4.0 * search[1]);
+    search.0[0] = search.0[0].min(REACH * off_m).max(4.0 * search.1[0]);
     let mut places: Vec<Pose2d> = Vec::new();
     for (_, at, ..) in around(near, search, FEW) {
         let is_other = |place: &Pose2d| (place.x_m - at.x_m).hypot(place.y_m - at.y_m) > APART_M;
@@ -404,7 +408,7 @@ mod tests {
                 Vec3::new(own.x, own.y, at.z - 0.3 - 0.03 * own.x)
             })
             .collect();
-        let near = Pose2d::new(-0.4, 0.6, 0.41);
+        let near = Pose2d::new(-0.4, 0.6, 0.45);
         let height = |at| ground(at).map(|known| known.height_m);
         let no_side = |_| Some(false);
         let Found {
@@ -412,8 +416,10 @@ mod tests {
         } = find(&points, (near, 1.0), &height, &no_side).unwrap();
         let off_m = (found.x_m - true_pose.x_m).hypot(found.y_m - true_pose.y_m);
         assert!(off_m < 0.06, "{found:?}");
-        // How it turned it leaves to the gyro.
-        assert_eq!(found.yaw_rad, near.yaw_rad);
+        assert!(
+            (found.yaw_rad - true_pose.yaw_rad).abs() < 0.03,
+            "{found:?}"
+        );
         assert!(
             (plane[0] - 0.3).abs() < 0.01 && (plane[1] - 0.03).abs() < 0.005,
             "{plane:?}"
