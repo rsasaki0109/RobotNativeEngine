@@ -3126,6 +3126,25 @@ all eight, nothing collided, and all touched down at 1.5 m/s as before. The
 simulated flights do not run the visual-inertial odometry, so how it takes the
 faster descent is for a full flight to show.
 
+###### Air drag and wind
+
+All flights so far were in still air without drag. `--drag`, `--wind` and
+`--gust` add both. Simulated flights (seeds 108 to 111, four each, mean ±
+standard error), drag 0.25 1/s, about that of a small quadrotor, and the same
+with 4 m/s of wind and gusts of 1.5 m/s:
+
+| | No air | Drag | Drag and wind |
+| --- | --- | --- | --- |
+| Seen in the end (%) | 81.3 ± 1.9 | 79.0 ± 1.3 | 82.5 ± 1.1 |
+| Last drone landed (s) | 253.1 | 252.1 | 252.9 |
+| Map error after the joint solve (m) | 0.16 ± 0.02 | 0.14 ± 0.02 | 0.11 ± 0.01 |
+
+No difference shows: seen changes by -2.3 ± 2.7 and +1.2 ± 2.5 points, and
+single pairs by up to 8 points either way, as any change to a flight does. Four
+flights would miss an effect of a few points. Nothing collided. What the simulated
+flights cannot show is the visual-inertial odometry's part: the leaning camera
+and the gusts in the IMU.
+
 ## Decisions
 
 - P1 scene: the warehouse of example 127 (2026-11-26).
