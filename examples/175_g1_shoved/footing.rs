@@ -43,6 +43,9 @@ struct Care {
     /// How well the body is pulled against the way that the foot slides, as a
     /// cosine.
     against: f64,
+    /// Sliding that ends sooner than this was only the foot settling, and what it
+    /// told of the friction is taken back.
+    settles_s: f64,
 }
 
 /// For a robot that knows how it moves.
@@ -51,6 +54,7 @@ const KNOWN: Care = Care {
     loose_m_s: 0.0,
     span: 5,
     against: -1.0,
+    settles_s: 0.02,
 };
 /// For one that has to tell that from its own sensors.
 const FELT: Care = Care {
@@ -58,6 +62,7 @@ const FELT: Care = Care {
     loose_m_s: 0.1,
     span: 15,
     against: 0.7,
+    settles_s: 0.01,
 };
 
 /// The ground as the feet have found it.
@@ -71,6 +76,9 @@ pub struct Footing {
     rocked: f64,
     care: Care,
     speeds: VecDeque<Vec3>,
+    /// How long a foot has slid without a break, and the grip before that.
+    slid_s: f64,
+    before: f64,
 }
 
 impl Default for Footing {
@@ -81,6 +89,8 @@ impl Default for Footing {
             rocked: 0.0,
             care: KNOWN,
             speeds: VecDeque::new(),
+            slid_s: 0.0,
+            before: FRICTION,
         }
     }
 }
@@ -138,9 +148,17 @@ impl Footing {
         self.firm = (self.firm + TICK_S / FIRM_S).min(1.0);
         self.rocked += TICK_S / ROCKED_S * (1.0 - self.firm - self.rocked);
         if slides {
+            if self.slid_s <= 0.0 {
+                self.before = self.grip;
+            }
+            self.slid_s += TICK_S;
             let lower = (found.max(LEAST_GRIP) - self.grip).min(0.0);
             self.grip += lower * TICK_S / TAKES_S;
         } else {
+            if self.slid_s > 0.0 && self.slid_s < care.settles_s {
+                self.grip = self.before;
+            }
+            self.slid_s = 0.0;
             self.grip = (self.grip + TRUSTS * TICK_S).min(FRICTION);
         }
     }
