@@ -77,6 +77,8 @@ pub struct Front {
     pub support: f32,
     /// The direction of its long side, about z, if it has one.
     pub long: Option<f32>,
+    /// How long its sides are, seen from above, the longer one first.
+    pub sides: [f32; 2],
     /// The rightmost and the leftmost of what is seen of it: how far away, and to the left.
     pub ends: [[f32; 2]; 2],
 }
@@ -138,6 +140,7 @@ pub fn measure_front(
         top: thing.iter().map(|p| p[2]).fold(f32::MIN, f32::max),
         support,
         long,
+        sides: [u.max(v), u.min(v)],
         ends,
     })
 }

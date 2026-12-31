@@ -1528,3 +1528,42 @@ fn the_map_stays_where_it_is_on_a_long_run() {
     assert!(mean < 0.06, "{off:.3?} m off, {mean:.3} on average");
     assert!(off.iter().all(|off| *off < 0.1), "{off:.3?} m off");
 }
+
+#[test]
+fn it_goes_to_where_it_can_push_a_box_round() {
+    // Here the desk keeps the base from the narrow sides, and the box has to be pushed round first.
+    // Before the robot made sure that its arm has a way to do that from the place it goes to, it gave
+    // up in, or never got done with, the first three of these.
+    let runs = [
+        (229, [8.0, 2.8, 0.0]),
+        (55, [6.4, 3.0, 0.0]),
+        (251, [6.4, 3.0, 0.0]),
+        (120, [6.4, 3.0, 0.0]),
+    ];
+    let taken = |(seed, start): (u64, [f64; 3])| {
+        let mut sim = Sim::new(Options {
+            seed,
+            things: Things::Household,
+            start: Some(start),
+            ..Options::default()
+        });
+        let item = sim.perception.index("snack box").unwrap();
+        sim.start_job(Job::Pick { item });
+        while sim.held_item().is_none() {
+            let manip = sim.manip.as_ref().unwrap();
+            if manip.finished() || sim.time_s() > 180.0 {
+                println!("seed {seed}: {:.0} s, {}", sim.time_s(), manip.why);
+                return false;
+            }
+            settle(&mut sim, 0.1);
+        }
+        println!("seed {seed}: taken after {:.0} s", sim.time_s());
+        true
+    };
+    let taken: usize = std::thread::scope(|scope| {
+        let runs = runs.map(|run| scope.spawn(move || usize::from(taken(run))));
+        runs.map(|run| run.join().unwrap()).iter().sum()
+    });
+    // One may still go wrong elsewhere: the last digits differ from machine to machine.
+    assert!(taken >= 3, "{taken} of 4 taken");
+}
