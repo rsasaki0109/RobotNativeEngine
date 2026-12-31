@@ -90,6 +90,15 @@
   .legend i { width: 18px; height: 3px; border-radius: 2px; display: inline-block; }
   .chart { position: absolute; left: 12px; right: 12px; bottom: 12px; height: 120px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }
   .chart canvas { width: 100%; height: 100%; display: block; }
+  /* The scan beside itself (compare.js): the figures go to the foot, clear of both views. */
+  .half { position: absolute; top: 12px; width: 50%; padding: 0 12px; font-size: 15px; font-weight: 600; pointer-events: none; }
+  .half span { display: block; font-size: 12.5px; font-weight: 400; color: var(--muted); margin-top: 2px; }
+  .half.changed, .half.changed span { color: var(--spoofed); }
+  #half-right { left: 50%; border-left: 1px solid var(--line); height: 100%; top: 0; padding-top: 12px; }
+  body.compare .hud { top: auto; bottom: 12px; }
+  body.compare .legend { top: auto; bottom: 12px; }
+  body.compare .chart, body.compare .legend .path, body.compare .hud .side { display: none; }
+  body.compare .legend:not(:has(div:not(.path):not([hidden]))) { display: none; }
   .keys { position: absolute; right: 12px; bottom: 144px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; font-size: 12px; color: var(--muted); }
   .loading { position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted); font-size: 14px; pointer-events: none; }
 
@@ -100,6 +109,7 @@
     .hud { min-width: 0; font-size: 11.5px; padding: 6px 8px; }
     .legend, .keys { display: none; }
     .chart { height: 80px; }
+    body.compare .hud { display: none; }
   }
 </style>
 </head>
@@ -185,6 +195,8 @@
   <h2 data-i18n="h_view">View</h2>
   <div class="row"><label for="camera" data-i18n="camera">Camera</label>
     <select id="camera"><option value="chase" data-i18n="cam_chase">Behind the platform</option><option value="orbit" data-i18n="cam_orbit">Orbit (drag to turn)</option><option value="top" data-i18n="cam_top">From above</option></select></div>
+  <div class="row check"><input id="compare" type="checkbox"><label for="compare" data-i18n="compare">Compare the scan side by side</label>
+    <span class="hint" data-i18n="compare_hint">Only the current scan: the true one on the left, and on the right the one with the scan range and spoofing set above. Works during a run.</span></div>
   <div class="row check"><input id="rich" type="checkbox" checked><label for="rich" data-i18n="rich">Shadows, reflections, surface detail</label><span class="hint" id="rich-note"></span></div>
   <div class="row check"><input id="show-world" type="checkbox" checked><label for="show-world" data-i18n="show_world">Scene geometry</label></div>
   <div class="row check"><input id="show-scan" type="checkbox" checked><label for="show-scan" data-i18n="show_scan">Current scan</label></div>
@@ -196,9 +208,11 @@
 </aside>
 <main>
   <canvas id="view"></canvas>
+  <div class="half" id="half-left" hidden><b data-i18n="half_left">The true scan</b></div>
+  <div class="half" id="half-right" hidden><b data-i18n="half_right">As reported</b><span id="half-note"></span></div>
   <div class="loading" id="loading" data-i18n="loading">Loading the WebAssembly modules…</div>
   <div class="hud">
-    <table>
+    <table class="side">
       <tr><th data-i18n="t_time">Time</th><td id="h-time">–</td><th data-i18n="t_dist">Distance</th><td id="h-dist">–</td></tr>
       <tr><th data-i18n="t_points">Points / scan</th><td id="h-points">–</td><th data-i18n="t_submaps">Submaps</th><td id="h-submaps">–</td></tr>
     </table>
@@ -208,18 +222,18 @@
       <tr><th style="color:var(--slam)" data-i18n="t_slam">SLAM (+ loop closure)</th><td id="h-slam-ate">–</td><td id="h-slam-now">–</td></tr>
       <tr><th style="color:var(--loop)" data-i18n="t_loops">Loops closed</th><td id="h-loops">–</td><td></td></tr>
     </table>
-    <table style="margin-top:6px">
+    <table class="side" style="margin-top:6px">
       <tr><th data-i18n="t_ms">ms / frame: sensors · odometry · backend</th><td id="h-ms">–</td></tr>
       <tr><th data-i18n="t_rt">Simulated / real time</th><td id="h-rt">–</td></tr>
     </table>
     <div class="status" id="status"></div>
   </div>
   <div class="legend">
-    <div><i style="background:var(--truth)"></i><span data-i18n="l_truth">Ground truth</span></div>
-    <div><i style="background:var(--odom)"></i><span data-i18n="l_odom">Odometry</span></div>
-    <div><i style="background:var(--slam)"></i><span data-i18n="l_slam">SLAM</span></div>
-    <div><i style="background:var(--loop)"></i><span data-i18n="l_loop">Loop edge</span></div>
-    <div><i style="background:var(--scan)"></i><span data-i18n="l_scan">Current scan</span></div>
+    <div class="path"><i style="background:var(--truth)"></i><span data-i18n="l_truth">Ground truth</span></div>
+    <div class="path"><i style="background:var(--odom)"></i><span data-i18n="l_odom">Odometry</span></div>
+    <div class="path"><i style="background:var(--slam)"></i><span data-i18n="l_slam">SLAM</span></div>
+    <div class="path"><i style="background:var(--loop)"></i><span data-i18n="l_loop">Loop edge</span></div>
+    <div class="path"><i style="background:var(--scan)"></i><span data-i18n="l_scan">Current scan</span></div>
     <div id="legend-spoofed" hidden><i style="background:var(--spoofed)"></i><span data-i18n="l_spoofed">Spoofed</span></div>
     <div id="legend-doubted" hidden><i style="background:var(--doubted)"></i><span data-i18n="l_doubted">Left out: it contradicts</span></div>
     <div id="legend-moving" hidden><i style="background:var(--moving)"></i><span data-i18n="l_moving">Left out: it moves</span></div>
