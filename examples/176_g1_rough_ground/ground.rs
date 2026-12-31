@@ -2,6 +2,7 @@
 //! ramp up, a flat top and a ramp down.
 
 use g1_parkour::plant::Plant;
+use g1_rough_ground::walk_over::{self, LOW_M};
 use rne_ecs::Name;
 use rne_math::{Quat, Vec3};
 use rne_physics::{
@@ -11,8 +12,6 @@ use rne_physics::{
 use rne_render::{RenderScene, RenderSceneItem, TriangleMesh};
 use std::sync::Arc;
 
-/// Height of its flat ends over the ground of the hall.
-pub(crate) const LOW_M: f64 = 0.8;
 const FROM_M: f64 = -1.2;
 const LENGTH_M: f64 = 13.0;
 const WIDTH_M: f64 = 3.6;
@@ -38,7 +37,7 @@ pub(crate) struct Kind {
 /// The ground as laid.
 #[derive(Clone, Debug)]
 pub(crate) struct Ground {
-    pub(crate) seed: u64,
+    seed: u64,
     shape: ColliderShape,
 }
 
@@ -87,31 +86,6 @@ impl Ground {
         Vec3::new(FROM_M + 0.5 * LENGTH_M, LOW_M, 0.0)
     }
 
-    /// The ground there and which way is up on it; none beside it.
-    pub(crate) fn at(&self, x: f64, z: f64) -> Option<(Vec3, Vec3)> {
-        height_field_surface(&self.shape, x - Self::middle().x, z)
-            .map(|surface| (Vec3::new(x, LOW_M + surface.height_m, z), surface.normal))
-    }
-
-    pub(crate) fn lay(&self, plant: &mut Plant) {
-        plant.sim.world_mut().spawn((
-            Name("ground".into()),
-            rne_world::Transform3::from_translation_rotation(Self::middle(), Quat::IDENTITY),
-            RigidBody {
-                body_type: RigidBodyType::Fixed,
-                ..RigidBody::default()
-            },
-            Collider {
-                shape: self.shape.clone(),
-                material: PhysicsMaterial {
-                    friction: 1.0,
-                    restitution: 0.0,
-                },
-                ..Collider::default()
-            },
-        ));
-    }
-
     /// The ground as a grid of squares, light and dark by turns, for its shape
     /// to show, and the sides it stands on.
     pub(crate) fn drawn(&self) -> Vec<RenderSceneItem> {
@@ -127,7 +101,7 @@ impl Ground {
             let inside = |k: usize, size_m: f64| (GRID_M * k as f64).clamp(1e-6, size_m - 1e-6);
             let x = FROM_M + inside(column, LENGTH_M);
             let z = -0.5 * WIDTH_M + inside(row, WIDTH_M);
-            self.at(x, z).expect("on the ground")
+            walk_over::Ground::at(self, x, z).expect("on the ground")
         };
         let mut meshes = COLOURS.map(|_| empty());
         for column in 0..columns {
@@ -159,6 +133,40 @@ impl Ground {
             .zip(COLOURS)
             .map(|(mesh, colour)| RenderScene::item_from_dynamic_mesh(mesh, colour))
             .collect()
+    }
+}
+
+impl walk_over::Ground for Ground {
+    fn seed(&self) -> u64 {
+        self.seed
+    }
+
+    fn told_m(&self) -> f64 {
+        0.7
+    }
+
+    fn at(&self, x: f64, z: f64) -> Option<(Vec3, Vec3)> {
+        height_field_surface(&self.shape, x - Self::middle().x, z)
+            .map(|surface| (Vec3::new(x, LOW_M + surface.height_m, z), surface.normal))
+    }
+
+    fn lay(&self, plant: &mut Plant) {
+        plant.sim.world_mut().spawn((
+            Name("ground".into()),
+            rne_world::Transform3::from_translation_rotation(Self::middle(), Quat::IDENTITY),
+            RigidBody {
+                body_type: RigidBodyType::Fixed,
+                ..RigidBody::default()
+            },
+            Collider {
+                shape: self.shape.clone(),
+                material: PhysicsMaterial {
+                    friction: 1.0,
+                    restitution: 0.0,
+                },
+                ..Collider::default()
+            },
+        ));
     }
 }
 

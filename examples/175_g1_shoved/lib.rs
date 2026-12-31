@@ -2,4 +2,5 @@
 //! do not know the ground.
 
 pub mod rough;
+mod route;
 pub mod strider;

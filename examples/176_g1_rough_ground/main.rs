@@ -17,12 +17,11 @@
 //! run to `target/g1-rough-ground` and `--gif` the demo GIF.
 
 mod ground;
-mod walk_over;
 
 use g1_parkour::stage::render_film;
+use g1_rough_ground::walk_over::{root, run, Knows, Report, GOAL_M};
 use ground::{Ground, Kind};
 use std::path::{Path, PathBuf};
-use walk_over::{root, run, Knows, Report, GOAL_M};
 
 /// A film: the ground, a robot that falls on it, and one that gets over.
 #[derive(Clone, Copy)]
