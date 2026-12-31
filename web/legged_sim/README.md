@@ -187,17 +187,22 @@ the search hardly touches that: a heading 5° off costs 90 cm over the next 10 m
 what fits by less than 15% of what it sees it takes only within how far it may have slid. And
 it keeps the map from before the fall, and looks every three seconds whether what it has seen since fits better elsewhere on it, until it was right three times or has looked eight times at ground it knows.
 
+Where it got up on the side of a bank it easily fell again, nearly always sideways, whichever way the ground sloped. So for 20 s after it
+got up on the field it braces itself on slopes of more than 5 to 11 degrees, and beside steps that it sees within 35 cm: its feet stand 2 cm further out to each side,
+and its body 4 cm lower. Thrown down on the sides of the bank and the gully 640 times, it fell again within 12 s of getting up after 24, not 79.
+Braced, it takes high steps less well, so it does not walk like that all the time.
+
 This is harder than with walls. Sent there and back and pushed over twice on the way, 128 seeds for each of the three gentle ways:
 
 | Of 384 runs | |
 | --- | --- |
-| Both places within 50 cm | 329 |
-| Both places reached by its own reckoning | 347 |
-| Falls without a push | 49 |
-| Off by more than 1 m, 15 s after a fall | 10 of 768 falls |
-| Distance from the place on arrival, mean · worst | 18 cm · 2.3 m |
+| Both places within 50 cm | 345 |
+| Both places reached by its own reckoning | 361 |
+| Falls without a push | 25 |
+| Off by more than 1 m, 15 s after a fall | 7 of 773 falls |
+| Distance from the place on arrival, mean · worst | 18 cm · 2.1 m |
 
-In the others it fell three times on the way to one place, mostly at the bank or the gully, was further off than it knew, or found no way on, which happened in 4.
+In 19 of the others it fell three times on the way to one place, mostly at the bank or the gully, in 16 it was further off than it knew, and in 4 it found no way on.
 
 ### A round, and falls
 
@@ -470,17 +475,17 @@ Both navigations walk on the built-in gait and get the same sensors' readings, w
 | nowhere | 5/5 · – · – · – | 5/5 · – · – · – |
 | round | 5/5 · 98.1 s · 0.16 m · 0.01 m | 5/5 · 97.9 s · 0.15 m · 0.01 m |
 | people-round | 5/5 · 116.9 s · 0.16 m · 0.01 m | 5/5 · 120.6 s · 0.16 m · 0.01 m |
-| pushed-round | 5/5 · 105.3 s · 0.19 m · 0.03 m | 5/5 · 103.3 s · 0.16 m · 0.03 m |
+| pushed-round | 5/5 · 105.6 s · 0.18 m · 0.03 m | 5/5 · 103.3 s · 0.16 m · 0.03 m |
 | field-8 | 5/5 · 39.0 s · 0.17 m · 0.05 m | 5/5 · 40.0 s · 0.14 m · 0.03 m |
 | field-14 | 5/5 · 42.2 s · 0.17 m · 0.04 m | 5/5 · 46.0 s · 0.12 m · 0.03 m |
 | field-20 | 5/5 · 49.7 s · 0.18 m · 0.05 m | 5/5 · 56.7 s · 0.14 m · 0.03 m |
 | field-fast | 5/5 · 36.2 s · 0.17 m · 0.05 m | 5/5 · 43.1 s · 0.14 m · 0.03 m |
-| pushed-field | 3/5 · 95.8 s · 0.22 m · 0.07 m | 4/5 · 100.0 s · 0.14 m · 0.09 m |
-| **All** | 103/105 · 57.7 s · 0.15 m · 0.02 m | 104/105 · 59.0 s · 0.14 m · 0.02 m |
+| pushed-field | 4/5 · 109.5 s · 0.26 m · 0.20 m | 4/5 · 99.0 s · 0.16 m · 0.11 m |
+| **All** | 104/105 · 58.6 s · 0.15 m · 0.03 m | 104/105 · 58.9 s · 0.14 m · 0.02 m |
 
-There is little between the two, but after a push on the field the example finds its place less often. In 16 runs there, with seeds 1 to 16, it succeeded in 12, and RNE in 14.
+There is little between the two, but after a push on the field the example finds its place less often. In 16 runs there, with seeds 1 to 16, it succeeded in 13, and RNE in 14.
 Not pushed, it crossed the field in 63 of 64 runs with those seeds. RNE
-once found no way on after it had been pushed over. With seeds 6 to 13 as well, both succeed in 24 of 24 rounds, and the example in 32 of 32 other
+once fell three times after it had been pushed over, and once was not where it took itself to be. With seeds 6 to 13 as well, both succeed in 24 of 24 rounds, and the example in 32 of 32 other
 runs with people.
 
 ## Evaluate fetching

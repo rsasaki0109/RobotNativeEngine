@@ -956,6 +956,53 @@ fn gets_up_by_its_own_motors_however_it_lies() {
 }
 
 #[test]
+fn having_got_up_on_the_side_of_a_bank_it_stands_wider_and_lower_for_a_while() {
+    // How far the feet are out to the sides and below the body, in the body's frame, on average.
+    let stance = |sim: &Sim| {
+        let plant = sim.plant();
+        let go2 = plant.quadruped();
+        let feet = std::array::from_fn::<_, 4, _>(|leg| {
+            let angles = go2.legs()[leg]
+                .joints
+                .map(|joint| plant.joint_positions_rad()[joint]);
+            go2.leg_forward_kinematics(leg, angles)
+        });
+        let apart_m = (feet[0].y - feet[1].y + feet[2].y - feet[3].y) / 4.0;
+        [apart_m, -feet.iter().map(|foot| foot.z).sum::<f64>() / 4.0]
+    };
+    let mut sim = Sim::new(&Options {
+        course: Kind::Field,
+        level: Some(14.0),
+        seed: 1,
+        start: [5.6, -2.6, 0.0],
+        ..Options::default()
+    })
+    .unwrap();
+    sim.step(500).unwrap();
+    let [apart_m, _] = stance(&sim);
+    sim.throw_down(8).unwrap();
+    sim.step(750).unwrap();
+    sim.get_up().unwrap();
+    while sim.status().unwrap().phase == Phase::GettingUp {
+        sim.step(10).unwrap();
+    }
+    sim.step(5000).unwrap();
+    let [braced_apart_m, braced_height_m] = stance(&sim);
+    assert!(
+        braced_apart_m > apart_m + 0.01,
+        "{apart_m} {braced_apart_m}"
+    );
+    // Its feet stay where they stand, but the body rises again.
+    sim.step(7000).unwrap();
+    let [_, height_m] = stance(&sim);
+    assert!(
+        height_m > braced_height_m + 0.025,
+        "{braced_height_m} {height_m}"
+    );
+    assert_eq!(sim.status().unwrap().falls, 1);
+}
+
+#[test]
 fn stretches_the_legs_downhill_to_get_up_on_the_side_of_a_bank() {
     for ahead in [5.6, 5.8] {
         let options = Options {
