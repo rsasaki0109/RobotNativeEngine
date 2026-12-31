@@ -218,13 +218,15 @@ add to the round** off, a click sends it straight there instead. The page lists 
 In the house, it slides up to a metre or two while it falls, and only the IMU tells how far. So it
 looks around for half a second and searches the pose around the place of the fall at which the walls fit its map
 best, and then lies on their faces. If none fits well, it searches further, but not another way round: how it turned the gyro knows to a degree or two, and rooms look alike. Its height is off by up to 40 cm by then. It takes the one at which most of what it sees within 3 m, but for the walls,
-fits its map, and if it sees no floor that it knows, that of the floor under it. It maps the nearest
-1.5 m anew. After that it is as sure of its place as before the fall. It [gets up by itself](#getting-up); where it cannot, the simulator puts it on its feet where it lies, or up to 60 cm
+fits its map, and if it sees no floor that it knows, that of the floor under it. What it mapped
+within 1.5 m of itself while it fell is wrong, so there it goes back to its map of a second or two before the fall, which still holds
+the box that its LiDAR is too close to see. Beside a wall or a box it then first steps away from it for up to 3 s, without
+turning: its feet would hit it. If it finds no way from there, it maps the nearest 1.5 m anew, once. After that it is as sure of its place as before the fall. It [gets up by itself](#getting-up); where it cannot, the simulator puts it on its feet where it lies, or up to 60 cm
 beside that if it lies against a wall or a box.
 
-In 380 rounds of three places among three people, pushed over with 45 N·s up to four times in each, 28 s apart, it was off by 3 cm on average 8 s after it got up, and by 80 cm at worst.
-In 362 of the rounds it got to all three places. In 16 of the others it fell three times without getting nearer to one of them, mostly beside a wall or a box just after it had got up.
-In the last two it found no way.
+In 740 rounds of three places among three people, pushed over with 45 N·s up to four times in each, 28 s apart, it was off by 3 cm on average 8 s after it got up, and by 1.8 m at worst.
+In 730 of the rounds it got to all three places. In 7 of the others it fell three times without getting nearer to one of them, mostly from the pushes.
+In the last three it was a metre or two off its place after a fall, and did not notice. In all the rounds it fell 18 times without a push.
 
 ### People
 
@@ -478,7 +480,7 @@ Both navigations walk on the built-in gait and get the same sensors' readings, w
 | nowhere | 5/5 · – · – · – | 5/5 · – · – · – |
 | round | 5/5 · 98.1 s · 0.16 m · 0.01 m | 5/5 · 99.2 s · 0.15 m · 0.01 m |
 | people-round | 5/5 · 116.9 s · 0.16 m · 0.01 m | 5/5 · 117.5 s · 0.16 m · 0.01 m |
-| pushed-round | 5/5 · 105.6 s · 0.18 m · 0.03 m | 5/5 · 103.0 s · 0.17 m · 0.02 m |
+| pushed-round | 5/5 · 105.6 s · 0.18 m · 0.03 m | 5/5 · 103.7 s · 0.16 m · 0.02 m |
 | field-8 | 5/5 · 39.0 s · 0.17 m · 0.05 m | 5/5 · 40.1 s · 0.13 m · 0.03 m |
 | field-14 | 5/5 · 42.2 s · 0.17 m · 0.04 m | 5/5 · 46.0 s · 0.13 m · 0.03 m |
 | field-20 | 5/5 · 49.7 s · 0.18 m · 0.05 m | 5/5 · 56.8 s · 0.14 m · 0.03 m |
