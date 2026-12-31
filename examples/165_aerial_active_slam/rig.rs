@@ -351,6 +351,13 @@ impl Rig {
         std::mem::take(&mut self.frames)
     }
 
+    /// Climbs and sinks at most `climb_m_s` from now on.
+    pub(crate) fn limit_climb(&mut self, climb_m_s: f64) {
+        if let Some(mut flight) = self.world.get_mut::<MultirotorFlight>(self.drone) {
+            flight.max_climb_speed_m_s = climb_m_s;
+        }
+    }
+
     /// Flies for `dt` towards `target` (in the estimate's frame: the offset
     /// from the estimate is applied to the true body, as a flight controller
     /// on the estimate would) facing `yaw`. A sphere of `radius` touching
