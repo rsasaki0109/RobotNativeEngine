@@ -55,7 +55,7 @@ const KNOWN: Care = Care {
 /// For one that has to tell that from its own sensors.
 const FELT: Care = Care {
     slides_m_s: 0.05,
-    loose_m_s: 0.4,
+    loose_m_s: 0.1,
     span: 15,
     against: 0.7,
 };
