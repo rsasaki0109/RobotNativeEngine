@@ -6,7 +6,7 @@
 
 use crate::course::Course;
 use crate::pose;
-use crate::rider::{facing, Rider, STANCE_M, TALL_M};
+use crate::rider::{facing, Guide, Rider, STANCE_M, TALL_M};
 use crate::snow::{self, Board, SIDECUT_M, WIDTH_M};
 use g1_parkour::plant::{Body, State, CONTROL_HZ};
 use g1_parkour::walk::{hold_rotation, FEET, GRAVITY_M_S2};
@@ -18,6 +18,11 @@ const TURNS_M: (f64, f64) = (8.0, 88.0);
 const HEADS_RAD: f64 = 0.25;
 /// Of the tightest turn that its edges are cut for.
 const TURN_SHARE: f64 = 0.75;
+/// How far across the slope a player can head, how far from its middle, and
+/// how long before a jump it goes straight whatever the player says.
+const PLAYER_HEADS_RAD: f64 = 0.55;
+const EDGE_M: f64 = 9.0;
+const RUN_UP_S: f64 = 1.6;
 /// Time to go over from one turn to the next.
 const TURN_S: f64 = 0.5;
 /// The part of the board's width that it stands on for sure.
@@ -96,7 +101,12 @@ struct Hold {
 
 impl Rider {
     /// The torques while the snow holds it.
-    pub(crate) fn ride(&mut self, state: &State, board: &Board, course: &Course) -> Vec<f64> {
+    pub(crate) fn ride(
+        &mut self,
+        state: &State,
+        board: &Board,
+        course: &Course,
+    ) -> Option<Vec<f64>> {
         let stand = Stand::new(state, board, course);
         let Stand {
             normal,
@@ -106,7 +116,7 @@ impl Rider {
             tall,
             ..
         } = stand;
-        let hold = self.steer(&stand, board);
+        let hold = self.steer(&stand, board, course);
         let bends = course.curve(board.at.x) * speed;
         let body = &self.plant.bodies[0];
         // The board and with it the feet.
@@ -133,13 +143,19 @@ impl Rider {
         let rate = self.looks.cross(follows) + aside * bends;
         let trunk = facing(self.looks.cross(normal), stands);
         let next = course.to_lip(board.at.x);
-        self.flips = next.is_some_and(|(lip, _)| lip == course.flip);
+        let high = next.filter(|(lip, _)| course.flips.contains(lip));
+        let high_s = high.map_or(f64::INFINITY, |(_, left_m)| left_m / speed.max(1.0));
+        match self.guide {
+            Guide::Course => self.flips = high.is_some(),
+            Guide::Player { flip, .. } => {
+                if high_s > LEAN_FROM_S {
+                    self.flips = flip && high.is_some();
+                }
+            }
+        }
         self.spun = (board.turned * Vec3::X).y.asin();
         self.tall = 0.56;
-        let left_s = match next {
-            Some((_, left_m)) if self.flips => left_m / speed.max(1.0),
-            _ => f64::INFINITY,
-        };
+        let left_s = if self.flips { high_s } else { f64::INFINITY };
         let (tips, mut tipping, tipped) = tip(left_s);
         if left_s < SWING_S {
             // More or less of a swing, so that it turns as fast as planned.
@@ -195,13 +211,13 @@ impl Rider {
         };
         self.controller
             .solve_problem(&body.model, &state.q, &state.qd, &problem)
-            .expect("whole-body solve")
-            .joint_torque_nm
+            .ok()
+            .map(|solution| solution.joint_torque_nm)
     }
 
     /// How to hold the board so that it goes where it is to go, and stays
     /// under the robot.
-    fn steer(&mut self, stand: &Stand, board: &Board) -> Hold {
+    fn steer(&mut self, stand: &Stand, board: &Board, course: &Course) -> Hold {
         let Stand {
             gravity,
             normal,
@@ -218,7 +234,24 @@ impl Rider {
         let velocity = board.velocity;
         let carve = (speed * speed / SIDECUT_M).max(0.01);
         let heads = velocity.z.atan2(velocity.x.max(0.1));
-        let wanted = if board.at.x > TURNS_M.0 && board.at.x < TURNS_M.1 {
+        // Straight down.
+        let straight =
+            (-heads * speed / carve).clamp(-0.9, 0.9) * f64::from(u8::from(board.at.x > 3.0));
+        let wanted = if let Guide::Player { steer, .. } = self.guide {
+            // It heads as far across as it is told, but comes back from the
+            // edge of the slope, and takes a jump straight.
+            let left_s = course
+                .to_lip(board.at.x)
+                .map_or(f64::INFINITY, |(_, left_m)| left_m / speed.max(1.0));
+            let out = (board.at.z.abs() - EDGE_M).max(0.0) * board.at.z.signum() * 0.1;
+            let to = steer.clamp(-1.0, 1.0) * PLAYER_HEADS_RAD - out;
+            if left_s < RUN_UP_S {
+                straight
+            } else {
+                (3.0 * (to - heads) * speed / carve).clamp(-TURN_SHARE, TURN_SHARE)
+                    * f64::from(u8::from(board.at.x > 3.0))
+            }
+        } else if board.at.x > TURNS_M.0 && board.at.x < TURNS_M.1 {
             if self.aim == 0.0 {
                 self.aim = 1.0;
             }
@@ -230,8 +263,7 @@ impl Rider {
             }
             self.aim * TURN_SHARE
         } else {
-            // Straight down.
-            (-heads * speed / carve).clamp(-0.9, 0.9) * f64::from(u8::from(board.at.x > 3.0))
+            straight
         };
         self.share += (wanted - self.share) / (TURN_S * CONTROL_HZ);
         let turn = self.share * carve;

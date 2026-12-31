@@ -2,6 +2,7 @@
 //! back to its motors.
 
 use rne_ai::{UrdfJointEffortTarget, UrdfSceneSim};
+use rne_assets::{parse_scene_bundle_with_sources, UrdfSourceMap};
 use rne_core::SimDuration;
 use rne_dynamics::{link_motions, ArticulatedModel, LinkMotion};
 use rne_ecs::Entity;
@@ -16,6 +17,11 @@ use std::path::Path;
 pub const CONTROL_HZ: f64 = 500.0;
 pub const PHYSICS_STEPS: usize = 4;
 const SOLVER_ITERATIONS: usize = 4;
+
+/// The path that stands for the G1 in [`Plant::from_text`].
+pub const G1: &str = "unitree_g1_fused.rne.robot.toml";
+const G1_ROBOT: &str = include_str!("../../assets/robots/unitree_g1_fused.rne.robot.toml");
+const G1_URDF: &str = include_str!("../../assets/robots/g1_description/g1_23dof.rne.visual.urdf");
 
 /// The robot's links stand z-up; the world is y-up.
 pub fn upright() -> Quat {
@@ -74,12 +80,47 @@ impl Plant {
     /// last for one physics step: to renew them in each, step this at
     /// `PHYSICS_STEPS` times the control rate with [`Self::step_parts`].
     pub fn load_at(scene: &Path, hz: f64) -> Self {
-        let mut sim = UrdfSceneSim::from_scene_path_with_solver_iterations_and_fixed_delta(
+        let sim = UrdfSceneSim::from_scene_path_with_solver_iterations_and_fixed_delta(
             scene,
             SOLVER_ITERATIONS,
             SimDuration::from_ticks((1.0e9 / hz) as u64),
         )
         .expect("load the scene");
+        Self::take(sim)
+    }
+
+    /// The same from the text of a scene file, without reading any file: a
+    /// robot whose path is [`G1`] is this repository's G1.
+    ///
+    /// # Panics
+    ///
+    /// When the scene does not load or a joint cannot be driven by torque.
+    pub fn from_text(scene: &str, hz: f64, solver_iterations: usize) -> Self {
+        let at = Path::new("/embedded/scene.rne.scene.toml");
+        let robot = at.with_file_name(G1);
+        let robots = vec![(robot.clone(), G1_ROBOT); scene.matches(G1).count()];
+        let mut sources = UrdfSourceMap::new();
+        sources.insert(
+            at.with_file_name("g1_description/g1_23dof.rne.visual.urdf"),
+            G1_URDF,
+        );
+        // Its settings beyond the URDF, such as which links are fused, are
+        // read from here.
+        sources.insert(robot, G1_ROBOT);
+        let bundle =
+            parse_scene_bundle_with_sources(at, scene, &robots, Some(&sources)).expect("the scene");
+        let step = SimDuration::from_ticks((1.0e9 / hz) as u64);
+        let sim = UrdfSceneSim::from_scene_bundle(at, &bundle, &sources, solver_iterations, step)
+            .expect("load the scene");
+        Self::take(sim)
+    }
+
+    /// Hands every joint of every robot of a loaded scene to torques.
+    ///
+    /// # Panics
+    ///
+    /// When a joint cannot be driven by torque.
+    pub fn take(mut sim: UrdfSceneSim) -> Self {
         // Hard ground: the soles sink a millimeter, not a centimeter.
         assert!(sim.set_contact_softness(120.0, 5.0));
         let mut robots: Vec<Entity> = sim

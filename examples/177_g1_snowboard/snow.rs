@@ -8,11 +8,11 @@
 use crate::course::Course;
 use rne_math::{Quat, Vec3};
 
-pub(crate) const LENGTH_M: f64 = 1.16;
-pub(crate) const WIDTH_M: f64 = 0.25;
-pub(crate) const MASS_KG: f64 = 4.0;
+pub const LENGTH_M: f64 = 1.16;
+pub const WIDTH_M: f64 = 0.25;
+pub const MASS_KG: f64 = 4.0;
 /// Radius of the circle that the edges are cut to.
-pub(crate) const SIDECUT_M: f64 = 20.0;
+pub const SIDECUT_M: f64 = 20.0;
 /// Of the whole board, for all places where the snow holds it together.
 const STIFFNESS_N_M: f64 = 4.0e4;
 /// Much of it: snow gives way for good, it does not throw the board back.
@@ -21,29 +21,29 @@ const DAMPING_NS_M: f64 = 4000.0;
 const SIDEWAYS_NS_M: f64 = 4000.0;
 /// What a flat board has of it, as a share of the load.
 const FLAT_GRIP: f64 = 0.10;
-pub(crate) const GLIDE: f64 = 0.04;
+pub const GLIDE: f64 = 0.04;
 const STATIONS: usize = 9;
 
 /// Where the board is: its middle at the base, `x` to the nose, `y` up and `z`
 /// to the toes.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct Board {
-    pub(crate) at: Vec3,
-    pub(crate) turned: Quat,
-    pub(crate) velocity: Vec3,
-    pub(crate) spin: Vec3,
+pub struct Board {
+    pub at: Vec3,
+    pub turned: Quat,
+    pub velocity: Vec3,
+    pub spin: Vec3,
 }
 
 /// Force at the middle of the board, and moment about it.
 #[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct Hold {
-    pub(crate) force: Vec3,
-    pub(crate) moment: Vec3,
+pub struct Hold {
+    pub force: Vec3,
+    pub moment: Vec3,
     /// Part of it that is across the snow, and into it.
-    pub(crate) load: f64,
+    pub load: f64,
 }
 
-pub(crate) fn hold(board: &Board, course: &Course) -> Hold {
+pub fn hold(board: &Board, course: &Course) -> Hold {
     let mut hold = Hold::default();
     let count = (2 * STATIONS) as f64;
     for side in [-1.0, 1.0] {

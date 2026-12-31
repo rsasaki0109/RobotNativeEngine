@@ -67,7 +67,12 @@ struct Attitude {
 
 impl Rider {
     /// The torques while it is in the air.
-    pub(crate) fn fly(&mut self, state: &State, board: &Board, course: &Course) -> Vec<f64> {
+    pub(crate) fn fly(
+        &mut self,
+        state: &State,
+        board: &Board,
+        course: &Course,
+    ) -> Option<Vec<f64>> {
         let gravity = Vec3::NEG_Y * GRAVITY_M_S2;
         let manner = if self.flips { FLIP } else { STRAIGHT };
         let (at, velocity, left_s) = comes_down(state, course);
@@ -171,8 +176,8 @@ impl Rider {
         };
         self.flier
             .solve_problem(&body.model, &state.q, &state.qd, &problem)
-            .expect("whole-body solve")
-            .joint_torque_nm
+            .ok()
+            .map(|solution| solution.joint_torque_nm)
     }
 
     /// Over backwards, in the plane that it flies in: the board goes around

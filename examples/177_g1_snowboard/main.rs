@@ -13,22 +13,16 @@
 //! little at the start. `--film` writes frames to `target/g1-snowboard` and
 //! `--gif` the demo GIF.
 
-mod course;
 mod film;
-mod fly;
-mod pose;
-mod ride;
-mod rider;
-mod snow;
 
-use course::Course;
 use film::{Cut, Film};
 use g1_parkour::plant::{State, CONTROL_HZ};
 use g1_parkour::stage::Moment;
 use g1_parkour::walk::GRAVITY_M_S2;
-use rider::Rider;
+use g1_snowboard::course::Course;
+use g1_snowboard::rider::{Rider, SOLVER_ITERATIONS};
+use g1_snowboard::snow::{self, Board};
 use rne_math::Vec3;
-use snow::Board;
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 
@@ -69,16 +63,6 @@ struct Report {
     /// second, in times of gravity.
     hardest_g: f64,
     torque_share: f64,
-}
-
-/// Lying in the snow, or no longer over the board.
-fn fallen(state: &State, board: &Board, course: &Course) -> bool {
-    let apart = (state.com - board.at).length();
-    let down = (board.turned * Vec3::Y).y < 0.0;
-    state.com.y < course.height(state.com.x) + 0.3
-        || !apart.is_finite()
-        || apart > 1.2
-        || down && board.at.y < course.height(board.at.x) + 0.1
 }
 
 /// Watches jumps: the lip, how high and how long, and how far around.
@@ -122,7 +106,7 @@ impl Watch {
 /// One run down the course, pushed aside for its first meters or not.
 fn run(pushed_n: f64, filmed: bool) -> (Report, Vec<Moment>) {
     let course = Course::whole();
-    let mut rider = Rider::new(&course);
+    let mut rider = Rider::new(&course, SOLVER_ITERATIONS);
     let torso = rider.plant.bodies[0].link_index("torso_link");
     let mut report = Report::default();
     let mut watch = Watch::default();
@@ -135,7 +119,7 @@ fn run(pushed_n: f64, filmed: bool) -> (Report, Vec<Moment>) {
         }
         let push = (4.0..6.0).contains(&board.at.x);
         let state = rider.step(&course, if push { pushed_n } else { 0.0 });
-        if fallen(&state, &board, &course) {
+        if rider.fallen(&state, &board, &course) {
             report.fell = true;
             break;
         }

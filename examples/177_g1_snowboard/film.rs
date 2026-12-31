@@ -1,10 +1,10 @@
 //! What a run looks like: a slope with trees on a clear day.
 
-use crate::course::Course;
-use crate::rider::{Rider, STANCE_M};
-use crate::snow::{Board, LENGTH_M, SIDECUT_M, WIDTH_M};
 use g1_parkour::plant::State;
 use g1_parkour::stage::{write_png, Finish, Mesh, Moment, Recorder, FILM_HZ};
+use g1_snowboard::course::Course;
+use g1_snowboard::rider::{Rider, STANCE_M};
+use g1_snowboard::snow::{Board, LENGTH_M, SIDECUT_M, WIDTH_M};
 use rne_math::{Mat4, Quat, Transform3, Vec3};
 use rne_render::{
     Camera, EnvironmentLighting, EnvironmentMap, RenderBackend, RenderScene, RenderSceneItem,

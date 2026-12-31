@@ -3,28 +3,48 @@
 use crate::course::Course;
 use crate::pose;
 use crate::snow::{self, Board, WIDTH_M};
-use g1_parkour::plant::{Plant, State, CONTROL_HZ, PHYSICS_STEPS};
+use crate::tumble;
+use g1_parkour::plant::{Plant, State, CONTROL_HZ, G1, PHYSICS_STEPS};
 use g1_parkour::vault::{add_contact_shapes, GUARDS};
 use g1_parkour::walk::{FEET, SOLE_MIDDLE};
 use rne_ecs::Entity;
 use rne_math::{Mat3, Quat, Vec3};
 use rne_physics::{FixedJointDesc, RigidBody};
 use rne_wbc::{WholeBodyConfig, WholeBodyController};
-use std::path::PathBuf;
-use std::sync::atomic::{AtomicU32, Ordering};
 
 const NAME: &str = "board";
 /// From the board's base to the soles: board and bindings.
-pub(crate) const THICK_M: f64 = 0.04;
+pub const THICK_M: f64 = 0.04;
 /// From the middle of the board to each foot; the left one is in front.
-pub(crate) const STANCE_M: f64 = 0.22;
+pub const STANCE_M: f64 = 0.22;
 /// Center of mass over the base.
-pub(crate) const TALL_M: f64 = 0.62;
+pub const TALL_M: f64 = 0.62;
 /// Half of the air's density times the area that the robot shows it.
 const DRAG_NS2_M2: f64 = 0.25;
 
+/// Constraint iterations of the physics. With two it also gets down the course,
+/// in half the computing time.
+pub const SOLVER_ITERATIONS: usize = 4;
+
+/// Who says where it goes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Guide {
+    /// Itself: turns to and fro at the start of the course, then straight on,
+    /// and a flip wherever one can be made.
+    Course,
+    /// A player: how far across the slope to head, from -1 to 1 with 1 to the
+    /// toes' side at the start, and whether to flip over the next jump that is
+    /// high enough.
+    Player {
+        /// Share of the steepest heading.
+        steer: f64,
+        /// Decided at the latest as the swing for it begins.
+        flip: bool,
+    },
+}
+
 /// Frame of a robot's link that is z-up and looks to `ahead`.
-pub(crate) fn facing(ahead: Vec3, up: Vec3) -> Quat {
+pub fn facing(ahead: Vec3, up: Vec3) -> Quat {
     let left = up.cross(ahead).normalize();
     let ahead = left.cross(up);
     Quat::from_mat3(&Mat3::from_cols(ahead, left, up))
@@ -32,54 +52,48 @@ pub(crate) fn facing(ahead: Vec3, up: Vec3) -> Quat {
 
 /// The robot with its feet on the board, and what it has in mind.
 #[allow(missing_debug_implementations)] // It holds a whole simulation.
-pub(crate) struct Rider {
-    pub(crate) plant: Plant,
+pub struct Rider {
+    pub plant: Plant,
     board: Entity,
-    pub(crate) controller: WholeBodyController,
-    pub(crate) flier: WholeBodyController,
+    pub controller: WholeBodyController,
+    pub flier: WholeBodyController,
     /// Joint angles that it stands with.
-    pub(crate) stand: Vec<f64>,
+    pub stand: Vec<f64>,
+    /// Who says where it goes.
+    pub guide: Guide,
+    /// It has fallen: nobody holds the balance any more.
+    pub down: bool,
     /// The side of the turn that it is in, how many it has ended, and how much
     /// of the tightest turn it makes.
-    pub(crate) aim: f64,
-    pub(crate) turned: usize,
-    pub(crate) share: f64,
+    pub aim: f64,
+    pub turned: usize,
+    pub share: f64,
     /// Control steps since the snow last touched the board.
     air: u64,
     /// Whether the next jump is a flip, how far around the board is, and how
     /// high the center of mass is over the soles in it.
-    pub(crate) flips: bool,
-    pub(crate) spun: f64,
-    pub(crate) tall: f64,
+    pub flips: bool,
+    pub spun: f64,
+    pub tall: f64,
     /// Where the board pointed as the trunk last followed it.
-    pub(crate) looks: Vec3,
+    pub looks: Vec3,
     /// Largest share of its limit that a motor gave.
-    pub(crate) torque_share: f64,
+    pub torque_share: f64,
 }
 
 /// The scene with the robot and the board, not yet put together.
-fn scene() -> (Plant, Entity) {
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let robot = root.join("assets/robots/unitree_g1_fused.rne.robot.toml");
-    let dir = root.join("target/g1-snowboard-scenes");
-    std::fs::create_dir_all(&dir).expect("a place for the scene");
-    static SCENES: AtomicU32 = AtomicU32::new(0);
-    let number = SCENES.fetch_add(1, Ordering::Relaxed);
-    let file = dir.join(format!("{}-{number}.rne.scene.toml", std::process::id()));
+fn scene(solver_iterations: usize) -> (Plant, Entity) {
     let shape = format!(
         "{{ shape = \"box\", size_m = [{}, 0.012, {WIDTH_M}]",
         snow::LENGTH_M + 0.3
     );
     let text = format!(
-            "[world]\ngravity_m_s2 = [0.0, -9.81, 0.0]\nseed = 177\n\n[ground]\nenabled = false\n\n[[robots]]\npath = \"{}\"\n\n\
+            "[world]\ngravity_m_s2 = [0.0, -9.81, 0.0]\nseed = 177\n\n[ground]\nenabled = false\n\n[[robots]]\npath = \"{G1}\"\n\n\
              [[objects]]\nname = \"{NAME}\"\ntranslation_m = [0.0, 0.0, 0.0]\nbody_type = \"dynamic\"\nmass_kg = {}\n\
              visual = {shape}, color_rgba = [0.1, 0.8, 0.7, 1.0] }}\ncollision = {shape} }}\nfriction = 0.1\n",
-            robot.display(),
             snow::MASS_KG
         );
-    std::fs::write(&file, text).expect("write the scene");
-    let mut plant = Plant::load_at(&file, CONTROL_HZ * PHYSICS_STEPS as f64);
-    std::fs::remove_file(&file).expect("remove the scene");
+    let mut plant = Plant::from_text(&text, CONTROL_HZ * PHYSICS_STEPS as f64, solver_iterations);
     add_contact_shapes(&mut plant, &GUARDS);
     let world = plant.sim.world_mut();
     let mut names = world.query::<(Entity, &rne_ecs::Name)>();
@@ -171,8 +185,8 @@ fn mount(plant: &mut Plant, board: Entity, course: &Course) -> Vec<f64> {
 }
 
 impl Rider {
-    pub(crate) fn new(course: &Course) -> Self {
-        let (mut plant, board) = scene();
+    pub fn new(course: &Course, solver_iterations: usize) -> Self {
+        let (mut plant, board) = scene(solver_iterations);
         let stand = mount(&mut plant, board, course);
         let config = WholeBodyConfig {
             posture_weight: 1.0,
@@ -197,6 +211,8 @@ impl Rider {
             plant,
             board,
             stand,
+            guide: Guide::Course,
+            down: false,
             aim: 0.0,
             turned: 0,
             share: 0.0,
@@ -209,7 +225,7 @@ impl Rider {
         }
     }
 
-    pub(crate) fn board(&self) -> Board {
+    pub fn board(&self) -> Board {
         let body = self
             .plant
             .sim
@@ -227,7 +243,7 @@ impl Rider {
 
     /// Angular momentum of robot and board about their common middle along an
     /// axis, and inertia.
-    pub(crate) fn whirl(&self, state: &State, board: &Board, axis: Vec3) -> (f64, f64) {
+    pub fn whirl(&self, state: &State, board: &Board, axis: Vec3) -> (f64, f64) {
         let body = &self.plant.bodies[0];
         let mut parts = Vec::new();
         for (link, motion) in state.motions.iter().enumerate() {
@@ -279,21 +295,49 @@ impl Rider {
         })
     }
 
+    /// Whether it lies in the snow, or is no longer over the board.
+    pub fn fallen(&self, state: &State, board: &Board, course: &Course) -> bool {
+        let apart = (state.com - board.at).length();
+        let over = (board.turned * Vec3::Y).y < 0.0;
+        self.down
+            || state.com.y < course.height(state.com.x) + 0.3
+            || !apart.is_finite()
+            || apart > 1.2
+            || over && board.at.y < course.height(board.at.x) + 0.1
+    }
+
+    /// Whether the snow has held the board within the last hundredth of a
+    /// second.
+    pub fn on_snow(&self) -> bool {
+        self.air <= 5
+    }
+
     /// Rides on for one control step, pushed aside with so much force. Gives
     /// what it was like at the start of it.
-    pub(crate) fn step(&mut self, course: &Course, pushed_n: f64) -> State {
+    pub fn step(&mut self, course: &Course, pushed_n: f64) -> State {
         let state = self.plant.state(0);
+        let torque = self.torques(&state, course);
+        self.go_on(&state, course, torque, pushed_n);
+        state
+    }
+
+    /// What its motors are to do in the next control step.
+    pub fn torques(&mut self, state: &State, course: &Course) -> Vec<f64> {
         let board = self.board();
-        if snow::hold(&board, course).load > 0.0 {
-            self.air = 0;
+        let held = if self.down {
+            None
+        } else if self.air > 5 || course.past_lip(board.at.x, 0.7) {
+            self.fly(state, &board, course)
         } else {
-            self.air += 1;
-        }
-        let torque = if self.air > 5 || course.past_lip(board.at.x, 0.7) {
-            self.fly(&state, &board, course)
-        } else {
-            self.ride(&state, &board, course)
+            self.ride(state, &board, course)
         };
+        // Where no torques are left that would do, it is a fall.
+        self.down |= held.is_none();
+        held.unwrap_or_else(|| tumble::slack(&self.plant, state, &self.stand))
+    }
+
+    /// One control step with these torques.
+    pub fn go_on(&mut self, state: &State, course: &Course, torque: Vec<f64>, pushed_n: f64) {
         for (torque, limit) in torque.iter().zip(&self.plant.bodies[0].torque_limit_nm) {
             self.torque_share = self.torque_share.max(torque.abs() / limit);
         }
@@ -305,8 +349,15 @@ impl Rider {
             let sim = &mut self.plant.sim;
             assert!(sim.apply_named_link_wrench(NAME, board.at, hold.force, hold.moment));
             assert!(sim.apply_named_link_wrench("torso_link", state.com, air, Vec3::ZERO));
+            if self.down {
+                tumble::lie(&mut self.plant, course);
+            }
             self.plant.step_parts(&torque, 1);
         }
-        state
+        if snow::hold(&self.board(), course).load > 0.0 {
+            self.air = 0;
+        } else {
+            self.air += 1;
+        }
     }
 }

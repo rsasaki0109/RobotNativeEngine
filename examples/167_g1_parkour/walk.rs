@@ -253,6 +253,9 @@ pub struct Walker {
     pub torso: usize,
     /// Tasks beside walking, such as reaching with a hand.
     pub extra: Vec<FrameTask>,
+    /// Joints led along a motion of their own, such as an arm that swings:
+    /// which, and the angle, rate and acceleration now.
+    pub led: Vec<(usize, [f64; 3])>,
     /// Walks for ground with edges and steps: the heel of a swinging foot
     /// rises, since an ankle cannot hold the sole level high up behind the
     /// body, the center of mass goes up and down smoothly, and the trunk may
@@ -286,6 +289,7 @@ impl Walker {
             feet: FEET.map(|name| body.link_index(name)),
             torso: body.link_index("torso_link"),
             extra: Vec::new(),
+            led: Vec::new(),
             over_edges: false,
             down: None,
             steadies_s_inv: 0.0,
@@ -421,10 +425,17 @@ impl Walker {
             let dof = body.joint(&format!("{name}_shoulder_pitch_link"));
             angles[dof] -= 1.2 * lead;
         }
+        let mut rates = vec![0.0; angles.len()];
+        let mut gains = vec![0.0; angles.len()];
+        for (dof, [angle, rate, gain]) in &self.led {
+            angles[*dof] = *angle;
+            rates[*dof] = *rate;
+            gains[*dof] = *gain;
+        }
         let posture = PostureTask {
             desired_joint_positions: angles,
-            desired_joint_velocities: None,
-            desired_joint_accelerations: None,
+            desired_joint_velocities: Some(rates),
+            desired_joint_accelerations: Some(gains),
             position_gain_s_inv2: 60.0,
             velocity_gain_s_inv: 15.0,
         };

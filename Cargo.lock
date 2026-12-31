@@ -1653,6 +1653,7 @@ version = "0.4.4"
 dependencies = [
  "png",
  "rne_ai",
+ "rne_assets",
  "rne_core",
  "rne_dynamics",
  "rne_ecs",
@@ -2547,6 +2548,27 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+]
+
+[[package]]
+name = "humanoid_party"
+version = "0.4.4"
+dependencies = [
+ "g1_parkour",
+ "g1_sees_and_jumps",
+ "g1_snowboard",
+ "g1_stepping_stones",
+ "rne_ai",
+ "rne_core",
+ "rne_ecs",
+ "rne_math",
+ "rne_physics",
+ "rne_render",
+ "rne_robot",
+ "rne_wbc",
+ "rne_world",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

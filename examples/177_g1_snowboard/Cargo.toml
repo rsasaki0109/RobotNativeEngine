@@ -9,14 +9,22 @@ publish = false
 [lints]
 workspace = true
 
+[lib]
+path = "lib.rs"
+
+[features]
+default = ["film"]
+# Drawing the run. The rider alone builds for the browser.
+film = ["g1_parkour/film", "dep:rne_render", "dep:rne_render_wgpu"]
+
 [dependencies]
-g1_parkour = { path = "../167_g1_parkour", version = "0.4.4" }
+g1_parkour = { path = "../167_g1_parkour", version = "0.4.4", default-features = false }
 rne_dynamics = { workspace = true }
 rne_ecs = { workspace = true }
 rne_math = { workspace = true }
 rne_physics = { workspace = true }
-rne_render = { workspace = true }
-rne_render_wgpu = { workspace = true, features = ["viewer"] }
+rne_render = { workspace = true, optional = true }
+rne_render_wgpu = { workspace = true, features = ["viewer"], optional = true }
 rne_robot = { workspace = true }
 rne_wbc = { workspace = true }
 rne_world = { workspace = true }
@@ -25,3 +33,4 @@ rne_world = { workspace = true }
 name = "177_g1_snowboard"
 path = "main.rs"
 test = true
+required-features = ["film"]

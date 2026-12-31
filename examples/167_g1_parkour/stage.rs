@@ -146,10 +146,15 @@ impl Recorder {
         scene
             .items
             .retain(|item| matches!(item.shape, VisualShape::Mesh { .. }));
+        // A scene from memory names the robot's meshes only by their place in
+        // its description.
+        let described =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/robots/g1_description");
         let roots: Vec<&Path> = plant
             .sim
             .mesh_package_roots()
             .iter()
+            .chain([&described])
             .map(PathBuf::as_path)
             .collect();
         self.meshes
@@ -500,7 +505,8 @@ impl Finish {
         self.emissive = emissive;
         self
     }
-    fn light(colour: [f32; 3], strength: f32) -> Self {
+    /// Dull, and shining by itself.
+    pub fn light(colour: [f32; 3], strength: f32) -> Self {
         Self::matte(colour).glowing(colour.map(|c| c * strength))
     }
     fn material(self) -> PbrMaterial {
