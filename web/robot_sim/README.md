@@ -407,13 +407,13 @@ tidied, crushed, bumps into furniture):
 | take-sponge | 5/5 · 20.2 s · 1.6 m · – · 0 · 0 | 5/5 · 23.9 s · 1.5 m · – · 0 · 0 |
 | take-ball | 5/5 · 25.0 s · 1.4 m · – · 0 · 0 | 5/5 · 23.3 s · 1.2 m · – · 0 · 0 |
 | take-banana | 5/5 · 28.3 s · 1.9 m · – · 0 · 0 | 5/5 · 37.9 s · 2.3 m · – · 0 · 0 |
-| take-snack-box | 2/5 · 22.9 s · 0.8 m · – · 0 · 0 | 5/5 · 36.8 s · 1.5 m · – · 0 · 0 |
+| take-snack-box | 2/5 · 22.9 s · 0.8 m · – · 0 · 0 | 5/5 · 26.3 s · 1.2 m · – · 0 · 0 |
 | take-bottle | 0/5 · – · – · – · 0 · 0 | 5/5 · 58.5 s · 11.6 m · – · 0 · 0 |
 | take-cup | 4/5 · 76.5 s · 16.7 m · – · 0 · 0 | 5/5 · 69.9 s · 15.9 m · – · 0 · 0 |
 | tidy-five | 5/5 · 220.2 s · 28.2 m · 25/25 · 0 · 0 | 5/5 · 261.3 s · 31.1 m · 25/25 · 0 · 0 |
 | tidy-all | 0/5 · – · – · 31/40 · 0 · 14 | 5/5 · 539.0 s · 85.5 m · 40/40 · 0 · 0 |
-| office-tidy | 0/5 · – · – · 15/20 · 0 · 0 | 5/5 · 424.9 s · 102.6 m · 20/20 · 0 · 0 |
-| **All** | 35/55 · 58.5 s · 7.3 m · 71/85 · 0 · 14 | 55/55 · 138.9 s · 23.5 m · 85/85 · 0 · 0 |
+| office-tidy | 0/5 · – · – · 15/20 · 0 · 0 | 5/5 · 425.5 s · 102.9 m · 20/20 · 0 · 0 |
+| **All** | 35/55 · 58.5 s · 7.3 m · 71/85 · 0 · 14 | 55/55 · 138.0 s · 23.5 m · 85/85 · 0 · 0 |
 
 RNE's succeeds in all 55 runs; none of the things is crushed. How long it takes to find a
 single thing is partly luck: the cup took between 63 s and 76 s. The example takes things from above only, and never took

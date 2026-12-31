@@ -1086,6 +1086,36 @@ fn it_finds_a_cup_that_it_long_saw_before_a_wall_of_the_same_colour() {
 }
 
 #[test]
+fn it_goes_to_the_narrow_side_of_a_box_at_once() {
+    // Before it sets off, the hand camera sees which way the box points. Where it can stand before a
+    // narrow side it goes there; before it used what it saw, it had to go on from the first place, or
+    // push the box round, in 18 of these 24 runs.
+    let again = |seed: u64| {
+        let mut sim = household(seed, [8.0, 2.8, 0.0]);
+        let item = sim.perception.index("snack box").unwrap();
+        sim.start_job(Job::Pick { item });
+        while sim.held_item().is_none() {
+            assert!(sim.time_s() < 90.0, "seed {seed}: not taken");
+            let manip = sim.manip.as_ref().unwrap();
+            if manip.attempts > 0 {
+                println!("seed {seed}: {}", manip.why);
+                return true;
+            }
+            settle(&mut sim, 0.1);
+        }
+        false
+    };
+    let again: usize = std::thread::scope(|scope| {
+        let runs = [0, 1, 2, 3].map(|k| {
+            let seeds = (57..=80).filter(move |seed| seed % 4 == k);
+            scope.spawn(move || seeds.filter(|&seed| again(seed)).count())
+        });
+        runs.map(|run| run.join().unwrap()).iter().sum()
+    });
+    assert!(again <= 12, "{again} of 24 had to go on");
+}
+
+#[test]
 fn it_does_not_push_a_box_over_high_up() {
     // The box's narrow sides are out of reach, and the map has the desk 2.5 cm too high around it, so
     // that the arm only has room to push it round 6.5 cm above the desk. A push may go wrong; pushed
