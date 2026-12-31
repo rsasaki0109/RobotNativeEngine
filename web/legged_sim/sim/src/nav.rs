@@ -206,8 +206,14 @@ const FITS: f64 = 0.8;
 const TIPS_COS: f64 = 0.92;
 /// Once it stands again it maps the ground anew this near, in metres.
 const ANEW_M: f64 = 1.5;
-/// Points of the ground that tell how high it stands then.
+/// How high it stands then the map tells this far around it, up to so much higher or lower than it seemed,
+/// all in metres: at the height at which it fits in most cells, to so much, and in no fewer than so many.
+const LIFT_RANGE_M: f64 = 3.0;
+const MOST_LIFT_M: f64 = 0.5;
+const LIFT_FITS_M: f64 = 0.02;
 const LEAST_GROUND: usize = 50;
+/// The ground under its body, around its middle, in metres.
+const UNDER_M: f64 = 0.25;
 
 /// The floor around a table is seen this far around a place on it, in metres.
 const TABLE_M: f64 = 1.0;
@@ -265,6 +271,42 @@ impl Stand {
         let at = self.body(self.behind_m);
         [at.x_m, at.y_m]
     }
+}
+
+/// How much higher than the points the map is in most cells, near `about_m`: `off_m` has the cell of every point
+/// and how much higher the map is there. The faces of walls and steps, and what is no longer where it was, are
+/// off by all sorts of heights, but the floors, the treads and a ramp by one.
+fn most_agree_on(off_m: &[(usize, f64)], about_m: f64) -> Option<f64> {
+    const PARTS: f64 = 100.0;
+    // Every cell has one vote for each centimetre.
+    let mut votes: Vec<(i32, usize)> = off_m
+        .iter()
+        .filter(|(_, off_m)| (off_m - about_m).abs() < MOST_LIFT_M)
+        .map(|(cell, off_m)| ((off_m * PARTS).round() as i32, *cell))
+        .collect();
+    votes.sort_unstable();
+    votes.dedup();
+    let within = (LIFT_FITS_M * PARTS) as i32;
+    let count = |part: i32| {
+        let from = votes.partition_point(|vote| vote.0 < part - within);
+        votes.partition_point(|vote| vote.0 <= part + within) - from
+    };
+    let parts = votes.first()?.0..=votes.last()?.0;
+    let (most, part) = parts.map(|part| (count(part), part)).max()?;
+    // Else it is only where most of what is no floor happens to be.
+    let beside = count(part - 2 * within - 1).max(count(part + 2 * within + 1));
+    if most < LEAST_GROUND || most < 2 * beside {
+        return None;
+    }
+    let middle_m = f64::from(part) / PARTS;
+    let (mut sum, mut n) = (0.0, 0);
+    for (_, off_m) in off_m {
+        if (off_m - middle_m).abs() <= LIFT_FITS_M {
+            sum += off_m;
+            n += 1;
+        }
+    }
+    (n > 0).then(|| sum / f64::from(n))
 }
 
 /// Whether a robot that takes itself to be at `here`, and may have slid `slid_off_m` off, is at the
@@ -581,26 +623,33 @@ impl Nav {
         // The matcher goes on from its last frame by the odometry.
         self.placed = best.pose.compose(odometry.inverse()).compose(last);
         let to_map = self.map_from_odometry();
-        let feet_m = self.odometry.position_m.z - STANDING_M;
-        // Only where it is flat: a little off, they would be laid on the walls.
+        // Not walls: a point anywhere on them says something else.
         let steps = self.steps();
-        let mut off_m: Vec<f64> = self
+        let off_m: Vec<(usize, f64)> = self
             .gathered
             .iter()
             .filter_map(|point| {
                 let at = to_map.transform_point(Vec3::new(point.x, point.y, 0.0));
-                let near = (at.x - best.pose.x_m).hypot(at.y - best.pose.y_m) < 2.0;
+                let near = (at.x - best.pose.x_m).hypot(at.y - best.pose.y_m) < LIFT_RANGE_M;
                 let index = index(at).filter(|_| near)?;
                 let cell = self.cells[index];
-                let is_ground = (point.z - feet_m).abs() < NEW_M
-                    && cell.count >= 5
-                    && f64::from(steps[index]) < ROUGH_STEP_M;
-                is_ground.then(|| f64::from(cell.height_m) - point.z)
+                let is_ground = cell.count >= 5 && f64::from(steps[index]) <= MAX_STEP_M;
+                is_ground.then(|| (index, f64::from(cell.height_m) - point.z))
             })
             .collect();
-        if off_m.len() >= LEAST_GROUND {
-            off_m.sort_unstable_by(f64::total_cmp);
-            self.lift_m = off_m[off_m.len() / 2];
+        // Where it sees no floor that it knows, it stands on what was mapped there before.
+        let on_floor = || {
+            let feet_m = self.odometry.position_m.z - STANDING_M;
+            let mut floor_m = Vec::new();
+            self.for_cells([best.pose.x_m, best.pose.y_m], UNDER_M, |height_m| {
+                floor_m.push(height_m);
+            });
+            floor_m.sort_unstable_by(f64::total_cmp);
+            let middle_m = floor_m.get(floor_m.len() / 2)?;
+            Some(middle_m - feet_m).filter(|lift_m| (lift_m - self.lift_m).abs() < MOST_LIFT_M)
+        };
+        if let Some(lift_m) = most_agree_on(&off_m, self.lift_m).or_else(on_floor) {
+            self.lift_m = lift_m;
         }
         self.gathered.clear();
         // What it mapped here while it slid is not where it seemed.
@@ -1147,7 +1196,12 @@ impl Nav {
                 of.push(i);
             }
         }
-        let moves = self.movers.see(&upright, self.time_s, FRAME_S);
+        let path = self.path.as_ref();
+        let in_way = |at: Vec3| {
+            path.and_then(|path| path.point_at_distance(path.closest_point(at)?.arc_length_m))
+                .is_some_and(|on| (Vec3::new(on.x, on.y, 0.0) - at).length() < MOVER_ROOM_M)
+        };
+        let moves = self.movers.see(&upright, in_way, self.time_s, FRAME_S);
         let mut moving = Vec::new();
         let mut keep = vec![true; points.len()];
         for (((at, _), i), moves) in upright.into_iter().zip(of).zip(moves) {
@@ -2012,6 +2066,23 @@ fn solve(a: [[f64; 3]; 3], b: [f64; 3]) -> Option<[f64; 3]> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_floor_tells_how_high_it_stands_and_walls_do_not() {
+        // Points anywhere on walls say anything, evenly, and more of them something else than the floor.
+        let walls = (0..3000).map(|i| (i % 300, f64::from(i as u32 * 7 % 1000) * 0.001 - 0.7));
+        let walls: Vec<_> = walls.collect();
+        assert_eq!(most_agree_on(&walls, 0.0), None);
+        let floor = |cells: usize| (300..300 + cells).map(|i| (i, 0.21 + (i % 3) as f64 * 0.01));
+        let seen: Vec<_> = walls.iter().copied().chain(floor(200)).collect();
+        let lift_m = most_agree_on(&seen, 0.0).unwrap();
+        assert!((lift_m - 0.22).abs() < 0.01, "{lift_m}");
+        // Neither a few cells of it do, however many points are in them, nor one far too high.
+        let few: Vec<_> = (0..500).map(|i| (i % 10, 0.1)).collect();
+        assert_eq!(most_agree_on(&few, 0.0), None);
+        assert_eq!(most_agree_on(&floor(200).collect::<Vec<_>>(), -0.4), None);
+        assert_eq!(most_agree_on(&[], 0.0), None);
+    }
 
     #[test]
     fn a_corner_of_the_ground_tells_only_what_the_imu_allows() {
