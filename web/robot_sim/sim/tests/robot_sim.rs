@@ -1116,6 +1116,89 @@ fn it_goes_to_the_narrow_side_of_a_box_at_once() {
 }
 
 #[test]
+fn it_pushes_a_box_round_rather_than_going_round_it() {
+    // One push turns the box far enough to take it from there. When it went round the desk first, and
+    // pushed no further than 5 cm, only 3 of the 12 runs took less than 38 s.
+    let took_s = |seed: u64| {
+        let mut sim = household(seed, [8.1, 3.3, 0.2]);
+        let item = sim.perception.index("snack box").unwrap();
+        let body = &mut sim.physics.bodies[sim.world.items[item].body];
+        let at = vector![9.03, 3.45, body.translation().z];
+        let turned = Isometry::rotation(Vector::z() * 155_f32.to_radians());
+        body.set_position(Isometry::from(at) * turned, true);
+        settle(&mut sim, 1.0);
+        sim.start_job(Job::Pick { item });
+        while sim.held_item().is_none() && sim.time_s() < 100.0 {
+            settle(&mut sim, 0.1);
+        }
+        sim.time_s()
+    };
+    let took_s: Vec<f64> = std::thread::scope(|scope| {
+        let runs = [0, 1, 2, 3].map(|k| {
+            let seeds = (1..=12).filter(move |seed| seed % 4 == k);
+            scope.spawn(move || seeds.map(took_s).collect::<Vec<_>>())
+        });
+        runs.into_iter()
+            .flat_map(|run| run.join().unwrap())
+            .collect()
+    });
+    println!("taken after {took_s:.0?} s");
+    let soon = took_s.iter().filter(|&&s| s < 38.0).count();
+    assert!(soon >= 9, "{soon} of 12: {took_s:.0?}");
+}
+
+#[test]
+fn it_does_not_set_off_for_where_it_cannot_pull_in() {
+    // At the narrow margin, places counted that the base then stopped short of: it did so in 11 of
+    // these 16 runs.
+    const RUNS: [(u64, [f64; 3]); 16] = {
+        let (a, b) = ([8.0, 2.8, 0.0], [6.4, 3.0, 0.0]);
+        let (c, d) = ([9.3, 2.5, 1.57], [8.1, 3.3, 0.2]);
+        [
+            (9, a),
+            (11, d),
+            (17, b),
+            (21, a),
+            (21, d),
+            (24, b),
+            (24, c),
+            (24, d),
+            (26, b),
+            (26, d),
+            (27, b),
+            (27, d),
+            (31, a),
+            (55, a),
+            (60, b),
+            (60, c),
+        ]
+    };
+    let short = |(seed, start): (u64, [f64; 3])| {
+        let mut sim = household(seed, start);
+        let item = sim.perception.index("snack box").unwrap();
+        sim.start_job(Job::Pick { item });
+        let mut short = false;
+        while sim.held_item().is_none() {
+            assert!(sim.time_s() < 200.0, "seed {seed}: not taken");
+            settle(&mut sim, 0.1);
+            short |= sim.manip.as_ref().unwrap().why.contains("close enough");
+        }
+        if short {
+            println!("seed {seed} from {start:?}: stopped short");
+        }
+        short
+    };
+    let short: usize = std::thread::scope(|scope| {
+        let runs = [0, 1, 2, 3].map(|k| {
+            let runs = RUNS.into_iter().skip(k).step_by(4);
+            scope.spawn(move || runs.filter(|&run| short(run)).count())
+        });
+        runs.map(|run| run.join().unwrap()).iter().sum()
+    });
+    assert!(short <= 3, "{short} of 16 stopped short");
+}
+
+#[test]
 fn it_does_not_push_a_box_over_high_up() {
     // The box's narrow sides are out of reach, and the map has the desk 2.5 cm too high around it, so
     // that the arm only has room to push it round 6.5 cm above the desk. A push may go wrong; pushed
