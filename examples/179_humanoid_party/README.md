@@ -59,7 +59,7 @@ Layouts 0 to 11:
 | `bar` | 12 of 12 | 100.0 |
 | `archery` | 12 of 12 | 45.7 |
 | `bowling` | 12 of 12 | 38.2 |
-| `snowboard` | 12 of 12 | 138.2 |
+| `snowboard` | 12 of 12 | 130.8 |
 | `race` | 11 of 12 | 139.5 |
 | `stones` | 7 of 12 | 56.3 |
 

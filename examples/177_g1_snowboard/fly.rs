@@ -31,18 +31,23 @@ const STRAIGHT: Manner = Manner {
     weight: 200.0,
 };
 const FLIP: Manner = Manner {
-    opens_s: 0.2,
-    behind_m: 0.1,
-    gain: 250.0,
+    opens_s: 0.164,
+    behind_m: 0.061,
+    gain: 366.0,
     weight: 1000.0,
 };
 /// Height of the center of mass over the soles in a flip: tucked and
 /// stretched.
-const TUCK_M: (f64, f64) = (0.42, 0.66);
+const TUCK_M: (f64, f64) = (0.4, 0.66);
 /// How high the center of mass is over the snow when it lands.
 const LANDS_M: f64 = 0.6;
 /// What the landing itself still turns it.
-const SHORT_RAD: f64 = 0.4;
+const SHORT_RAD: f64 = 0.314;
+/// How far forward the trunk bends when it is tucked all the way: with the
+/// knees at the chest it cannot sit up straight.
+const BENDS: f64 = 0.132;
+/// How stiffly the trunk is held, and what that counts for.
+const TRUNK: (f64, f64) = (144.0, 44.4);
 
 /// Where the board comes down, how fast, and when. The center of mass tells,
 /// since the board itself goes around it.
@@ -128,17 +133,24 @@ impl Rider {
         let mut around = up * whirls.dot(up);
         if self.flips {
             let now = motion.world_transform.rotation * Vec3::Z;
+            let tucks = if opens { 0.0 } else { (0.62 - self.tall) / 0.2 };
+            let bends = BENDS * tucks.clamp(0.0, 1.0);
             up = (now - hold.aside * now.dot(hold.aside)).normalize();
+            up = (up + hold.aside * bends).normalize();
             around += hold.aside * whirls.dot(hold.aside);
         }
+        // It faces the side that the feet point to: the waist alone would let it
+        // twist around.
+        let toes = board.turned * Vec3::Z;
+        let faces = (toes - up * toes.dot(up)).normalize();
         frames.push(hold_rotation(
             body,
             torso,
             motion,
-            facing(front, up),
+            facing(faces, up),
             around,
-            60.0,
-            50.0,
+            TRUNK.0,
+            TRUNK.1,
         ));
         // It comes down looking to where it looks now, and in no turn.
         let looks = hold.normal.cross(front);

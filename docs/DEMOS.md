@@ -408,7 +408,9 @@ and motion from the simulator without noise.
 *A G1 with its feet fixed to a snowboard rides 328 m in 36 s: three curves, a
 straight jump of 5 m, and a back flip of 13 m and 1.5 s, at up to 17 m/s. The board
 cannot be pushed sideways: it is tilted, and then runs in a circle that the robot
-leans into. For the flip it bends forward and swings back before the edge, more or
+leans into. Along itself nothing holds the light board: it gives way to the body, so
+the two are steered as one, with the trunk upright and the weight a little before the
+middle. For the flip it bends forward and swings back before the edge, more or
 less hard so that it leaves with the planned angular momentum. In the air it tucks
 just as much as it needs to come around in time, and it stretches its legs for the
 landing. In the hardest one its center of mass loses speed at 6 times gravity.*
@@ -422,7 +424,8 @@ landing. In the hardest one its center of mass loses speed at 6 times gravity.*
 *The GIF shows seconds 16 to 33 of the run without a push. Nothing was learned; the
 motions are computed at every step, and only weight, snow, the drag of the air and
 the robot's motors move it. The slope and the gains were tuned until that run went
-well, and then on other pushes than those in the table (`--sweep`). The run that
+well, and then on runs of the game in example 179, not on those in the table
+(`--sweep`). The run that
 fell in the landing had lost most of its turning at the edge. The snow is a
 simple model: it gives way like a stiff spring that swallows most of the shock,
 lets the board glide along its edges, and holds it across them as hard as it is

@@ -86,7 +86,7 @@ pub fn layout(seed: u64) -> Box<dyn Rules> {
         .map(|k| {
             let gate = gates[k % GATES];
             let aside = if gate.1 > 0.0 { -1.0 } else { 1.0 };
-            let away = dice.uniform_f64(4.5, 6.0);
+            let away = dice.uniform_f64(5.0, 6.5);
             (gate.0 + dice.uniform_f64(-3.0, 3.0), gate.1 + aside * away)
         })
         .collect();

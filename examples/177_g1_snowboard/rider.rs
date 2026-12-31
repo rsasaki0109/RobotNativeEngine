@@ -15,8 +15,9 @@ use rne_wbc::{WholeBodyConfig, WholeBodyController};
 const NAME: &str = "board";
 /// From the board's base to the soles: board and bindings.
 pub const THICK_M: f64 = 0.04;
-/// From the middle of the board to each foot; the left one is in front.
-pub const STANCE_M: f64 = 0.22;
+/// From the middle of the board to each foot; the left one is in front. Wider,
+/// the ankles, which roll by 15 degrees only, have nothing left to balance with.
+pub const STANCE_M: f64 = 0.165;
 /// Center of mass over the base.
 pub const TALL_M: f64 = 0.62;
 /// Half of the air's density times the area that the robot shows it.
@@ -84,6 +85,8 @@ pub struct Rider {
     /// Control steps in a row without torques that would do, and the last that
     /// did.
     lost: u64,
+    /// How the snow slows the board down along itself, smoothed.
+    pub(crate) feels: f64,
     /// How many steps have passed.
     ticks: u64,
     last: Vec<f64>,
@@ -238,6 +241,7 @@ impl Rider {
             turned: 0,
             share: 0.0,
             lost: 0,
+            feels: 0.0,
             ticks: 0,
             last: Vec::new(),
             air: 0,

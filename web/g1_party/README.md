@@ -23,7 +23,7 @@ the flip. Without the flip the skill cannot land that jump. **Bar**: press to ju
 | `app.js`, `index.html` | Draws with three.js; controls, score, sound, English and Japanese |
 | `rules.js` | Unpacking, ranks and the moment for the flip, tested by `node --test web/g1_party/g1_party.test.mjs` |
 
-In node, on one 2.1 GHz server core, a second of the snowboard run takes about 0.6 s to
+In node, on one 2.1 GHz server core, a second of the snowboard run takes about 0.4 s to
 compute, and a second of the bar or the race 0.9 to 1.0 s. On a device that is slower
 than that, a match runs in slow motion, and the page says so. After a flip the landing
 sometimes fails, whatever the player does.

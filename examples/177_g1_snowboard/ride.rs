@@ -11,7 +11,7 @@ use crate::snow::{self, Board, SIDECUT_M, WIDTH_M};
 use g1_parkour::plant::{Body, State};
 use g1_parkour::walk::{hold_rotation, FEET, GRAVITY_M_S2};
 use rne_math::{Mat3, Quat, Vec3};
-use rne_wbc::{ComTask, ContactPoint, MovingSupport, PostureTask, WholeBodyProblem};
+use rne_wbc::{ComTask, ContactPoint, MovingSupport, PostureTask, SupportTask, WholeBodyProblem};
 
 /// Where it turns to and fro, and how far across the slope it then heads.
 const TURNS_M: (f64, f64) = (8.0, 88.0);
@@ -34,19 +34,34 @@ const CATCHES: u64 = 300;
 const CAREFUL_RAD: f64 = 0.08;
 /// The part of the board's width that it stands on for sure.
 const EDGE_SHARE: f64 = 0.8;
+/// What the robot weighs.
+const BODY_KG: f64 = 34.0;
+/// How long the drag of the snow on the board is smoothed.
+const FEELS_S: f64 = 0.03;
+/// What it counts for that the board goes along with the body.
+const FOLLOWS: f64 = 1000.0;
+/// How many times harder than by its weight alone the board is to turn on the
+/// snow, which holds its edge.
+const HOLDS: f64 = 5.0;
+/// What the trunk's attitude counts for: as it rides, and in the swing of a flip.
+const TRUNK: (f64, f64) = (200.0, 182.0);
+/// How stiffly the trunk comes up from a flip, what that counts for, and for so
+/// many control steps after the landing.
+const RISES: (f64, f64, u64) = (115.0, 315.0, 250);
+/// Angular momentum with which it leaves the lip of a straight jump: forward,
+/// so that it comes down along the slope.
+const NODS: f64 = -3.165;
 /// How far the trunk leans forward before a flip and back at its start, from
 /// when on, and the time for the swing.
-const LEANS_RAD: (f64, f64) = (0.7, 0.6);
+const LEANS_RAD: (f64, f64) = (0.595, 0.697);
 const LEAN_FROM_S: f64 = 1.2;
-const SWING_S: f64 = 0.25;
-/// How far the center of mass goes the other way, for each radian.
-const SHIFT_M: f64 = 0.3;
-/// How far behind the board's middle the weight is to be, from the first
-/// landing on: that keeps the board straight at speed.
-const BEHIND_M: f64 = 0.08;
+const SWING_S: f64 = 0.353;
+/// How far before the board's middle the weight is to be, at speed: like a dart
+/// it then follows its nose.
+const BEFORE_M: f64 = 0.065;
 /// The angular momentum to leave the lip with for a flip, and how much less it
 /// is each second before that, in N m s and N m.
-const WHIRL: (f64, f64) = (16.3, 43.0);
+const WHIRL: (f64, f64) = (17.54, 43.0);
 
 /// The directions on the snow, and the board and the body in them.
 struct Stand {
@@ -104,6 +119,8 @@ struct Hold {
     lean: f64,
     /// How fast its turning is to grow.
     turns: f64,
+    /// How the snow slows it.
+    drags: f64,
 }
 
 impl Rider {
@@ -123,7 +140,11 @@ impl Rider {
             tall,
             ..
         } = stand;
-        let hold = self.steer(&stand, board, course);
+        let snow = snow::hold(board, course);
+        let feels = snow.force.dot(ahead) / snow::MASS_KG;
+        self.feels += (feels - self.feels) / (FEELS_S * THINKS_HZ);
+        let mut hold = self.steer(&stand, board, course);
+        hold.drags = self.feels;
         let bends = course.curve(board.at.x) * speed;
         let body = &self.plant.bodies[0];
         // The board and with it the feet.
@@ -163,29 +184,47 @@ impl Rider {
         self.spun = (board.turned * Vec3::X).y.asin();
         self.tall = 0.56;
         let left_s = if self.flips { high_s } else { f64::INFINITY };
-        let (tips, mut tipping, tipped) = tip(left_s);
+        let (mut tips, mut tipping, mut tipped) = tip(left_s);
+        let lip_s = next.map_or(f64::INFINITY, |(_, left_m)| left_m / speed.max(1.0));
+        if !self.flips && lip_s < SWING_S {
+            // Just so much forward that it comes down along the slope.
+            let (has, inertia) = self.whirl(state, board, aside);
+            let t = SWING_S - lip_s;
+            tipped = NODS / inertia / SWING_S;
+            tips = 0.5 * tipped * t * t;
+            tipping = tipped * t + 6.0 * (NODS * t / SWING_S - has) / inertia;
+        }
         if left_s < SWING_S {
             // More or less of a swing, so that it turns as fast as planned.
             let (has, inertia) = self.whirl(state, board, aside);
             tipping += 6.0 * (WHIRL.0 - WHIRL.1 * left_s - has) / inertia;
         }
+        let after = next.is_none();
+        let fresh = after && self.rides < RISES.2;
         for (link, share) in [(0, 0.4), (body.link_index("torso_link"), 1.0)] {
-            let gain: f64 = 150.0;
+            let gain: f64 = if fresh { RISES.0 } else { 150.0 };
             let trunk = Quat::from_axis_angle(aside, tips * share) * trunk;
             let leads = tipping + tipped / (2.0 * gain.sqrt());
             let rate = rate + aside * (share * leads);
-            let weight = if tips == 0.0 { 20.0 } else { 100.0 };
+            let weight = if fresh {
+                RISES.1
+            } else if tips == 0.0 {
+                TRUNK.0
+            } else {
+                TRUNK.1
+            };
             let motion = &state.motions[link];
             frames.push(hold_rotation(body, link, motion, trunk, rate, gain, weight));
         }
-        let ground = Ground::new(&stand, &hold, board, course, state, body);
-        let after = next.is_none();
-        let landed = next.is_none_or(|(lip, _)| lip > 0);
+        let mut ground = Ground::new(&stand, &hold, board, course, state, body);
         let shift = Shift {
-            back_m: SHIFT_M * tips + if landed { BEHIND_M } else { 0.0 },
-            backs: SHIFT_M * tipping,
+            back_m: -BEFORE_M * ((speed - 2.0) / 6.0).clamp(0.0, 1.0),
             gains: if after { (12.0, 4.0) } else { (20.0, 5.0) },
         };
+        // The board is to go as the body does, and to come back under it.
+        let wanted = carries(&stand, &hold, state, board, &shift).dot(ahead);
+        let back = (glide(&stand, board) - wanted) * BODY_KG / snow::MASS_KG;
+        ground.follows = glide(&stand, board) + back - ground.glides;
         let com = ComTask {
             desired_position_m: state.com,
             desired_velocity_m_s: state.com_velocity,
@@ -205,7 +244,11 @@ impl Rider {
         let support = MovingSupport {
             drift_m_s2: &ground.drift,
             mobility: &ground.mobility,
-            task: None,
+            task: Some(SupportTask {
+                per_force: &ground.along,
+                acceleration_m_s2: ahead * ground.follows,
+                weight: FOLLOWS,
+            }),
         };
         let problem = WholeBodyProblem {
             contacts: &ground.contacts,
@@ -287,7 +330,7 @@ impl Rider {
             let most = if self.rides < CATCHES && course.to_lip(board.at.x).is_some() {
                 CAREFUL_RAD
             } else {
-                0.25
+                0.272
             };
             edge += u.signum() * (1.0 / u.abs()).acos().min(most);
         }
@@ -304,6 +347,7 @@ impl Rider {
             edge,
             push: push.clamp(-half * 1.3, half * 1.3),
             lean,
+            drags: 0.0,
             turns: if speed > 1.0 {
                 turns.clamp(-30.0, 30.0)
             } else {
@@ -318,6 +362,11 @@ struct Ground {
     contacts: Vec<ContactPoint>,
     drift: Vec<Vec3>,
     mobility: Vec<Mat3>,
+    /// What a newton at each contact adds to the board's glide, how it glides
+    /// without any, and what the forces are to add.
+    along: Vec<Mat3>,
+    glides: f64,
+    follows: f64,
 }
 
 impl Ground {
@@ -336,7 +385,8 @@ impl Ground {
             speed,
             ..
         } = *stand;
-        let glide = glide(stand, board);
+        // What the snow does to the light board.
+        let glide = stand.gravity.dot(ahead) + hold.drags;
         let bend = aside * (speed * board.spin.dot(normal))
             + normal * (course.curve(board.at.x) * board.velocity.length_squared());
         let grip = 0.3 + stand.tilt.abs().tan();
@@ -362,7 +412,7 @@ impl Ground {
         // the snow holds the rest.
         let light = Mat3::from_cols(ahead * ahead.x, ahead * ahead.y, ahead * ahead.z)
             * (-1.0 / snow::MASS_KG);
-        let inertia = snow::MASS_KG / 12.0 * (snow::LENGTH_M.powi(2) + WIDTH_M.powi(2));
+        let inertia = HOLDS * snow::MASS_KG / 12.0 * (snow::LENGTH_M.powi(2) + WIDTH_M.powi(2));
         let mut mobility = Vec::new();
         for arm in &arms {
             for other in &arms {
@@ -381,6 +431,9 @@ impl Ground {
             contacts,
             drift,
             mobility,
+            along: vec![light; arms.len()],
+            glides: glide,
+            follows: 0.0,
         }
     }
 }
@@ -395,7 +448,6 @@ fn glide(stand: &Stand, board: &Board) -> f64 {
 struct Shift {
     /// So far behind its middle, and how fast that grows.
     back_m: f64,
-    backs: f64,
     /// How stiffly, and how damped.
     gains: (f64, f64),
 }
@@ -420,8 +472,11 @@ fn carries(stand: &Stand, hold: &Hold, state: &State, board: &Board, shift: &Shi
     let grows = (14.0 * (rises - moves.dot(out))).clamp(-6.0, 20.0);
     let fore = (state.com - board.at).dot(ahead);
     let (stiff, damps) = shift.gains;
-    let back = stiff * (fore + shift.back_m) + damps * (moves.dot(ahead) + shift.backs);
-    ahead * (glide(stand, board) - back)
+    let back = stiff * (fore + shift.back_m) + damps * moves.dot(ahead);
+    // Along the board nothing holds: the light board gives way to the body, not
+    // the body to the board, and the two go down the slope together.
+    let shares = snow::MASS_KG / (snow::MASS_KG + BODY_KG);
+    ahead * (glide(stand, board) - back * shares)
         + aside * (gravity.dot(aside) + press * (c - hold.push) / tall)
         + normal * (press + gravity.dot(normal))
         + out * grows
