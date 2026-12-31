@@ -215,6 +215,9 @@ const MEET_UNCHECKED_GATE_M: f64 = 1.5;
 /// `MEET_CHECK_RAD` of it): the two matches, each placing this drone by
 /// one of the other's frames, must agree within `MEET_AGREE_M`, or the
 /// meeting is taken for a bad match (few, badly spread points) and dropped.
+/// But not by a match of fewer points than its own ([`Check::Outvoted`]): in
+/// a full flight a true one of 83 was dropped for a neighbour's of 39, 0.4 m
+/// off.
 /// The other's two frames are a few metres apart on its odometry, which
 /// over that stretch is good to centimetres.
 const MEET_CHECK_M: f64 = 8.0;
@@ -1406,16 +1409,42 @@ fn frames_next_to(
         .collect()
 }
 
+/// What a match to the frame next to the one matched says of the match.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Check {
+    /// It puts the drone where the match does, this far apart (m).
+    Agrees(f64),
+    /// It puts the drone elsewhere, this far off (m).
+    Refutes(f64),
+    /// It puts the drone elsewhere, but on fewer points: nothing is known.
+    Outvoted(f64),
+    /// No frame next to it matched.
+    Nothing,
+}
+
+impl Check {
+    /// Of a match of `inliers` points, by the neighbour's: how far apart the
+    /// two put the drone (m), and its points.
+    fn of(inliers: usize, neighbour: Option<(f64, usize)>) -> Self {
+        match neighbour {
+            None => Self::Nothing,
+            Some((apart, _)) if apart <= MEET_AGREE_M => Self::Agrees(apart),
+            Some((apart, theirs)) if theirs < inliers => Self::Outvoted(apart),
+            Some((apart, _)) => Self::Refutes(apart),
+        }
+    }
+}
+
 /// How far from `placed` (by the match being checked) the first of `near`
-/// that `matcher` matches puts the drone estimated at `estimate`: None if
-/// none matches.
+/// that `matcher` matches puts the drone estimated at `estimate`, and the
+/// points it matched on: None if none matches.
 fn placed_apart(
     near: &[Snapshot],
     camera: &CameraModel,
     estimate: Transform3,
     placed: Vec3,
     mut matcher: impl FnMut(&Snapshot, (Vec3, Quat)) -> Option<PeerMatch>,
-) -> Option<f64> {
+) -> Option<(f64, usize)> {
     let (centre, rotation) = camera.pose_of(estimate);
     near.iter().find_map(|next| {
         let (c, r) = camera.pose_of(next.estimate);
@@ -1425,7 +1454,7 @@ fn placed_apart(
         );
         let found = matcher(next, guess)?;
         let again = camera.body_of(c + r * found.translation, r * found.rotation);
-        Some((again.translation - placed).length())
+        Some(((again.translation - placed).length(), found.inliers))
     })
 }
 
@@ -1511,20 +1540,24 @@ fn meet(drones: &mut [Drone], i: usize, m: &Mission) {
     let off = (placed_i.translation - est.translation).length();
     let tag = drones[i].tag(m);
     let near = frames_next_to(&drones[j].snapshots, &snapshot, &m.camera);
-    let checked = placed_apart(&near, &m.camera, est, placed_i.translation, |s, guess| {
+    let neighbour = placed_apart(&near, &m.camera, est, placed_i.translation, |s, guess| {
         drones[i]
             .rig
             .match_peer(s, guess)
             .filter(|found| found.inliers >= MEET_CHECK_INLIERS)
     });
-    match checked {
-        Some(apart) => println!(
+    let check = Check::of(found.inliers, neighbour);
+    match check {
+        Check::Agrees(apart) => println!(
             "{tag}{time_s:5.1}s match checked: {apart:.2} m from the match to the frame next to it"
         ),
-        None => println!("{tag}{time_s:5.1}s match not checked: no frame next to it matched"),
-    }
-    if let Some(apart) = checked {
-        if apart > MEET_AGREE_M {
+        Check::Outvoted(apart) => println!(
+            "{tag}{time_s:5.1}s match not checked: {apart:.2} m from a weaker match to the frame next to it"
+        ),
+        Check::Nothing => {
+            println!("{tag}{time_s:5.1}s match not checked: no frame next to it matched");
+        }
+        Check::Refutes(apart) => {
             println!(
                 "{tag}{time_s:5.1}s match to drone {}'s frame dropped: {} inliers, {apart:.2} m from the match to the frame next to it",
                 j + 1,
@@ -1533,7 +1566,7 @@ fn meet(drones: &mut [Drone], i: usize, m: &Mission) {
             return;
         }
     }
-    let believed = off <= gate_m(checked.is_some());
+    let believed = off <= gate_m(matches!(check, Check::Agrees(_)));
     drones[i].rig.log_match(j, snapshot.t, &found, believed);
     if !believed {
         println!(
@@ -1964,6 +1997,16 @@ mod tests {
     }
 
     #[test]
+    fn a_weaker_match_does_not_refute_a_stronger_one() {
+        // The true match of 83 points dropped in a full flight.
+        assert_eq!(Check::of(83, Some((0.48, 39))), Check::Outvoted(0.48));
+        assert_eq!(Check::of(39, Some((0.48, 83))), Check::Refutes(0.48));
+        assert_eq!(Check::of(50, Some((0.48, 50))), Check::Refutes(0.48));
+        assert_eq!(Check::of(83, Some((0.1, 39))), Check::Agrees(0.1));
+        assert_eq!(Check::of(83, None), Check::Nothing);
+    }
+
+    #[test]
     fn a_bad_match_disagrees_with_the_frame_next_to_it() {
         let camera = rig::camera_model();
         let near = [kept(2, 3.0, 0.2).0, kept(3, -4.0, 0.0).0];
@@ -1989,9 +2032,9 @@ mod tests {
                 })
             })
         };
-        let good = apart(truth.translation, 3).expect("the second frame matches");
-        assert!(good < 1e-6, "{good}");
-        let bad = apart(truth.translation + Vec3::new(0.5, 0.0, 0.0), 3).expect("matches");
+        let (good, points) = apart(truth.translation, 3).expect("the second frame matches");
+        assert!(good < 1e-6 && points == 40, "{good} {points}");
+        let (bad, _) = apart(truth.translation + Vec3::new(0.5, 0.0, 0.0), 3).expect("matches");
         assert!((bad - 0.5).abs() < 1e-6 && bad > MEET_AGREE_M, "{bad}");
         assert_eq!(apart(truth.translation, 7), None);
         assert_eq!(asked, [2, 3, 2, 3, 2, 3]);

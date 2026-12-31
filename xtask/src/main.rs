@@ -3785,7 +3785,7 @@ fn hero_contact_sheet() -> anyhow::Result<()> {
     let gif_path = root.join("docs/media/rne-hero.gif");
     anyhow::ensure!(
         gif_path.is_file(),
-        "README hero GIF is missing at {}",
+        "hero GIF is missing at {}; docs/media/generate-hero.sh writes it",
         gif_path.display()
     );
 
