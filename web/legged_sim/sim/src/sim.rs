@@ -5,7 +5,7 @@ use crate::arm::{self, Arm};
 use crate::camera::{self, Camera};
 use crate::course::{self, Kind};
 use crate::fetch::{self, Fetch, Go};
-use crate::get_up::{GetUp, Progress};
+use crate::get_up::{self, GetUp, Progress};
 use crate::lidar::{self, Lidar};
 use crate::nav::{self, Nav};
 use crate::own::{self, Frame, ImuSample, MotorCommand, Reply, Sensors};
@@ -1130,6 +1130,11 @@ impl Sim {
             self.stand_level_m,
         );
         self.plant.reset_standing(x, y, state.heading_rad())?;
+        let stands = if self.course == Kind::Field {
+            Some(self.lean_with_the_ground()?)
+        } else {
+            None
+        };
         if let Some(carrier) = &mut self.carrier {
             carrier.arm.reset();
         }
@@ -1143,7 +1148,46 @@ impl Sim {
             self.walk = None;
             self.wanted = [0.0; 3];
         }
-        self.is_up(false)
+        self.is_up(false)?;
+        self.risen = stands;
+        Ok(())
+    }
+
+    /// Leans the robot that was set on its feet as the ground under them does, so that all four stand on
+    /// it, and its weight above them. The joints' angles then.
+    fn lean_with_the_ground(&mut self) -> Result<Vec<f64>, LocomotionError> {
+        let state = self.plant.base_state();
+        let mut q = self.plant.q().to_vec();
+        let heading = Quat::from_rotation_z(state.heading_rad());
+        let heights = self.go2.legs().map(|leg| {
+            let at = state.position_m + heading * leg.stand_foot_m;
+            terrain_height_m(self.plant.terrain(), at.x, at.y)
+        });
+        // Front left, front right, hind left, hind right.
+        let [fl, fr, hl, hr] = heights;
+        let feet = self.go2.legs().map(|leg| leg.stand_foot_m);
+        // How much the ground rises per metre ahead, and to the left.
+        let ahead = (fl + fr - hl - hr) / (feet[0].x + feet[1].x - feet[2].x - feet[3].x);
+        let left = (fl + hl - fr - hr) / (feet[0].y + feet[2].y - feet[1].y - feet[3].y);
+        q[4] = -ahead.atan();
+        q[3] = (left * q[4].cos()).atan();
+        let up = (Quat::from_rotation_y(q[4]) * Quat::from_rotation_x(q[3])).conjugate() * Vec3::Z;
+        let legs = get_up::standing(&self.go2, self.trot.params(), up, false);
+        let base = q.len() - self.go2.actuated_count();
+        for (leg, angles) in self.go2.legs().iter().zip(legs) {
+            for (joint, angle) in leg.joints.into_iter().zip(angles) {
+                q[base + joint] = angle;
+            }
+        }
+        let lowest_m = self
+            .go2
+            .foot_contacts(self.plant.terrain(), &q, 0.0)?
+            .iter()
+            .map(|contact| contact.gap_m)
+            .fold(f64::INFINITY, f64::min);
+        q[2] += 0.005 - lowest_m;
+        self.plant.set_state(&q, &vec![0.0; q.len()])?;
+        Ok(q.split_off(base))
     }
 
     /// Starts to get up from a fall by its own motors, facing where it then faces. What it is asked
@@ -1300,7 +1344,11 @@ impl Sim {
     fn falls_down(&mut self, at: [f64; 2]) -> Result<(), LocomotionError> {
         self.falls += 1;
         if let Some(round) = &mut self.round {
-            round.fell(at);
+            let believed = self.pilot.as_ref().and_then(|pilot| {
+                let pose = pilot.map.compose(pilot.nav.pose()?);
+                Some([pose.x_m, pose.y_m])
+            });
+            round.fell(at, believed);
         }
         self.walk = None;
         self.end_pilot();
