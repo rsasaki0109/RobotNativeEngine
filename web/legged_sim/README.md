@@ -482,7 +482,7 @@ Both navigations walk on the built-in gait and get the same sensors' readings, w
 | nowhere | 5/5 · – · – · – | 5/5 · – · – · – |
 | round | 5/5 · 98.1 s · 0.16 m · 0.01 m | 5/5 · 99.2 s · 0.15 m · 0.01 m |
 | people-round | 5/5 · 116.9 s · 0.16 m · 0.01 m | 5/5 · 117.5 s · 0.16 m · 0.01 m |
-| pushed-round | 5/5 · 105.6 s · 0.18 m · 0.03 m | 5/5 · 103.7 s · 0.16 m · 0.02 m |
+| pushed-round | 5/5 · 105.6 s · 0.18 m · 0.03 m | 5/5 · 103.7 s · 0.16 m · 0.03 m |
 | field-8 | 5/5 · 39.0 s · 0.17 m · 0.05 m | 5/5 · 40.1 s · 0.13 m · 0.03 m |
 | field-14 | 5/5 · 42.2 s · 0.17 m · 0.04 m | 5/5 · 46.0 s · 0.13 m · 0.03 m |
 | field-20 | 5/5 · 49.7 s · 0.18 m · 0.05 m | 5/5 · 56.8 s · 0.14 m · 0.03 m |
