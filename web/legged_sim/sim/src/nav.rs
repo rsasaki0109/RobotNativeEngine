@@ -662,12 +662,29 @@ impl Nav {
         self.gathered.clear();
         // What it mapped here while it slid is not where it seemed: the next look counts, not that.
         // But it does not see the floor beside it, and would walk into a low box that it forgot.
+        self.doubt_near(ANEW_M);
+    }
+
+    /// The next look at the ground this near, in metres, counts for all, and what it has there until then for a little.
+    fn doubt_near(&mut self, near_m: f64) {
         let here = self.pose();
         let grid = empty_grid();
         for (index, cell) in self.cells.iter_mut().enumerate() {
             let at = grid.grid_to_world(coord(index));
-            if cell.count > 0 && (at.x - here.x_m).hypot(at.y - here.y_m) < ANEW_M {
+            if cell.count > 0 && (at.x - here.x_m).hypot(at.y - here.y_m) < near_m {
                 (cell.variance_m2, cell.count) = (UNSURE_M2, 2);
+            }
+        }
+    }
+
+    /// Forgets what it has not seen again since [`Nav::doubt_near`].
+    fn forget_doubted(&mut self) {
+        for cell in &mut self.cells {
+            if cell.variance_m2 >= UNSURE_M2 {
+                *cell = Cell {
+                    was_seen: true,
+                    ..Cell::default()
+                };
             }
         }
     }
@@ -694,7 +711,8 @@ impl Nav {
     }
 
     /// Turning on the spot it drifts, and beside a thing or on a bank it would trip or step over the
-    /// edge. In the open it first makes room, and then goes back to where it began to turn.
+    /// edge. In the open it first makes room, and then goes back to where it began to turn. In the house
+    /// it makes room after a fall only, before it goes on: its ways keep away from things otherwise.
     fn keep_place(&mut self) {
         let [ahead, left, turn] = self.command;
         if !self.open && self.room_s > 0.0 && self.state == State::Walking {
@@ -1877,15 +1895,7 @@ impl Nav {
             // Where it slid, the ground around it may be mapped where it is not.
             let near_m = if self.open { ANEW_M } else { 0.0 };
             self.forget(|away_m| away_m > FORGET_BEYOND_M || away_m < near_m);
-            // Nor is what it has not seen again since a fall.
-            for cell in &mut self.cells {
-                if cell.variance_m2 >= UNSURE_M2 {
-                    *cell = Cell {
-                        was_seen: true,
-                        ..Cell::default()
-                    };
-                }
-            }
+            self.forget_doubted();
         }
         if self.no_way_s >= NO_WAY_S {
             self.state = State::NoWay;
@@ -2205,6 +2215,58 @@ mod tests {
         assert_eq!(closed(&nav), [true, true]);
         nav.last_way = true;
         assert_eq!(closed(&nav), [false, true]);
+    }
+
+    #[test]
+    fn beside_a_box_it_got_up_at_it_makes_room_and_does_not_forget_the_box() {
+        let go2 = Quadruped::go2().unwrap();
+        let mut nav = Nav::new(
+            &go2,
+            std::array::from_fn(|joint| [0.0, 0.8, -1.6][joint % 3]),
+        );
+        nav.state = State::Walking;
+        let feet_m = (nav.odometry.position_m.z - STANDING_M) as f32;
+        let sure_m2 = LEAST_VARIANCE_M2;
+        // Flat ground, and a box 25 cm high from 35 cm ahead on.
+        let boxed: Vec<usize> = (-20..=20)
+            .flat_map(|x| (-20..=20).map(move |y| (0.05 * f64::from(x), 0.05 * f64::from(y))))
+            .filter_map(|(x, y)| {
+                let index = index(Vec3::new(x, y, 0.0)).unwrap();
+                let is_box = x > 0.33 && y.abs() < 0.32;
+                let height_m = feet_m + if is_box { 0.25 } else { 0.0 };
+                (nav.cells[index].height_m, nav.cells[index].count) = (height_m, 9);
+                nav.cells[index].variance_m2 = sure_m2;
+                is_box.then_some(index)
+            })
+            .collect();
+        let turns = [0.0, 0.0, 0.8];
+        let command = |nav: &mut Nav| {
+            nav.command = turns;
+            nav.keep_place();
+            nav.command
+        };
+        assert_eq!(command(&mut nav), turns);
+        nav.room_s = MAKE_ROOM_S;
+        let [ahead, left, turn] = command(&mut nav);
+        assert!(ahead < -0.9 * KEEP_M_S && left.abs() < 0.05 && turn == 0.0);
+        // It does not do so for ever.
+        for _ in 0..(MAKE_ROOM_S / FRAME_S) as usize {
+            command(&mut nav);
+        }
+        assert_eq!(command(&mut nav), turns);
+
+        // The box stays in its way until it finds none, or sees it again, at once where it is.
+        nav.doubt_near(ANEW_M);
+        assert!(boxed.iter().all(|index| nav.cells[*index].count >= 2));
+        assert!(boxed.iter().any(|i| nav.steps()[*i] > MAX_STEP_M as f32));
+        let seen = Vec3::new(0.5, 0.0, f64::from(feet_m));
+        nav.gathered = vec![seen; 3];
+        nav.take_frame();
+        let again = index(seen).unwrap();
+        assert!((nav.cells[again].height_m - feet_m).abs() < 0.01);
+        nav.forget_doubted();
+        let kept = boxed.iter().filter(|index| nav.cells[**index].count > 0);
+        assert_eq!(kept.copied().collect::<Vec<_>>(), [again]);
     }
 
     #[test]
