@@ -1034,7 +1034,10 @@ impl Autonomy {
                         }
                     }
                 }
-                if d == u32::MAX {
+                // At the narrow margin the planner gets to where the base then stops short of the
+                // place, having no room to pull in.
+                let short = self.tight && cost < rne_nav::COST_INSCRIBED && !self.stands_at(pose);
+                if d == u32::MAX || short {
                     continue;
                 }
                 if !self.within_reach(at, target) {

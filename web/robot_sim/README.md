@@ -170,8 +170,8 @@ controls.
     too tall, or stands too high, to be reached from above. A bottle is rather
     taken from the side than by its neck. If one way fails, or the thing slips
     away, the robot tries another, from another place. When the base cannot get to where the
-    narrow side of a box points, because of a wall, one open finger pushes the far end of the box
-    a few centimetres on, low down, until it has turned.
+    narrow side of a box points, because of a wall, or when one push will probably do, one open
+    finger pushes the far end of the box up to 9 cm on, low down, until it has turned.
     From near enough, the hand camera sees which way a box points before the robot sets
     off, and it goes to the narrow side at once. Below, without that and with it (2× speed; in
     this run it takes 18 s rather than 38 s, on average over many 30 s rather than 37 s):
