@@ -1877,6 +1877,15 @@ impl Nav {
             // Where it slid, the ground around it may be mapped where it is not.
             let near_m = if self.open { ANEW_M } else { 0.0 };
             self.forget(|away_m| away_m > FORGET_BEYOND_M || away_m < near_m);
+            // Nor is what it has not seen again since a fall.
+            for cell in &mut self.cells {
+                if cell.variance_m2 >= UNSURE_M2 {
+                    *cell = Cell {
+                        was_seen: true,
+                        ..Cell::default()
+                    };
+                }
+            }
         }
         if self.no_way_s >= NO_WAY_S {
             self.state = State::NoWay;
