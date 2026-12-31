@@ -6,13 +6,17 @@ use crate::legs::Legs;
 use crate::look::{self, Scenery};
 use crate::play::{channel, is_down, Event, Outcome, Rules, Series, Spec};
 use g1_parkour::jump::{Jump, JumpGoal, Style};
-use g1_parkour::plant::{Plant, State, CONTROL_HZ, PHYSICS_STEPS};
+use g1_parkour::plant::{Plant, State, CONTROL_HZ};
 use g1_parkour::scene::{Block, Look};
 use g1_parkour::walk::{soles, Walker, FEET};
 use rne_core::DeterministicRng;
 use rne_math::{Quat, Vec3};
 use std::f64::consts::TAU;
 
+const PHYSICS: arena::Physics = arena::Physics {
+    steps: 2,
+    iterations: 2,
+};
 const DECK_M: f64 = 0.8;
 /// The post that the bar turns around, to the robot's left.
 const POST: Vec3 = Vec3::new(0.0, DECK_M, -1.5);
@@ -36,7 +40,7 @@ pub const HOP: [f64; Style::COUNT] = [
 pub fn judge(style: [f64; Style::COUNT]) -> f64 {
     let feet = pair(0.0, DECK_M, 0.0);
     let deck = Thing::block("deck", Vec3::Y * DECK_M, Vec3::new(4.0, 0.2, 4.0));
-    let mut plant = arena::stage(&[deck], feet);
+    let mut plant = arena::stage(&[deck], feet, PHYSICS);
     let walker = Walker::new(&plant.bodies[0]);
     let mut worth = 0.0;
     let mut stance = feet;
@@ -63,7 +67,7 @@ pub fn judge(style: [f64; Style::COUNT]) -> f64 {
             let torque = jump
                 .control(&walker, body, plant.touching(&FEET), &state, t)
                 .0;
-            arena::tick(&mut plant, torque);
+            arena::tick(&mut plant, torque, PHYSICS);
             t += 1.0 / CONTROL_HZ;
         }
         let state = plant.state(0);
@@ -118,7 +122,7 @@ pub fn layout(seed: u64) -> Box<dyn Rules> {
             grip: (0.3, 0.0),
         },
     ];
-    let plant = arena::stage(&things, feet);
+    let plant = arena::stage(&things, feet, PHYSICS);
     let mut bar = Bar {
         legs: Legs::new(&plant, feet),
         plant,
@@ -226,8 +230,8 @@ impl Rules for Bar {
 
     fn go_on(&mut self, state: &State, torque_nm: Vec<f64>) {
         let torque = [torque_nm];
-        for _ in 0..PHYSICS_STEPS {
-            self.left_rad -= self.rate_rad_s / (CONTROL_HZ * PHYSICS_STEPS as f64);
+        for _ in 0..PHYSICS.steps {
+            self.left_rad -= self.rate_rad_s / (CONTROL_HZ * PHYSICS.steps as f64);
             self.lead();
             self.plant.step_parts(&torque, 1);
         }

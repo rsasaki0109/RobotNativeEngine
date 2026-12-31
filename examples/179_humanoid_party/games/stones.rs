@@ -11,6 +11,10 @@ use g1_parkour::walk::Foothold;
 use g1_stepping_stones::field::{under, Field, Stone, DECK_M, GOAL_X_M, START_X_M};
 use rne_math::Vec3;
 
+const PHYSICS: arena::Physics = arena::Physics {
+    steps: 2,
+    iterations: 4,
+};
 /// Stones that it sees ahead of the foot it stands on.
 pub const SEEN: usize = 14;
 /// Numbers for each: where its middle is, how high, how long and wide, and how
@@ -38,7 +42,7 @@ pub fn layout(seed: u64) -> Box<dyn Rules> {
     let stones = Field::new(seed).stones;
     let things: Vec<Thing> = stones.iter().map(thing).collect();
     let feet = arena::pair(START_X_M + 1.0, DECK_M, 0.0);
-    let plant = arena::stage(&things, feet);
+    let plant = arena::stage(&things, feet, PHYSICS);
     Box::new(Stones {
         legs: Legs::new(&plant, feet),
         plant,
@@ -188,7 +192,7 @@ impl Rules for Stones {
     }
 
     fn go_on(&mut self, state: &State, torque_nm: Vec<f64>) {
-        arena::tick(&mut self.plant, torque_nm);
+        arena::tick(&mut self.plant, torque_nm, PHYSICS);
         self.t += 1.0 / CONTROL_HZ;
         if state.com.y < DECK_M + 0.23 || is_down(state, DECK_M - 0.12) {
             if !self.down {

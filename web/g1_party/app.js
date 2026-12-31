@@ -13,7 +13,7 @@ const WORDS = {
   en: {
     about: 'Steer the Unitree G1 through the gates and take the coins. It turns a moment after you press. Then call for the flip before the big jump!',
     loading: 'Loading', play: 'Ride!', watch: 'Watch the snowboard', bar: 'Play the bar jump', others: { stones: 'Watch: stones', race: 'Watch: race', bowling: 'Watch: bowling', archery: 'Watch: archery' },
-    note: 'The robot is simulated in your browser: contacts, motors and balance, 2000 times a second.',
+    note: 'The robot is simulated in your browser: contacts, motors and balance, 1000 times a second or more.',
     best: 'Best', again: 'Again', next: 'Next course', menu: 'Menu', gates: 'Gates', coins: 'Coins', flips: 'Flip', time: 'Time', score: 'Score',
     won: 'Finish!', over: 'Time is up', fell: 'It fell', 'hit a tree': 'Hit a tree', 'left the deck': 'Off the deck', slow: 'slow motion', coach: 'The computer plays', lang: '日本語',
     says: {}, jump: 'JUMP!', flip: 'FLIP!', failed: 'This browser could not run the game: ',
@@ -21,7 +21,7 @@ const WORDS = {
   ja: {
     about: '人型ロボット Unitree G1 をスノーボードで操縦します。旗の間を通ってコインを集めよう。曲がり始めは押してから一瞬遅れます。大ジャンプの前に「宙返り」を押そう！',
     loading: '読み込み中', play: '滑る！', watch: 'スノーボードを見る', bar: '棒ジャンプで遊ぶ', others: { stones: '足場渡りを見る', race: '障害物競走を見る', bowling: 'ボウリングを見る', archery: 'アーチェリーを見る' },
-    note: 'ロボットの接触・モーター・バランスを、このブラウザの中で毎秒 2000 回計算しています。',
+    note: 'ロボットの接触・モーター・バランスを、このブラウザの中で毎秒 1000 回以上計算しています。',
     best: 'ベスト', again: 'もう一回', next: '次のコース', menu: 'メニュー', gates: '旗', coins: 'コイン', flips: '宙返り', time: 'タイム', score: 'スコア',
     won: 'ゴール！', over: '時間切れ', fell: '転んだ！', 'hit a tree': '木にぶつかった！', 'left the deck': '台から出た！', slow: 'スロー再生中', coach: 'コンピュータが操縦中', lang: 'English',
     says: { 'Gate!': '通過！', BACKFLIP: '宙返り！', Coin: 'コイン' }, jump: 'ジャンプ！', flip: '宙返り！', failed: 'このブラウザではゲームを動かせませんでした: ',

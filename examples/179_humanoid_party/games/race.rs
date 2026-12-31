@@ -15,6 +15,11 @@ use g1_stepping_stones::field::Stone;
 use rne_core::DeterministicRng;
 use rne_math::Vec3;
 
+/// The hurdles and hands take finer steps than the other games.
+const PHYSICS: arena::Physics = arena::Physics {
+    steps: 4,
+    iterations: 3,
+};
 const DECK_M: f64 = 0.8;
 const WIDE_M: f64 = 1.6;
 const OBSTACLES: usize = 4;
@@ -115,7 +120,7 @@ pub fn layout(seed: u64) -> Box<dyn Rules> {
     deck(&mut blocks, deck_from, x + 0.9, top);
     let feet = pair(0.0, DECK_M, 0.0);
     let things: Vec<Thing> = blocks.iter().map(thing).collect();
-    let plant = arena::stage(&things, feet);
+    let plant = arena::stage(&things, feet, PHYSICS);
     Box::new(Race {
         legs: Legs::new(&plant, feet),
         plant,
@@ -276,7 +281,7 @@ impl Rules for Race {
     }
 
     fn go_on(&mut self, state: &State, torque_nm: Vec<f64>) {
-        arena::tick(&mut self.plant, torque_nm);
+        arena::tick(&mut self.plant, torque_nm, PHYSICS);
         self.t += 1.0 / CONTROL_HZ;
         let level = self
             .obstacles

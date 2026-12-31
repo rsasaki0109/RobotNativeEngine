@@ -8,7 +8,7 @@ use crate::arena::{self, pair, Thing};
 use crate::legs::Legs;
 use crate::look::{self, Scenery};
 use crate::play::{channel, is_down, Event, Outcome, Rules, Series, Spec};
-use g1_parkour::plant::{Plant, State, CONTROL_HZ, PHYSICS_STEPS};
+use g1_parkour::plant::{Plant, State, CONTROL_HZ};
 use g1_parkour::scene::{Block, Look};
 use g1_parkour::walk::{smooth, GRAVITY_M_S2};
 use rne_core::DeterministicRng;
@@ -16,6 +16,10 @@ use rne_math::{Quat, Vec3};
 use rne_wbc::{FrameReference, FrameTask};
 use std::f64::consts::TAU;
 
+const PHYSICS: arena::Physics = arena::Physics {
+    steps: 2,
+    iterations: 2,
+};
 const DECK_M: f64 = 0.8;
 const ARROWS: usize = 5;
 /// Bow hand and string hand.
@@ -131,7 +135,7 @@ pub fn layout(seed: u64) -> Box<dyn Rules> {
         Vec3::new(0.0, DECK_M, 0.0),
         Vec3::new(2.0, 0.2, 2.0),
     );
-    let plant = arena::stage(&[deck], feet);
+    let plant = arena::stage(&[deck], feet, PHYSICS);
     Box::new(Archery {
         legs: Legs::new(&plant, feet),
         plant,
@@ -330,7 +334,7 @@ impl Rules for Archery {
 
     fn go_on(&mut self, state: &State, torque_nm: Vec<f64>) {
         let torque = [torque_nm];
-        for _ in 0..PHYSICS_STEPS {
+        for _ in 0..PHYSICS.steps {
             if let Some((since, force)) = self.kicks {
                 if self.t - since < KICK_S {
                     let at = self.palms(state)[0];

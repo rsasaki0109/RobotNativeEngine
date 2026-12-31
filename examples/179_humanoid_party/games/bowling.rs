@@ -9,12 +9,16 @@ use crate::arena::{self, pair, Kind, Shape, Thing};
 use crate::legs::Legs;
 use crate::look::{self, Scenery};
 use crate::play::{channel, is_down, Event, Outcome, Rules, Series, Spec};
-use g1_parkour::plant::{Plant, State, CONTROL_HZ, PHYSICS_STEPS};
+use g1_parkour::plant::{Plant, State, CONTROL_HZ};
 use g1_parkour::scene::{Block, Look};
 use g1_parkour::walk::smooth;
 use rne_core::DeterministicRng;
 use rne_math::{Quat, Vec3};
 
+const PHYSICS: arena::Physics = arena::Physics {
+    steps: 2,
+    iterations: 2,
+};
 const DECK_M: f64 = 0.8;
 const BALL_M: f64 = 0.11;
 const BALL_KG: f64 = 1.0;
@@ -143,7 +147,7 @@ pub fn layout(seed: u64) -> Box<dyn Rules> {
             grip: (0.4, 0.3),
         });
     }
-    let plant = arena::stage(&things, feet);
+    let plant = arena::stage(&things, feet, PHYSICS);
     let mut game = Bowling {
         legs: Legs::new(&plant, feet),
         plant,
@@ -408,7 +412,7 @@ impl Rules for Bowling {
 
     fn go_on(&mut self, state: &State, torque_nm: Vec<f64>) {
         let torque = [torque_nm];
-        for _ in 0..PHYSICS_STEPS {
+        for _ in 0..PHYSICS.steps {
             if self.holds() {
                 let (at, velocity) = {
                     // The hand moves on within the control step.

@@ -3,7 +3,7 @@
 The games of [example 179](../../examples/179_humanoid_party/README.md) on a phone or a
 computer. You ride the snowboard run and jump over the turning bar; the other four are
 for watching the hand-made player. The robot is simulated in the browser: Rapier at
-2000 Hz and whole-body control at 500 Hz, as in the example.
+1000 to 2000 Hz and whole-body control at 250 to 500 Hz, as in the example.
 
 ```bash
 web/g1_party/build.sh

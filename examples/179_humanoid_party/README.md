@@ -1,6 +1,6 @@
 # Humanoid Party and Humanoid Sports
 
-Six small games for a simulated Unitree G1, all in physics at 2000 Hz and all with
+Six small games for a simulated Unitree G1, all in physics at 1000 Hz or more and all with
 the same interface, for learning, planning and hand-written control alike.
 
 ![Six games at once: a snowboard run, the turning bar, stepping stones, archery, bowling and an obstacle race](../../docs/media/showcase-humanoid-party.gif)
@@ -58,10 +58,10 @@ Layouts 0 to 11:
 |---|---|---|
 | `bar` | 12 of 12 | 100.0 |
 | `archery` | 12 of 12 | 45.7 |
-| `bowling` | 12 of 12 | 37.6 |
-| `snowboard` | 9 of 12 | 121.8 |
-| `race` | 9 of 12 | 124.7 |
-| `stones` | 7 of 12 | 55.8 |
+| `bowling` | 12 of 12 | 38.2 |
+| `snowboard` | 12 of 12 | 138.2 |
+| `race` | 11 of 12 | 139.5 |
+| `stones` | 7 of 12 | 56.3 |
 
 ## What it is not
 

@@ -26,6 +26,18 @@ pub(crate) fn of_leg(link: &str) -> bool {
         .any(|part| link.contains(part))
 }
 
+/// How firmly the joint above a link keeps its posture on the snow. The legs
+/// do the work; loose arms would flail to balance the robot.
+pub(crate) fn keeps(link: &str) -> f64 {
+    if of_leg(link) {
+        0.3
+    } else if link.contains("waist") || link.contains("torso") {
+        1.0
+    } else {
+        4.0
+    }
+}
+
 /// How the joints are held on the snow.
 fn angle(link: &str) -> f64 {
     let side = if link.starts_with("left") { 1.0 } else { -1.0 };

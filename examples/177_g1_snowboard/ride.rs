@@ -6,9 +6,9 @@
 
 use crate::course::Course;
 use crate::pose;
-use crate::rider::{facing, Guide, Rider, STANCE_M, TALL_M};
+use crate::rider::{facing, Guide, Rider, STANCE_M, TALL_M, THINKS_HZ};
 use crate::snow::{self, Board, SIDECUT_M, WIDTH_M};
-use g1_parkour::plant::{Body, State, CONTROL_HZ};
+use g1_parkour::plant::{Body, State};
 use g1_parkour::walk::{hold_rotation, FEET, GRAVITY_M_S2};
 use rne_math::{Mat3, Quat, Vec3};
 use rne_wbc::{ComTask, ContactPoint, MovingSupport, PostureTask, WholeBodyProblem};
@@ -146,7 +146,7 @@ impl Rider {
             self.looks = ahead;
         }
         let follows = (ahead - self.looks) / 0.2;
-        self.looks = (self.looks + follows / CONTROL_HZ).normalize();
+        self.looks = (self.looks + follows / THINKS_HZ).normalize();
         let rate = self.looks.cross(follows) + aside * bends;
         let trunk = facing(self.looks.cross(normal), stands);
         let next = course.to_lip(board.at.x);
@@ -193,7 +193,7 @@ impl Rider {
             position_gain_s_inv2: 0.0,
             velocity_gain_s_inv: 0.0,
         };
-        let factor = |name: &String| if pose::of_leg(name) { 0.3 } else { 1.0 };
+        let factor = |name: &String| pose::keeps(name);
         let factors: Vec<f64> = body.joints.iter().map(factor).collect();
         let posture = PostureTask {
             desired_joint_positions: self.stand.clone(),
@@ -271,7 +271,7 @@ impl Rider {
         } else {
             straight
         };
-        self.share += (wanted - self.share) / (TURN_S * CONTROL_HZ);
+        self.share += (wanted - self.share) / (TURN_S * THINKS_HZ);
         let turn = self.share * carve;
         let half = 0.5 * WIDTH_M;
         let lean = tall * (turn - gravity.dot(aside)) / press + self.share * half * EDGE_SHARE;

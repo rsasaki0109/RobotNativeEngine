@@ -2,7 +2,7 @@
 //! memory, and what the robot feels of itself.
 
 use crate::play::{channel, Channel};
-use g1_parkour::plant::{upright, Body, Plant, State, CONTROL_HZ, G1, PHYSICS_STEPS};
+use g1_parkour::plant::{upright, Body, Plant, State, CONTROL_HZ, G1};
 use g1_parkour::vault::{self, Guard, GUARDS};
 use g1_parkour::walk::{self, stand_angle, Foothold, FEET};
 use rne_ecs::{Entity, Name};
@@ -21,7 +21,16 @@ const REACH_RAD: f64 = 0.6;
 /// Springs and dampers of the joint targets, against each motor's limit.
 const SPRING: f64 = 1.3;
 const DAMPER: f64 = 0.05;
-const SOLVER_ITERATIONS: usize = 4;
+
+/// How finely the physics of a game is worked out: no finer than it takes, so
+/// that a phone keeps up.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Physics {
+    /// Steps for each of the controller's.
+    pub steps: usize,
+    /// Iterations of the contact solver in each.
+    pub iterations: usize,
+}
 
 /// What a thing is made of.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -65,7 +74,7 @@ pub struct Thing {
 /// # Panics
 ///
 /// When a thing cannot be laid out.
-pub fn stage(things: &[Thing], feet: [Foothold; 2]) -> Plant {
+pub fn stage(things: &[Thing], feet: [Foothold; 2], physics: Physics) -> Plant {
     let mut text = format!(
         "[world]\ngravity_m_s2 = [0.0, -9.81, 0.0]\nseed = 178\n\n[ground]\nenabled = false\n\n\
          [[robots]]\npath = \"{G1}\"\n"
@@ -98,7 +107,7 @@ pub fn stage(things: &[Thing], feet: [Foothold; 2]) -> Plant {
         )
         .expect("write to a string");
     }
-    let mut plant = Plant::from_text(&text, CONTROL_HZ * PHYSICS_STEPS as f64, SOLVER_ITERATIONS);
+    let mut plant = Plant::from_text(&text, CONTROL_HZ * physics.steps as f64, physics.iterations);
     vault::add_contact_shapes(&mut plant, &guards());
     for name in FEET {
         assert!(plant.sim.set_named_collider_friction(name, 1.0));
@@ -177,9 +186,9 @@ pub fn pair(x: f64, y: f64, z: f64) -> [Foothold; 2] {
 }
 
 /// One control step in which nothing but the robot acts.
-pub fn tick(plant: &mut Plant, torque_nm: Vec<f64>) {
+pub fn tick(plant: &mut Plant, torque_nm: Vec<f64>, physics: Physics) {
     let torque = [torque_nm];
-    for _ in 0..PHYSICS_STEPS {
+    for _ in 0..physics.steps {
         plant.step_parts(&torque, 1);
     }
 }

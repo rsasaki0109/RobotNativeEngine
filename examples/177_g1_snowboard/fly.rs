@@ -4,9 +4,9 @@
 
 use crate::course::Course;
 use crate::pose;
-use crate::rider::{facing, Rider, STANCE_M, THICK_M};
+use crate::rider::{facing, Rider, STANCE_M, THICK_M, THINKS_HZ};
 use crate::snow::{self, Board, WIDTH_M};
-use g1_parkour::plant::{Body, State, CONTROL_HZ};
+use g1_parkour::plant::{Body, State};
 use g1_parkour::walk::{hold_rotation, FEET, GRAVITY_M_S2, SOLE_MIDDLE};
 use rne_math::{Mat3, Vec3};
 use rne_wbc::{
@@ -193,7 +193,7 @@ impl Rider {
         let nose = board.turned * Vec3::X;
         let forth = Vec3::new(velocity.x, 0.0, velocity.z).normalize();
         let axis = forth.cross(Vec3::Y);
-        self.spun += board.spin.dot(axis) / CONTROL_HZ;
+        self.spun += board.spin.dot(axis) / THINKS_HZ;
         let lands = -(normal.dot(forth) / normal.y).atan();
         let far = std::f64::consts::TAU + lands - self.spun - SHORT_RAD;
         let (momentum, inertia) = self.whirl(state, board, axis);
@@ -204,7 +204,7 @@ impl Rider {
         if left_s > FLIP.opens_s {
             // Tucked just so much that it comes around in time.
             let needs = momentum * left_s.max(0.05) / far.max(0.05);
-            self.tall = (self.tall + (needs - inertia) / CONTROL_HZ).clamp(TUCK_M.0, TUCK_M.1);
+            self.tall = (self.tall + (needs - inertia) / THINKS_HZ).clamp(TUCK_M.0, TUCK_M.1);
             spin = axis * (momentum / inertia);
         } else {
             angle = lands;

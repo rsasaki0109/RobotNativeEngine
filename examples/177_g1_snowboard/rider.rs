@@ -4,7 +4,7 @@ use crate::course::Course;
 use crate::pose;
 use crate::snow::{self, Board, WIDTH_M};
 use crate::tumble;
-use g1_parkour::plant::{Plant, State, CONTROL_HZ, G1, PHYSICS_STEPS};
+use g1_parkour::plant::{Plant, State, CONTROL_HZ, G1};
 use g1_parkour::vault::{add_contact_shapes, GUARDS};
 use g1_parkour::walk::{FEET, SOLE_MIDDLE};
 use rne_ecs::Entity;
@@ -21,6 +21,16 @@ pub const STANCE_M: f64 = 0.22;
 pub const TALL_M: f64 = 0.62;
 /// Half of the air's density times the area that the robot shows it.
 const DRAG_NS2_M2: f64 = 0.25;
+
+/// Steps of the physics for each of the controller's: the board's contacts are
+/// soft, and need no more.
+const PHYSICS_STEPS: usize = 2;
+
+/// The torques are worked out anew every so many steps, and held between.
+const THINKS_EVERY: u64 = 2;
+
+/// How often the torques are worked out anew.
+pub(crate) const THINKS_HZ: f64 = CONTROL_HZ / THINKS_EVERY as f64;
 
 /// So many control steps the last torques may hold on.
 const LOST_STEPS: u64 = 10;
@@ -74,6 +84,8 @@ pub struct Rider {
     /// Control steps in a row without torques that would do, and the last that
     /// did.
     lost: u64,
+    /// How many steps have passed.
+    ticks: u64,
     last: Vec<f64>,
     /// Control steps since the snow last touched the board.
     air: u64,
@@ -226,6 +238,7 @@ impl Rider {
             turned: 0,
             share: 0.0,
             lost: 0,
+            ticks: 0,
             last: Vec::new(),
             air: 0,
             rides: 0,
@@ -335,6 +348,10 @@ impl Rider {
 
     /// What its motors are to do in the next control step.
     pub fn torques(&mut self, state: &State, course: &Course) -> Vec<f64> {
+        self.ticks += 1;
+        if !self.down && !self.last.is_empty() && !self.ticks.is_multiple_of(THINKS_EVERY) {
+            return self.last.clone();
+        }
         let board = self.board();
         let held = if self.down {
             None
