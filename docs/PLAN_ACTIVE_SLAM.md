@@ -3078,6 +3078,31 @@ Stopping the exploring at 200 s instead costs much more: 77 and 75% seen
 instead of 87 and 85% in the full flights, 73% instead of 82% in the simulated
 ones, for a map as true (0.10 and 0.09 m) and about 40 s less.
 
+###### The dip at 150 s
+
+The five full flights at 330 m see 59.6 to 60.1% at 150 s, on nearly the same
+way: 5 to 11% more every 10 s until 80 s, 1 to 3% from 80 to 130 s, on small
+leftovers a long hop apart, and 0 to 4% on the first way back, before the south
+side. Two changes were tried in simulated flights and not kept (seeds 108 to
+119, differences from the same seeds without them):
+
+| Change | Seeds | At 150 s | At 200 s | Explored |
+| --- | --- | --- | --- | --- |
+| Go back early when the best view scores under 8 | 4 | -0.7 ± 0.9 | +1.1 ± 1.7 | -1.5 ± 1.9 |
+| The same, under 12 | 4 | -1.1 ± 1.0 | +0.1 ± 1.1 | -3.0 ± 1.2 |
+| Under 8, to views up to 150 m away | 4 | -0.7 ± 0.6 | +1.6 ± 1.6 | +0.2 ± 1.1 |
+| Look past 70 m when the best view scores under 8 | 12 | +1.9 ± 2.2 | +1.0 ± 1.1 | +0.6 ± 1.2 |
+
+Looking further gained 4.5 ± 2.2 at 150 s on the last eight seeds but lost
+3.1 ± 4.2 on the first four, and nothing on those eight once explored
+(-0.2 ± 1.3). The map after the joint solve was as true with every change, and
+nothing collided.
+
+The dip is not only the full flights' way: 5 of the 12 simulated flights
+without a change were at 57 to 59% at 150 s, the others at 63 to 72%. Nor did
+it cost anything in the end: those 5 saw 84.1% when explored, the other 7
+82.7%. What is seen at 150 s says little about the whole flight.
+
 ## Decisions
 
 - P1 scene: the warehouse of example 127 (2026-11-26).
