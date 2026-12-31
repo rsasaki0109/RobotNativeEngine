@@ -1947,6 +1947,25 @@ impl Nav {
     /// Whether going along the path from `along_m` at `speed_m_s` would bring it too near to
     /// something that moves.
     fn meets(&self, path: &Path2d, along_m: f64, speed_m_s: f64) -> bool {
+        self.gets_near_mover(|here, ahead_s| {
+            let at = path.point_at_distance(along_m + speed_m_s * ahead_s);
+            at.map_or(here, |at| Vec3::new(at.x, at.y, 0.0))
+        })
+    }
+
+    /// Whether walking on at so many m/s ahead and to the left would bring it too near to something that moves.
+    pub fn walks_into(&self, [ahead_m_s, left_m_s]: [f64; 2]) -> bool {
+        let (sin, cos) = self.pose().yaw_rad.sin_cos();
+        let speed = Vec3::new(
+            cos * ahead_m_s - sin * left_m_s,
+            sin * ahead_m_s + cos * left_m_s,
+            0.0,
+        );
+        self.gets_near_mover(|here, ahead_s| here + speed * ahead_s)
+    }
+
+    /// Whether it gets too near to something that moves, being at `after` in so many seconds.
+    fn gets_near_mover(&self, after: impl Fn(Vec3, f64) -> Vec3) -> bool {
         let here = self.pose();
         let here = Vec3::new(here.x_m, here.y_m, 0.0);
         self.movers.around().iter().any(|mover| {
@@ -1954,11 +1973,7 @@ impl Nav {
             let least = KEEP_OFF_M.min((mover.at - here).length() - 0.02);
             (1..=8).any(|part| {
                 let ahead_s = LOOK_AHEAD_S * f64::from(part) / 8.0;
-                let at = path
-                    .point_at_distance(along_m + speed_m_s * ahead_s)
-                    .unwrap_or(here);
-                let at = Vec3::new(at.x, at.y, 0.0);
-                (mover.after(ahead_s) - at).length() < least
+                (mover.after(ahead_s) - after(here, ahead_s)).length() < least
             })
         })
     }
@@ -2310,6 +2325,26 @@ mod tests {
             !is_done && nav.command[2] > 0.0
         };
         assert!(!turns_back(0.2) && turns_back(3.0));
+    }
+
+    #[test]
+    fn it_does_not_walk_into_someone_but_past_and_away() {
+        let go2 = Quadruped::go2().unwrap();
+        let mut nav = Nav::new(
+            &go2,
+            std::array::from_fn(|joint| [0.0, 0.8, -1.6][joint % 3]),
+        );
+        assert!(!nav.walks_into([0.3, 0.0]));
+        let someone: Vec<_> = (0..30)
+            .map(|i| {
+                let (sin, cos) = (f64::from(i) * 0.7).sin_cos();
+                let up = 0.3 + 0.04 * f64::from(i);
+                (Vec3::new(1.0 + 0.15 * cos, 0.15 * sin, up), false)
+            })
+            .collect();
+        nav.movers.see(&someone, |_| false, 1.0, 0.1);
+        assert!(nav.walks_into([0.3, 0.0]));
+        assert!(!nav.walks_into([0.0, 0.1]) && !nav.walks_into([-0.2, 0.0]));
     }
 
     #[test]

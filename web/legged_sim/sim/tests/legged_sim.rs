@@ -1285,6 +1285,17 @@ fn brings_the_thing_to_its_place_after_a_fall() {
 }
 
 #[test]
+fn thrown_down_as_it_lets_go_it_looks_where_the_thing_was_to_be() {
+    let mut sim = house_with_arm(1);
+    let start = sim.status().unwrap().position_m;
+    let (errand, at, _) = fetch_it(&mut sim, 2, Some(fetch::Stage::Leaving));
+    assert_eq!(errand.outcome, Some(fetch::Outcome::Brought), "{errand:?}");
+    assert!(sim.status().unwrap().falls >= 1);
+    let off_m = (at.x - start[0] - fetch::AHEAD_M).hypot(at.y - start[1]);
+    assert!(off_m < 0.2, "{off_m}");
+}
+
+#[test]
 fn takes_no_wall_the_other_way_round_for_the_one_beside_it_after_a_fall() {
     let mut sim = Sim::new(&Options {
         course: Kind::House,

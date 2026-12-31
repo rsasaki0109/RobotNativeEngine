@@ -175,6 +175,8 @@ pub struct Arm {
     /// Where the joints are sent now, and where they end.
     now: Pose,
     to: Pose,
+    /// Where the joints ought to be by now with nothing in their way: the damping holds them back.
+    free: Pose,
     /// The share of the most rate at which it turns.
     pace: f64,
     open_m: [f64; 2],
@@ -194,6 +196,7 @@ impl Arm {
             fingers: [link(robot, FINGERS[0])?, link(robot, FINGERS[1])?],
             now: STOWED,
             to: STOWED,
+            free: STOWED,
             pace: 1.0,
             open_m: [0.0; 2],
         })
@@ -240,6 +243,13 @@ impl Arm {
         grip(&self.pose(joint_positions_rad)).z - grip(&self.now).z
     }
 
+    /// Where the point between the pads is, and how much higher than it ought to be by now with nothing in
+    /// its way, in metres: it has come down on something.
+    pub fn stopped(&self, joint_positions_rad: &[f64]) -> (Vec3, f64) {
+        let is_at = grip(&self.pose(joint_positions_rad));
+        (is_at, is_at.z - grip(&self.free).z)
+    }
+
     /// The point between the pads where the motors are sent now.
     pub fn sent(&self) -> Vec3 {
         grip(&self.now)
@@ -268,6 +278,9 @@ impl Arm {
             } else {
                 to
             };
+        }
+        for (free, now) in self.free.iter_mut().zip(self.now) {
+            *free += (now - *free) * (DT_S * ARM_GAINS[0] / ARM_GAINS[1]);
         }
         let step = (self.open_m[1] - self.open_m[0]).clamp(-FINGER_M_S * DT_S, FINGER_M_S * DT_S);
         self.open_m[0] += step;
@@ -437,5 +450,64 @@ mod tests {
         );
         assert!((is.rotation * Vec3::Y - rotation * Vec3::Y).length() < 1.0e-6);
         assert!((robot.mass_kg() - 17.5).abs() < 0.2, "{}", robot.mass_kg());
+    }
+
+    #[test]
+    fn the_top_of_a_jar_does_not_fit_between_the_points_of_the_palm() {
+        const JAR_RADIUS_M: f64 = 0.03;
+        let robot = robot().expect("robot");
+        let palm = link(&robot, "arm_hand").expect("hand");
+        let points = grip_points(&robot).expect("points");
+        let points: Vec<_> = points.iter().filter(|point| point.link == palm).collect();
+        for y in [-0.012, 0.0, 0.012] {
+            for z in [-0.01, 0.0, 0.01] {
+                let middle = Vec3::new(0.05, y, z);
+                let nearest = points
+                    .iter()
+                    .map(|point| (point.center_local_m - middle).length())
+                    .fold(f64::INFINITY, f64::min);
+                assert!(nearest < 0.6 * JAR_RADIUS_M, "{middle}: {nearest}");
+            }
+        }
+    }
+
+    #[test]
+    fn it_feels_what_the_hand_comes_down_on_and_not_the_way_down() {
+        let robot = robot().expect("robot");
+        // The hand goes down 10 cm, and from `stops_m` on something is in its way. How far off it seems at most.
+        let most_m = |x_m: f64, stops_m: f64| {
+            let mut arm = Arm::new(&robot).expect("arm");
+            let n = robot.model().nv();
+            let mut is = vec![0.0; n];
+            let to = |z: f64| reach(Vec3::new(x_m, 0.0, z), 1.35, 0.0).expect("in reach");
+            let mut most = 0.0_f64;
+            for step in 0..1500 {
+                arm.go(to(if step < 1000 { 0.0 } else { -0.1 }));
+                let mut command = JointCommand::positions(is.clone());
+                command.feedforward_nm = vec![0.0; n];
+                let (mut kp, mut kd) = (vec![0.0; n], vec![0.0; n]);
+                arm.drive(Quat::IDENTITY, &mut command, [&mut kp, &mut kd], &is);
+                let before = arm.pose(&is);
+                for joint in &arm.joints[..5] {
+                    // What holds the motors back is their damping.
+                    let rate =
+                        kp[*joint] / kd[*joint] * (command.positions_rad[*joint] - is[*joint]);
+                    is[*joint] += rate * DT_S;
+                }
+                if step >= 1000 && grip(&arm.pose(&is)).z < -stops_m {
+                    for (joint, angle) in arm.joints.iter().zip(before) {
+                        is[*joint] = angle;
+                    }
+                }
+                if step >= 1000 {
+                    most = most.max(arm.stopped(&is).1);
+                }
+            }
+            most
+        };
+        for x_m in [0.45, 0.6] {
+            assert!(most_m(x_m, 1.0) < 0.002, "{}", most_m(x_m, 1.0));
+            assert!(most_m(x_m, 0.05) > 0.03, "{}", most_m(x_m, 0.05));
+        }
     }
 }
