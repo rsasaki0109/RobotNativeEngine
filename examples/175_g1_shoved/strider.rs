@@ -6,7 +6,9 @@
 //! stands on, faster the further it is from it. A foot put down a certain
 //! way behind that point lets the walk go on as before.
 
+use crate::footing::Footing;
 use crate::rough::{Lies, Rough, Sight};
+use crate::route;
 use g1_parkour::plant::{upright, Body, State, CONTROL_HZ};
 use g1_parkour::walk::{
     hold_rotation, soles, stand_angle, FEET, FRICTION, GRAVITY_M_S2, HEIGHT_M, SOLE, SOLE_MIDDLE,
@@ -28,6 +30,15 @@ const APART_M: [f64; 2] = [0.15, 0.60];
 /// Longest step.
 const LONGEST_M: f64 = 0.50;
 pub const STRIDE_M: f64 = 0.28;
+/// The least of these where there is hardly any grip, and the first on ground
+/// that rocks.
+const SLICK_STRIDE_M: f64 = 0.07;
+const SLICK_WIDTH_M: f64 = 0.16;
+const SLICK_SWING_S: f64 = 0.30;
+const LOOSE_STRIDE_M: f64 = 0.14;
+/// When in a swing the other foot has settled, and is not about to roll off.
+const SETTLED_S: f64 = 0.05;
+const LEAVES_S: f64 = 0.20;
 /// Furthest back to its line in one step.
 const RETURNS_M: f64 = 0.05;
 /// From the middle of the sole to where the ground can push.
@@ -43,6 +54,18 @@ const LAST_S: f64 = 0.06;
 const CALM_S: f64 = 0.1;
 const TOPS: f64 = 0.6;
 const DOWN_S: f64 = 0.15;
+/// The same when it picks its places: quicker up and down, but no quick steps.
+const PICKS_QUICK_S: f64 = 0.28;
+const PICKS_TOPS: f64 = 0.5;
+const PICKS_DOWN_S: f64 = 0.11;
+/// It passes this much over what is on its way, first goes straight up this
+/// long before anything higher than that, and is as good as there this close.
+const CLEARS_M: f64 = 0.05;
+const WAITS_S: f64 = 0.07;
+const LOW_EDGE_M: f64 = 0.012;
+const ARRIVED_M: f64 = 0.03;
+/// This close to the goal the ground is even, and it stops picking.
+const NEAR_M: f64 = 0.5;
 /// How fast it turns to lie as the place does that it is seen to go to, and
 /// how much of that place counts, from the middle of the sole.
 const TURNS_S: f64 = 0.05;
@@ -188,6 +211,16 @@ pub struct Strider {
     pub reacts: bool,
     calm: usize,
     gait: Gait,
+    /// Whether it picks good places for its feet, near where they would go.
+    pub picks: bool,
+    /// Where the foot would go if every place were good.
+    wish: Vec3,
+    /// Height of the foot that stands.
+    stand_m: f64,
+    /// Where the next steps go, this one first.
+    route: Vec<Vec3>,
+    /// Set when it learns how slippery and how loose the ground is.
+    pub footing: Option<Footing>,
     /// Set on ground that is neither flat nor known.
     pub rough: Option<Rough>,
     /// How the place lies where the swinging foot goes, if it is seen.
@@ -224,6 +257,11 @@ impl Strider {
             reacts,
             calm: 0,
             gait: FLAT,
+            picks: false,
+            wish: Vec3::ZERO,
+            stand_m: 0.0,
+            route: Vec::new(),
+            footing: None,
             rough: None,
             lies: None,
             up: Vec3::Y,
@@ -237,6 +275,11 @@ impl Strider {
         self.gait = ROUGH;
         self.rough = Some(Rough::new(self.goal.y));
         self
+    }
+
+    /// Where the next steps are planned to go, if it picks its places.
+    pub fn route(&self) -> &[Vec3] {
+        &self.route
     }
 
     pub fn stands(&self) -> bool {
@@ -253,25 +296,66 @@ impl Strider {
         self.calm = 0;
     }
 
+    /// How far a step goes ahead and beside the other foot: less on ground that
+    /// is slippery, and not as far ahead on loose ground.
+    fn paces(&self) -> (f64, f64) {
+        let Some(footing) = &self.footing else {
+            return (STRIDE_M, WIDTH_M);
+        };
+        let loose_m = LOOSE_STRIDE_M + (STRIDE_M - LOOSE_STRIDE_M) * footing.firm;
+        let stride_m = footing.between(SLICK_STRIDE_M, STRIDE_M);
+        (
+            stride_m.min(loose_m),
+            footing.between(SLICK_WIDTH_M, WIDTH_M),
+        )
+    }
+
+    /// Feels the ground with the feet that stand.
+    fn feel(&mut self, state: &State, planted: [bool; 2], touches: [bool; 2]) {
+        let (Some(footing), Some(rough)) = (&mut self.footing, &self.rough) else {
+            return;
+        };
+        let feet: Vec<_> = (0..2)
+            .filter(|foot| planted[*foot] && touches[*foot])
+            .map(|foot| (self.feet[foot], rough.pads[foot]))
+            .collect();
+        let swung_s = match self.phase {
+            Phase::Steps { into_s, .. } => into_s - self.double_s,
+            Phase::Stands => 0.0,
+        };
+        footing.feel(state, &feet, (SETTLED_S..LEAVES_S).contains(&swung_s));
+    }
+
     /// Decides the step under way; gives where the ground is to push.
-    fn decide(&mut self, foot: usize, into_s: f64, state: &State, soles: [Vec3; 2]) -> Vec3 {
+    fn decide(
+        &mut self,
+        foot: usize,
+        into_s: f64,
+        state: &State,
+        soles: [Vec3; 2],
+        sight: Option<&dyn Sight>,
+    ) -> Vec3 {
         let (w, gait) = (omega(), self.gait);
+        self.stand_m = soles[1 - foot].y;
         let tip = flat(state.com + state.com_velocity / w);
         let stand = flat(soles[1 - foot]);
         let side = if foot == 0 { -1.0 } else { 1.0 };
+        let (stride_m, width_m) = self.paces();
         // The usual step: ahead, and a little toward the line.
-        let ahead = (self.goal.x - stand.x).clamp(-STRIDE_M, STRIDE_M);
-        let middle = stand.z + 0.5 * side * WIDTH_M;
+        let ahead = (self.goal.x - stand.x).clamp(-stride_m, stride_m);
+        let middle = stand.z + 0.5 * side * width_m;
         let back = (0.5 * (self.goal.z - middle)).clamp(-RETURNS_M, RETURNS_M);
-        let usual = stand + Vec3::new(ahead, 0.0, side * WIDTH_M + back);
+        let usual = stand + Vec3::new(ahead, 0.0, side * width_m + back);
         // How far the tipping point is to be from the new foot when the weight
         // comes over it, for the walk to go on like that.
         let grows = (w * (gait.double_s + gait.swing_s)).exp();
         let lead = Vec3::new(
             ahead / (grows - 1.0),
             0.0,
-            back / (grows - 1.0) - side * WIDTH_M / (grows + 1.0),
+            back / (grows - 1.0) - side * width_m / (grows + 1.0),
         );
+        self.plan(into_s, side, soles, sight);
+        let (usual, lead) = self.leads(side, grows).unwrap_or((usual, lead));
         self.usual = usual;
         // The weight goes over to the standing foot meanwhile.
         let (from, hold_s, double_s) = (self.from, self.hold_s, self.double_s);
@@ -320,9 +404,10 @@ impl Strider {
             stand + Vec3::new(x, 0.0, side * z)
         };
         if self.reacts && swung < self.swing_s - LAST_S {
-            let (was_s, was) = (self.swing_s, self.to);
+            let (was_s, was) = (self.swing_s, self.wish);
             let mut best = f64::INFINITY;
-            let soonest = QUICK_S.max(swung + LAST_S).min(gait.swing_s);
+            let quick_s = if self.picks { PICKS_QUICK_S } else { QUICK_S };
+            let soonest = quick_s.max(swung + LAST_S).min(gait.swing_s);
             for k in 0..=12 {
                 let swing_s = gait.swing_s + (soonest - gait.swing_s) * f64::from(k) / 12.0;
                 let wish = usual + off(left_of(swing_s)).1;
@@ -333,16 +418,24 @@ impl Strider {
                 if price < best {
                     best = price;
                     self.swing_s = swing_s;
-                    self.to = to;
+                    self.wish = to;
                 }
             }
             if self.rough.is_some() && into_s > TICK_S {
                 // Not every sway of the body moves the foot.
                 let rate = TICK_S / CALM_S;
                 self.swing_s = was_s + rate * (self.swing_s - was_s);
-                self.to = was + (self.to - was) * rate;
+                self.wish = was + (self.wish - was) * rate;
             }
-        } else if self.reacts && self.rough.is_some() && swung > self.swing_s {
+            self.to = match sight {
+                Some(sight) if self.picks => {
+                    let meant = (into_s > TICK_S).then_some(self.to);
+                    let reaches = |to| (within(to) - to).length() < 1.0e-9;
+                    route::pick(sight, self.wish, self.stand_m, meant, reaches)
+                }
+                _ => self.wish,
+            };
+        } else if self.reacts && self.rough.is_some() && !self.picks && swung > self.swing_s {
             // The ground is lower than expected: the foot goes on with the body.
             self.to = within(usual + off(0.05).1);
         } else if !self.reacts {
@@ -359,6 +452,40 @@ impl Strider {
         } else {
             over + (now * PULL).clamp(-SOLE_HALF_M, SOLE_HALF_M)
         }
+    }
+
+    /// Plans the next steps over good places, as the step begins and as its
+    /// foot leaves the ground.
+    fn plan(&mut self, into_s: f64, side: f64, soles: [Vec3; 2], sight: Option<&dyn Sight>) {
+        let (true, Some(sight)) = (self.picks, sight) else {
+            return;
+        };
+        let stand = soles[usize::from(side < 0.0)];
+        let begins = into_s <= TICK_S;
+        if self.goal.x - stand.x < NEAR_M {
+            self.route.clear();
+        } else if begins || (into_s - self.double_s).abs() < 0.5 * TICK_S {
+            if begins && !self.route.is_empty() {
+                self.route.remove(0);
+            }
+            self.route = route::plan(sight, stand, side, &self.route);
+        }
+    }
+
+    /// Where the first of the planned steps goes, and how far the tipping point
+    /// is to be from it as the weight comes over it, to go on along the others.
+    fn leads(&self, side: f64, grows: f64) -> Option<(Vec3, Vec3)> {
+        let (last, before) = self.route.split_last()?;
+        // Back from the last of them, after which it goes on evenly.
+        let side = if before.len() % 2 == 0 { side } else { -side };
+        let ahead = route::STRIDE_M / (grows - 1.0);
+        let mut tip = flat(*last) + Vec3::new(ahead, 0.0, -side * WIDTH_M / (grows + 1.0));
+        for step in before.iter().rev() {
+            let step = flat(*step);
+            tip = step + (tip - step) / grows;
+        }
+        let first = flat(self.route[0]);
+        Some((first, tip - first))
     }
 
     /// Torques for the next tick. `touches` says which feet feel the ground;
@@ -379,7 +506,13 @@ impl Strider {
             };
             rough.follow(state, soles, bears);
             if let Some(sight) = sight {
-                rough.look(state, sight);
+                if let (false, Phase::Steps { foot, .. }) = (self.route.is_empty(), self.phase) {
+                    let mut places = vec![soles[foot], soles[1 - foot]];
+                    places.extend(&self.route);
+                    rough.tread(state, &places);
+                } else {
+                    rough.look(state, sight);
+                }
             }
         }
         let mut frames = Vec::new();
@@ -390,7 +523,7 @@ impl Strider {
                 middle + (tip - middle) * PULL
             }
             Phase::Steps { foot, into_s } => {
-                let push_at = self.decide(foot, into_s, state, soles);
+                let push_at = self.decide(foot, into_s, state, soles, sight);
                 self.lies = sight.and_then(|sight| sight.lies(self.to.x, self.to.z, SOLE_REACH_M));
                 if into_s >= self.double_s {
                     planted[foot] = false;
@@ -402,7 +535,7 @@ impl Strider {
                             rough.learn(soles[1 - foot], soles[foot], toe.y / toe.x);
                         }
                     }
-                    frames.push(self.swing(body, state, foot, into_s - self.double_s));
+                    frames.push(self.swing(body, state, foot, into_s - self.double_s, sight));
                 } else {
                     self.way = Way {
                         at: soles[foot],
@@ -415,13 +548,21 @@ impl Strider {
         if let Some(rough) = &mut self.rough {
             rough.press(planted);
         }
+        self.feel(state, planted, touches);
         let torque = self.solve(body, state, planted, frames, push_at);
         self.advance(soles, touches);
         torque
     }
 
     /// Leads the foot in the air one tick on.
-    fn swing(&mut self, body: &Body, state: &State, foot: usize, swung_s: f64) -> FrameTask {
+    fn swing(
+        &mut self,
+        body: &Body,
+        state: &State,
+        foot: usize,
+        swung_s: f64,
+        sight: Option<&dyn Sight>,
+    ) -> FrameTask {
         let left_s = self.swing_s - swung_s;
         let gait = self.gait;
         let (low_m, top_m, slope, rises_s) = if let Some(rough) = self.rough {
@@ -432,25 +573,53 @@ impl Strider {
                 .map_or(stand.y + rough.slope * (self.to.x - stand.x), |lies| {
                     lies.height_m
                 });
-            // A swing cut short does not lift the foot faster, but less.
-            let left_up_s = TOPS * gait.swing_s - swung_s;
-            let rises = left_up_s > 0.0 && left_s > DOWN_S;
-            let rises_s = rises.then_some(left_up_s.max(0.08));
-            (
-                low_m,
-                low_m.max(stand.y) + gait.lift_m,
-                rough.slope,
-                rises_s,
-            )
+            let mut over = low_m.max(stand.y) + gait.lift_m;
+            if let (true, Some(sight)) = (self.picks, sight) {
+                for k in 1..=8 {
+                    let on = self.way.at.lerp(self.to, f64::from(k) / 8.0);
+                    over = over.max(sight.place(on.x, on.z).highest_m + CLEARS_M);
+                }
+            }
+            let (left_up_s, least_s, down_s) = if self.picks {
+                (PICKS_TOPS * self.swing_s - swung_s, 0.06, PICKS_DOWN_S)
+            } else {
+                // A swing cut short does not lift the foot faster, but less.
+                (TOPS * gait.swing_s - swung_s, 0.08, DOWN_S)
+            };
+            let rises = left_up_s > 0.0 && left_s > down_s;
+            let rises_s = rises.then_some(left_up_s.max(least_s));
+            (low_m, over, rough.slope, rises_s)
         } else {
             let top_s = 0.4 * self.swing_s - swung_s;
             let rises_s = (top_s > 0.02).then_some(top_s);
             (self.goal.y, self.goal.y + gait.lift_m, 0.0, rises_s)
         };
+        let sight = sight.filter(|_| self.picks);
+        // First straight up, for its toes not to catch on what is just ahead.
+        let waits = swung_s < WAITS_S
+            && left_s > 2.0 * LAST_S
+            && sight.is_some_and(|sight| {
+                let at = soles(body, state)[foot];
+                [0.03, 0.06, 0.09]
+                    .into_iter()
+                    .any(|ahead| sight.place(at.x + ahead, at.z).highest_m > at.y + LOW_EDGE_M)
+            });
         let way = &mut self.way;
         if left_s > 0.0 {
-            way.aside(self.to, left_s);
+            way.aside(if waits { way.at } else { self.to }, left_s);
             let (height, by_s) = rises_s.map_or((low_m, left_s), |rises_s| (top_m, rises_s));
+            let height = match sight {
+                // It stays above an edge until it is past it.
+                Some(sight) if rises_s.is_none() && flat(self.to - way.at).length() > ARRIVED_M => {
+                    let under_m = sight.place(way.at.x, way.at.z).highest_m;
+                    if under_m > low_m + 0.02 {
+                        height.max(under_m + 0.03)
+                    } else {
+                        height
+                    }
+                }
+                _ => height,
+            };
             glide(
                 &mut way.at.y,
                 &mut way.velocity.y,
@@ -525,6 +694,9 @@ impl Strider {
         self.calm = if there { self.calm + 1 } else { 0 };
         self.from = flat(soles[1 - foot]);
         self.hold_s = (self.swing_s - swung).max(0.0);
+        if let Some(footing) = &self.footing {
+            self.gait.swing_s = footing.between(SLICK_SWING_S, ROUGH.swing_s);
+        }
         self.swing_s = self.gait.swing_s;
         self.double_s = self.gait.double_s + self.hold_s;
         self.phase = if self.calm >= 2 {
@@ -571,6 +743,10 @@ impl Strider {
             position_gain_s_inv2: 0.0,
             velocity_gain_s_inv: 0.0,
         };
+        let grip = self
+            .footing
+            .as_ref()
+            .map_or(FRICTION, |footing| footing.grip);
         let mut contacts = Vec::new();
         for foot in standing() {
             let link = body.link(FEET[foot]);
@@ -581,7 +757,7 @@ impl Strider {
                 })
             };
             let pads = (0..4).filter(bears);
-            contacts.extend(pads.map(|pad| ContactPoint::new(link, SOLE[pad], FRICTION)));
+            contacts.extend(pads.map(|pad| ContactPoint::new(link, SOLE[pad], grip)));
         }
         for link in [0, self.torso] {
             let motion = &state.motions[link];

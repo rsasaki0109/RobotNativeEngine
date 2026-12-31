@@ -43,6 +43,9 @@ pub struct Candidate {
     pub cut: bool,
     /// It is at the end of the camera's reach, where nothing more can be said.
     pub far: bool,
+    /// Which way its longer side points, seen from above: the cosine and the sine of twice that angle,
+    /// times how much longer it is, from 0 for a round thing to 1; 0 too if that cannot be seen.
+    pub longer: [f32; 2],
 }
 
 /// A wide level surface is at least so far across, and seen in so many pixels.
@@ -83,6 +86,8 @@ const GOES_ON_M: f32 = 0.6;
 const ALIKE: f32 = 4.0;
 /// Seen from this much higher than its top, the top is what the camera sees.
 const ABOVE_M: f32 = 0.1;
+/// In fewer pixels than this anything may look long.
+const LONGER_PIXELS: usize = 12;
 /// Half the depth of a thing, about.
 const HALF_THING_M: f32 = 0.025;
 /// Looking down at least this steeply (the sine), a camera sees mostly the top.
@@ -283,6 +288,20 @@ fn too_large(image: &Depth, pixels: &[usize]) -> bool {
     across(image, pixels).max(hi - lo) > LARGEST_M + blur
 }
 
+/// [`Candidate::longer`] of what is seen at `points`.
+fn longer<I: ExactSizeIterator<Item = [f32; 3]>>(points: impl Fn() -> I) -> [f32; 2] {
+    let n = points().len() as f32;
+    let middle = [0, 1].map(|k| points().map(|p| p[k]).sum::<f32>() / n);
+    let (mut twice, mut all) = ([0.0f32; 2], 0.0f32);
+    for p in points() {
+        let (x, y) = (p[0] - middle[0], p[1] - middle[1]);
+        twice[0] += x * x - y * y;
+        twice[1] += 2.0 * x * y;
+        all += x * x + y * y;
+    }
+    twice.map(|v| v / all.max(1e-9))
+}
+
 /// Compares what is connected in `pixels` with the kinds of things.
 fn candidate(
     image: &Depth,
@@ -391,7 +410,13 @@ fn candidate(
         at[1] += p[1] * (1.0 + push);
         n += 1.0;
     }
+    let longer = if from_above && !cut && pixels.len() >= LONGER_PIXELS {
+        longer(points)
+    } else {
+        [0.0; 2]
+    };
     Candidate {
+        longer,
         at: at.map(|v| v / n),
         top,
         cut,
@@ -507,6 +532,12 @@ pub(crate) mod tests {
             assert!((one.top + BASE_Z - 0.05).abs() < 0.002);
             assert!(!one.cut && !one.far);
         }
+        // They are as long as they are wide; two of them side by side are not.
+        assert!(found.iter().all(|c| c.longer[0].hypot(c.longer[1]) < 0.1));
+        let two = [0.1, 0.15].map(|y| ([0.7, y], 0.025, RED));
+        let (long, _) = find(&from_above(&two), &models(&[RED]));
+        assert_eq!(long.len(), 1);
+        assert!(long[0].longer[0] < -0.4 && long[0].longer[1].abs() < 0.1);
         // What the image's edge cuts off may be larger, and is less surely a thing.
         let edge = from_above(&[([0.6, 0.3], 0.025, RED)]);
         let (cut, _) = find(&edge, &models(&[RED]));

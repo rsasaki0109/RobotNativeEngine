@@ -375,6 +375,63 @@ moves and the contacts of its soles it reads from the simulator, without noise, 
 the map does not drift as a real one would. Some motors reach their limits.
 [source](../examples/176_g1_rough_ground/main.rs)*
 
+![A Unitree G1 on uneven slabs: the one that only fits its feet to the ground stumbles and falls, the one that picks its footholds, its next steps drawn in white, walks over the slabs, up and down a flight of stairs and over more slabs to the end](media/showcase-g1-footholds.gif)
+
+*Slabs that differ in height by up to 6 cm, and three stairs of 7 cm up and down.
+Both robots see them with the LiDAR. The first is the walk from above, which steps
+where its stride takes it: a foot lands across an edge or catches on one. The second
+picks its places. It plans six steps ahead over ground with no edge under the sole
+and no riser right before the toes (white), leads its body to suit those steps, and
+at each moment puts the foot on the best place near where its balance wants it. Close
+to a riser it lifts the foot straight up first, and over an edge it keeps it up until
+it is past.*
+
+| Slabs differ by | Stairs | Sunk slabs | Fits its feet to the ground | Picks its places |
+|---|---|---|---|---|
+| 3 cm | 4 cm | none | 5 of 16 | 16 of 16 |
+| 6 cm | none | none | 3 of 16 | 16 of 16 |
+| level | 7 cm | none | 0 of 16 | 14 of 16 |
+| 6 cm | 7 cm | none | 0 of 16 | 14 of 16 |
+| 6 cm | 7 cm | 10 % | 0 of 16 | 9 of 16 |
+| 8 cm | 9 cm | none | 0 of 16 | 5 of 16 |
+
+*Who gets to the end of 11.3 m, on sixteen grounds from seeds that nothing was tuned
+on (`--sweep`); the film shows the first of the fourth row. Sunk slabs lie 30 cm
+lower. When balance leaves no good place in reach, it still steps on an edge: 95 of
+769 steps in the fourth row, against 108 of 273. All tops are level and nothing slips
+or tips. The robot is told that the first 1 m is flat, and it reads its own position
+and motion from the simulator without noise.
+[source](../examples/178_g1_footholds/main.rs)*
+
+![A Unitree G1 on slabs that rock, brown, and then on ice, blue: the first robot slips as it steps on the ice and falls, the second walks over the slabs, slows to small steps on the ice and gets to the end](media/showcase-g1-loose-ground.gif)
+
+*Slabs that rock on a stub under their middle (brown), their edges going down by up to
+2 cm, and then ice with a friction of 0.1 (blue). The robot sees neither. The first
+is the walk that feels bumps and ramps; it pushes harder than the ice can hold and
+falls. The second finds out with its feet. While a foot that stands slides, the
+friction is all that slows the body, so it tells the friction from that, asks no more
+of the ground from then on, and takes smaller, narrower and quicker steps. When the
+ground turns under a flat sole it takes shorter steps too.*
+
+| Rocking slabs | Slick slabs | Feels bumps and ramps | Learns its footing |
+|---|---|---|---|
+| all, by 2 cm | none | 8 of 16 | 11 of 16 |
+| all, by 3 cm | none | 4 of 16 | 11 of 16 |
+| none | all, friction 0.3 | 0 of 16 | 16 of 16 |
+| none | all, friction 0.1 | 0 of 16 | 15 of 16 |
+| none | half, friction 0.1 | 0 of 16 | 13 of 16 |
+| first half, by 2 cm | second half, friction 0.1 | 0 of 16 | 13 of 16 |
+| half, by 2 cm | half, friction 0.3 | 0 of 16 | 3 of 16 |
+| half, by 2 cm | half, friction 0.1 | 0 of 16 | 2 of 16 |
+
+*Who gets to the end of 11.3 m, on sixteen pavings from seeds that nothing was tuned
+on (`--sweep`). They were counted twice: after the first count one parameter was
+changed, chosen on other seeds. The film shows the first of the sixth row. In the last two rows the kinds are mixed, a quarter of the slabs
+are both, and it mostly falls. The slabs are level at rest. How the feet and the body
+move is read from the simulator without noise; a real robot would have to estimate
+that.
+[source](../examples/179_g1_loose_ground/main.rs)*
+
 ![A Unitree G1 on a snowboard: it turns down a slope between trees, jumps over a kicker, turns over backwards once over a second one, lands and rides on](media/showcase-g1-snowboard.gif)
 
 *A G1 with its feet fixed to a snowboard rides 328 m in 36 s: three curves, a

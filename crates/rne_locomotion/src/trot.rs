@@ -32,6 +32,35 @@ pub struct TrotParams {
     pub heading_gain_per_s: f64,
     /// Largest horizontal touchdown offset from the stand foot, in meters.
     pub max_step_m: f64,
+    /// How much further out to its side each foot stands on a slope than in the stand pose, in
+    /// meters: that makes it harder to tip over sideways.
+    pub brace_wider_m: f64,
+    /// How much lower the body is on a slope than in the stand pose, in meters.
+    pub brace_lower_m: f64,
+    /// How long after [`TrotController::reset_on_feet`] it does so, in seconds: having got up from a
+    /// fall it may stand where it would not have gone.
+    pub brace_s: f64,
+}
+
+impl TrotParams {
+    /// Where the feet stand in the level frame when nothing moves them, relative to the body, on
+    /// ground that rises by so much per meter once the gait has taken it on.
+    pub fn stand_feet_m(&self, quadruped: &Quadruped, rise: f64) -> [Vec3; 4] {
+        self.braced_feet_m(quadruped, bracing(rise))
+    }
+
+    fn braced_feet_m(&self, quadruped: &Quadruped, braced: f64) -> [Vec3; 4] {
+        quadruped.legs().map(|leg| {
+            let foot = leg.stand_foot_m;
+            let out_m = foot.y.signum() * self.brace_wider_m;
+            foot + Vec3::new(0.0, out_m, self.brace_lower_m) * braced
+        })
+    }
+}
+
+/// What share of the bracing ground takes that rises by so much per meter.
+fn bracing(rise: f64) -> f64 {
+    ((rise - BRACES_SLOPE[0]) / (BRACES_SLOPE[1] - BRACES_SLOPE[0])).clamp(0.0, 1.0)
 }
 
 impl Default for TrotParams {
@@ -47,6 +76,9 @@ impl Default for TrotParams {
             attitude_gain: 0.5,
             heading_gain_per_s: 2.0,
             max_step_m: 0.14,
+            brace_wider_m: 0.0,
+            brace_lower_m: 0.0,
+            brace_s: 0.0,
         }
     }
 }
@@ -64,6 +96,14 @@ pub struct VelocityCommand {
 
 /// How fast the ground's slope is taken on, in seconds.
 const SLOPE_TAU_S: f64 = 0.4;
+/// From the first of these slopes on it braces itself, fully on the second, as rise per meter.
+const BRACES_SLOPE: [f64; 2] = [0.08, 0.2];
+/// How long it takes to brace itself, and to stand as on level ground again, in seconds.
+const BRACES_S: f64 = 0.3;
+const EASES_S: f64 = 1.5;
+/// It also braces itself beside a step: if the ground seen so far from its middle, in meters, is as much
+/// higher or lower as on such a slope.
+const BESIDE_M: f64 = 0.35;
 /// Steepest slope leaned with, as rise per meter.
 const MAX_SLOPE: f64 = 0.5;
 /// How fast a stance foot goes to the height of its ground, and reaches for ground that is not
@@ -230,6 +270,29 @@ fn level_around(seen: SeenGround, x: f64, y: f64) -> bool {
     rises.into_iter().all(|holds| holds)
 }
 
+/// How much the ground seen around the body rises or falls from its middle, per meter.
+fn rise_around(seen: SeenGround) -> f64 {
+    let Some(here) = seen(0.0, 0.0) else {
+        return 0.0;
+    };
+    let d = BESIDE_M * std::f64::consts::FRAC_1_SQRT_2;
+    let r = BESIDE_M;
+    [
+        (r, 0.0),
+        (d, d),
+        (0.0, r),
+        (-d, d),
+        (-r, 0.0),
+        (-d, -d),
+        (0.0, -r),
+        (d, -d),
+    ]
+    .into_iter()
+    .filter_map(|(x, y)| seen(x, y))
+    .map(|height| (height - here).abs() / r)
+    .fold(0.0, f64::max)
+}
+
 /// Where a swing goes over ground that is seen.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct Foothold {
@@ -271,6 +334,12 @@ pub struct TrotController {
     last_positions_rad: Option<Vec<f64>>,
     ground: Ground,
     footholds: [Option<Foothold>; 4],
+    /// How far it braces itself against the slope, from 0 to 1.
+    braced: f64,
+    /// For how much longer it does so, in seconds.
+    braces_for_s: f64,
+    /// See [`rise_around`].
+    rise_seen: f64,
 }
 
 impl TrotController {
@@ -286,6 +355,9 @@ impl TrotController {
             last_positions_rad: None,
             ground: Ground::default(),
             footholds: [None; 4],
+            braced: 0.0,
+            braces_for_s: 0.0,
+            rise_seen: 0.0,
         }
     }
 
@@ -301,6 +373,19 @@ impl TrotController {
     pub fn reset_on_feet(&mut self) {
         self.reset();
         self.ground.at_once = true;
+        self.braces_for_s = self.params.brace_s;
+    }
+
+    /// [`Self::reset`] for a robot that stands and is about to step: it keeps what its feet have felt of
+    /// the ground, so that on a slope the body does not swing as if it were level.
+    pub fn step_off(&mut self) {
+        *self = Self {
+            ground: self.ground,
+            braced: self.braced,
+            braces_for_s: self.braces_for_s,
+            rise_seen: self.rise_seen,
+            ..Self::new(self.params)
+        };
     }
 
     /// Controller tuning.
@@ -316,7 +401,7 @@ impl TrotController {
     /// Command that holds every foot at its stand position in the level
     /// frame, leveling the body without stepping.
     pub fn stand_targets(&self, quadruped: &Quadruped, state: &BaseState) -> JointCommand {
-        let feet = quadruped.legs().map(|leg| leg.stand_foot_m);
+        let feet = self.stand_feet_m(quadruped);
         self.to_joint_command(quadruped, state, &feet, [true; 4], None)
     }
 
@@ -330,11 +415,16 @@ impl TrotController {
         dt_s: f64,
     ) -> JointCommand {
         self.feel(quadruped, state, feedback, dt_s);
-        let mut feet = quadruped.legs().map(|leg| leg.stand_foot_m);
+        let mut feet = self.stand_feet_m(quadruped);
         for (foot, uneven) in feet.iter_mut().zip(self.ground.uneven_m) {
             foot.z += uneven;
         }
         self.to_joint_command(quadruped, state, &feet, [true; 4], Some(self.ground))
+    }
+
+    /// Where the feet stand now when nothing moves them, relative to the body.
+    fn stand_feet_m(&self, quadruped: &Quadruped) -> [Vec3; 4] {
+        self.params.braced_feet_m(quadruped, self.braced)
     }
 
     fn feel(
@@ -352,7 +442,20 @@ impl TrotController {
                 .map(|joint| feedback.joint_positions_rad[joint]);
             tilt * quadruped.leg_forward_kinematics(leg, angles)
         });
+        let at_once = self.ground.at_once;
         self.ground.feel(feet, feedback.loaded, state, dt_s);
+        let [ahead, left] = self.ground.slope;
+        self.braces_for_s = (self.braces_for_s - dt_s).max(0.0);
+        let wanted = if self.braces_for_s > 0.0 {
+            bracing(ahead.hypot(left).max(self.rise_seen))
+        } else {
+            0.0
+        };
+        self.braced += if at_once {
+            wanted - self.braced
+        } else {
+            (wanted - self.braced).clamp(-dt_s / EASES_S, dt_s / BRACES_S)
+        };
     }
 
     /// Advances the gait by `dt_s` and returns the actuator command that
@@ -413,6 +516,7 @@ impl TrotController {
     ) -> JointCommand {
         self.feel(quadruped, state, feedback, dt_s);
         self.ground.see(seen, feedback.loaded, dt_s);
+        self.rise_seen = rise_around(seen);
         let loaded = Some(feedback.loaded);
         self.advance(quadruped, state, command, dt_s, loaded, Some(seen))
     }
@@ -516,8 +620,7 @@ impl TrotController {
 
         let mut feet = [Vec3::ZERO; 4];
         let mut stance = [false; 4];
-        for (leg, geometry) in quadruped.legs().iter().enumerate() {
-            let stand = geometry.stand_foot_m;
+        for (leg, stand) in self.stand_feet_m(quadruped).into_iter().enumerate() {
             let phase = (self.time_s / params.period_s + LEG_PHASE[leg]).rem_euclid(1.0);
             let swing = phase < 0.5;
             let landed = &mut self.ground.landed[leg];
@@ -647,10 +750,12 @@ impl TrotController {
             velocities_rad_s: Vec::new(),
             feedforward_nm: vec![0.0; quadruped.actuated_count()],
         };
+        let stands = self.stand_feet_m(quadruped);
         for (leg, (geometry, foot)) in quadruped.legs().iter().zip(feet_level).enumerate() {
+            let stand = stands[leg];
             // Seen square to a slope, the feet below the body are ahead downhill.
             let shift = ground.map_or(Vec3::ZERO, |ground| {
-                Vec3::new(ground.slope[0], ground.slope[1], 0.0) * geometry.stand_foot_m.z
+                Vec3::new(ground.slope[0], ground.slope[1], 0.0) * stand.z
             });
             let angles = quadruped.leg_inverse_kinematics(leg, correction * (*foot + shift));
             let torques = if stance[leg] {
@@ -982,6 +1087,59 @@ mod tests {
             past = found.ahead_m - edge;
         }
         assert!((0.05..0.09).contains(&past.abs()), "{past}");
+    }
+
+    #[test]
+    fn braces_itself_on_a_slope_and_steps_off_as_it_stands() {
+        let go2 = Quadruped::go2().expect("go2");
+        let params = TrotParams {
+            brace_wider_m: 0.04,
+            brace_lower_m: 0.03,
+            brace_s: 1.0,
+            ..TrotParams::default()
+        };
+        let feedback = GroundFeedback {
+            joint_positions_rad: go2.stand_pose_rad(),
+            loaded: [true; 4],
+        };
+        // How the front left foot stands after `seconds` on ground that rises so up ahead.
+        let stand = |rise: f64, seconds: f64| {
+            let state = BaseState {
+                position_m: Vec3::ZERO,
+                rotation: Quat::from_rotation_y(-rise.atan()),
+                linear_velocity_m_s: Vec3::ZERO,
+                angular_velocity_rad_s: Vec3::ZERO,
+            };
+            let mut trot = TrotController::new(params);
+            trot.reset_on_feet();
+            for _ in 0..(seconds / 0.002) as usize {
+                trot.stand_on_ground(&go2, &state, &feedback, 0.002);
+            }
+            trot
+        };
+        let level = stand(0.0, 0.1).stand_feet_m(&go2);
+        let sloped = stand(0.3, 0.1);
+        for (leg, side) in [1.0, -1.0, 1.0, -1.0].into_iter().enumerate() {
+            assert_eq!(level[leg], go2.legs()[leg].stand_foot_m);
+            let moved = sloped.stand_feet_m(&go2)[leg] - level[leg];
+            assert!((moved - Vec3::new(0.0, 0.04 * side, 0.03)).length() < 1.0e-9);
+        }
+        let mut stepping = sloped.clone();
+        stepping.step_off();
+        assert_eq!(stepping.ground, sloped.ground);
+        assert_eq!(stepping.stand_feet_m(&go2), sloped.stand_feet_m(&go2));
+        assert_eq!(stepping.phase(), 0.0);
+    }
+
+    #[test]
+    fn a_step_beside_it_counts_as_a_slope() {
+        assert_eq!(rise_around(&|_, _| None), 0.0);
+        assert_eq!(rise_around(&|_, _| Some(-0.3)), 0.0);
+        let beside = rise_around(&|_, y| Some(-0.3 - 0.14 * f64::from(y < -0.2)));
+        assert!((beside - 0.4).abs() < 1.0e-9 && bracing(beside) == 1.0);
+        // Further off it does not matter, nor does a small unevenness.
+        assert_eq!(rise_around(&|_, y| Some(f64::from(y < -0.4))), 0.0);
+        assert_eq!(bracing(rise_around(&|x, _| Some(0.01 * x.signum()))), 0.0);
     }
 
     #[test]
