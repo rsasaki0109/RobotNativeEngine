@@ -19,8 +19,9 @@ const LEG_RATE_PER_S: f64 = 28.0;
 /// the lean, per second squared.
 const LEAN_RATE_PER_S: f64 = 1.0;
 const BIAS_RATE_PER_S2: f64 = 0.1;
-/// Turning faster than this, in rad/s, the feet slip.
-const MOST_TURN_RAD_S: f64 = 0.3;
+/// Turning faster than this, in rad/s, the feet slip. It is more than the body sways as it walks: to leave
+/// out part of a sway would tell of a turn that there is not.
+const MOST_TURN_RAD_S: f64 = 0.7;
 /// So many steps are averaged where a stance begins and where it ends, and it counts for so many
 /// of these blocks at most.
 const BLOCK: usize = 10;
@@ -79,6 +80,8 @@ pub struct Odometry {
     /// What the standing feet say of the part about the vertical: that times how much they have
     /// said, and how much, in m²·s².
     turn_bias: [f64; 2],
+    /// How long it has taken that bias off, in seconds.
+    turns_for_s: f64,
     /// See [`Self::leaving_turn_bias`].
     leaves_turn_bias: bool,
     stance: Stance,
@@ -107,6 +110,7 @@ impl Odometry {
             attitude: Quat::IDENTITY,
             gyro_bias_rad_s: Vec3::ZERO,
             turn_bias: [0.0, LEAST_KNOWN_M2_S2],
+            turns_for_s: 0.0,
             leaves_turn_bias: false,
             stance: Stance::default(),
             taken_back_m: 0.0,
@@ -240,12 +244,20 @@ impl Odometry {
         if (rate - self.turn_bias_rad_s()).abs() > unknown + SLIDES_RAD / time_s {
             return;
         }
+        let before_rad_s = self.turn_bias_rad_s();
         let [sum, so_far] = &mut self.turn_bias;
         *sum += rate * weight;
         *so_far += weight;
         if *so_far > MOST_KNOWN_M2_S2 {
             *sum *= MOST_KNOWN_M2_S2 / *so_far;
             *so_far = MOST_KNOWN_M2_S2;
+        }
+        if !self.leaves_turn_bias {
+            // It was off by as much all the time: mostly before the first step, when it knew nothing.
+            let turn_rad = (before_rad_s - self.turn_bias_rad_s()) * self.turns_for_s;
+            let turn = Quat::from_rotation_z(turn_rad);
+            self.attitude = (turn * self.attitude).normalize();
+            self.velocity_m_s = turn * self.velocity_m_s;
         }
     }
 
@@ -333,7 +345,8 @@ impl Odometry {
     }
 
     /// What the gyro reads without its bias.
-    fn without_bias(&self, imu: &ImuSample) -> Vec3 {
+    fn without_bias(&mut self, imu: &ImuSample) -> Vec3 {
+        self.turns_for_s += DT_S;
         let mut bias = self.gyro_bias_rad_s;
         if !self.leaves_turn_bias {
             bias.z = self.turn_bias_rad_s();
