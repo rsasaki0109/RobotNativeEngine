@@ -128,18 +128,22 @@ const load = (name) => {
   return files.get(name);
 };
 let parts = [];
+/** The robot's parts by name, once loaded; each game lists them in an order of its own. */
+const holders = new Map();
 async function dressRobot(names, run) {
-  if (parts.length) return;
+  parts = [];
   const loaded = await Promise.all(names.map(load));
-  if (parts.length || run !== match.run) return;
-  parts = loaded.map((part) => {
-    const mine = part.clone();
+  if (run !== match.run) return;
+  names.forEach((name, k) => {
+    if (holders.has(name)) return;
+    const mine = loaded[k].clone();
     mine.traverse((mesh) => { mesh.castShadow = mesh.isMesh; });
     const holder = new Group();
     holder.add(mine);
     robot.add(holder);
-    return holder;
+    holders.set(name, holder);
   });
+  parts = names.map((name) => holders.get(name));
 }
 
 /** Snow from the board and sparks from coins: a pool of points. */
@@ -495,6 +499,7 @@ function next(frame) {
   if (frame.told) return;
   frame.told = true;
   shown = frame.status;
+  shown.score = Math.round(shown.score);
   shown.events.forEach(cheer);
   if (shown.outcome.end !== 'playing' && !ended) finish(shown);
 }
