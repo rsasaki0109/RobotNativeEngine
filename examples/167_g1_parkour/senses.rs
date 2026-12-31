@@ -22,7 +22,7 @@ const ACCEL_BIAS_M_S2: f64 = 0.05;
 
 /// The sensors of the body.
 #[derive(Debug)]
-pub(crate) struct Senses {
+pub struct Senses {
     dice: DeterministicRng,
     spec: ImuSpec,
     state: ImuState,
@@ -30,12 +30,12 @@ pub(crate) struct Senses {
     samples: u64,
     zeros: Vec<f64>,
     /// Angles and speeds of the joints, as last measured.
-    pub(crate) angles: Vec<f64>,
-    pub(crate) speeds: Vec<f64>,
+    pub angles: Vec<f64>,
+    pub speeds: Vec<f64>,
 }
 
 impl Senses {
-    pub(crate) fn new(seed: u64, joints: usize) -> Self {
+    pub fn new(seed: u64, joints: usize) -> Self {
         let mut dice = DeterministicRng::new(seed ^ 0x5E45E);
         let mut bias = |size: f64| Vec3::from_array([0; 3].map(|_| size * normal(&mut dice)));
         // As the data sheet of a Bosch BMI088, and a little worse.
@@ -73,7 +73,7 @@ impl Senses {
     }
 
     /// Reads the joints' angles and speeds.
-    pub(crate) fn feel_joints(&mut self, real: impl Iterator<Item = (f64, f64)>) {
+    pub fn feel_joints(&mut self, real: impl Iterator<Item = (f64, f64)>) {
         for (k, (angle, speed)) in real.enumerate() {
             self.angles[k] = angle + self.zeros[k] + ANGLE_RAD * normal(&mut self.dice);
             let felt = speed + SPEED_RAD_S * normal(&mut self.dice);
@@ -83,7 +83,7 @@ impl Senses {
 
     /// Reads the inertial sensor, which sits in the middle of the pelvis's
     /// mass.
-    pub(crate) fn feel_motion(&mut self, world: &World, pelvis: Entity, now: SimTime) -> ImuSample {
+    pub fn feel_motion(&mut self, world: &World, pelvis: Entity, now: SimTime) -> ImuSample {
         let key = SensorNoiseKey::new(self.spec.seed, 173, 0, self.samples);
         self.samples += 1;
         sample_imu_stateful_with_kinematics(
@@ -99,7 +99,7 @@ impl Senses {
 }
 
 /// A number spread like a bell of width one.
-pub(crate) fn normal(dice: &mut DeterministicRng) -> f64 {
+pub fn normal(dice: &mut DeterministicRng) -> f64 {
     let radius = (-2.0 * dice.uniform_f64(1.0e-12, 1.0).ln()).sqrt();
     radius * dice.uniform_f64(0.0, std::f64::consts::TAU).cos()
 }

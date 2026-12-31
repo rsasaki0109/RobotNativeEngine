@@ -16,6 +16,7 @@ path = "lib.rs"
 png = { workspace = true }
 rne_ai = { workspace = true }
 rne_core = { workspace = true }
+rne_data = { workspace = true }
 rne_dynamics = { workspace = true }
 rne_ecs = { workspace = true }
 rne_math = { workspace = true }
@@ -23,6 +24,7 @@ rne_physics = { workspace = true }
 rne_render = { workspace = true }
 rne_render_wgpu = { workspace = true, features = ["viewer"] }
 rne_robot = { workspace = true }
+rne_sensor = { workspace = true }
 rne_wbc = { workspace = true }
 rne_world = { workspace = true }
 

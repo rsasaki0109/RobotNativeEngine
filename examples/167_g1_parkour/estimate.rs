@@ -1,7 +1,8 @@
 //! Where the pelvis is and how it moves, from the inertial sensor and the feet
 //! that stand on the floor: an extended Kalman filter over the errors.
 
-use crate::stance::{heading, turn, upright, SOLE};
+use crate::plant::upright;
+use crate::walk::SOLE_MIDDLE as SOLE;
 use rne_math::{Mat3, Quat, Transform3, Vec3};
 
 /// Errors of the place, speed and rotation (in the pelvis's own frame), of the
@@ -32,9 +33,24 @@ const LEG_M: f64 = 3.0e-3;
 const HEADING_RAD: f64 = 5.0e-3;
 const FLOOR_M: f64 = 8.0e-3;
 
+/// Which way a foot points, to the left of straight ahead.
+pub fn heading(foot: Quat) -> f64 {
+    let ahead = foot * Vec3::X;
+    (-ahead.z).atan2(ahead.x)
+}
+
+/// The turn that takes one rotation to another, as a small rotation vector.
+pub fn turn(from: Quat, to: Quat) -> Vec3 {
+    let mut turn = to * from.inverse();
+    if turn.w < 0.0 {
+        turn = -turn;
+    }
+    Vec3::new(turn.x, turn.y, turn.z) * 2.0
+}
+
 /// The filter.
 #[derive(Clone, Debug)]
-pub(crate) struct Estimate {
+pub struct Estimate {
     /// Of the inertial sensor.
     place: Vec3,
     speed: Vec3,
@@ -49,11 +65,13 @@ pub(crate) struct Estimate {
     spread: Box<Square>,
     /// The sensor's place in the pelvis's link.
     lever: Vec3,
+    /// Whether every foot comes down on one level floor.
+    pub level: bool,
 }
 
 impl Estimate {
     /// Begins at rest in a known posture.
-    pub(crate) fn new(pelvis: Transform3, lever: Vec3) -> Self {
+    pub fn new(pelvis: Transform3, lever: Vec3) -> Self {
         let mut spread = Box::new([[0.0; COUNT]; COUNT]);
         for (first, size) in [
             (PLACE, 0.01),
@@ -78,23 +96,65 @@ impl Estimate {
             planted: [false; 2],
             spread,
             lever,
+            level: true,
         }
     }
 
     /// The pelvis's place and rotation.
-    pub(crate) fn pelvis(&self) -> Transform3 {
+    pub fn pelvis(&self) -> Transform3 {
         let at = self.place - self.rotation * self.lever;
         Transform3::from_translation_rotation(at, self.rotation)
     }
 
     /// Its speed and turning rate, both in its own frame.
-    pub(crate) fn twist(&self) -> [Vec3; 2] {
+    pub fn twist(&self) -> [Vec3; 2] {
         let speed = self.rotation.inverse() * self.speed;
         [speed - self.turning.cross(self.lever), self.turning]
     }
 
+    /// How fast a point goes over the ground that is there in the pelvis's link
+    /// and moves like this in it.
+    pub fn speed_of(&self, at: Vec3, moves: Vec3) -> Vec3 {
+        self.speed + self.rotation * (moves + self.turning.cross(at - self.lever))
+    }
+
+    /// The speed of the inertial sensor over the ground.
+    pub fn speed(&self) -> Vec3 {
+        self.speed
+    }
+
+    /// Corrects itself by a point of the pelvis's link that is there, moves like
+    /// this in it, and keeps still on the ground within this much.
+    pub fn hold(&mut self, at: Vec3, moves: Vec3, noise_m_s: f64) {
+        let arm = at - self.lever;
+        let rotation = Mat3::from_quat(self.rotation);
+        let leans = rotation * cross(moves + self.turning.cross(arm)) * -1.0;
+        let turns = rotation * cross(arm);
+        let off = -self.speed_of(at, moves);
+        let rows: Vec<_> = (0..3)
+            .map(|axis| {
+                let mut row = [0.0; COUNT];
+                row[SPEED + axis] = 1.0;
+                for k in 0..3 {
+                    row[TILT + k] = leans.col(k)[axis];
+                    row[GYRO + k] = turns.col(k)[axis];
+                }
+                (off[axis], row, noise_m_s)
+            })
+            .collect();
+        self.learn(&rows);
+    }
+
+    /// Takes its speed for this one, as unsure as this.
+    pub fn restart(&mut self, speed: Vec3, unsure_m_s: f64) {
+        self.speed = speed;
+        for k in SPEED..SPEED + 3 {
+            self.spread[k][k] += unsure_m_s * unsure_m_s;
+        }
+    }
+
     /// Where the feet's links stand, level.
-    pub(crate) fn feet(&self) -> [Transform3; 2] {
+    pub fn feet(&self) -> [Transform3; 2] {
         [0, 1].map(|foot| {
             let turned = Quat::from_rotation_y(self.yaws[foot]) * upright();
             let sole = self.soles[foot];
@@ -104,7 +164,7 @@ impl Estimate {
     }
 
     /// Goes on by a sample of the turning rate and the acceleration.
-    pub(crate) fn go_on(&mut self, rate: Vec3, force: Vec3, dt: f64) {
+    pub fn go_on(&mut self, rate: Vec3, force: Vec3, dt: f64) {
         let turning = rate - self.gyro_bias;
         let force = force - self.accel_bias;
         let middle = self.rotation * Quat::from_scaled_axis(self.turning * 0.5 * dt);
@@ -141,7 +201,7 @@ impl Estimate {
 
     /// Corrects itself by the feet that stand, `legs` being the feet's links
     /// as the joints have them in the pelvis's link.
-    pub(crate) fn stand(&mut self, legs: [Transform3; 2], planted: [bool; 2]) {
+    pub fn stand(&mut self, legs: [Transform3; 2], planted: [bool; 2]) {
         for foot in 0..2 {
             if !planted[foot] {
                 self.planted[foot] = false;
@@ -196,7 +256,7 @@ impl Estimate {
         }
         row[YAWS + foot] = -1.0;
         rows.push((off.y, row, HEADING_RAD));
-        if has_landed {
+        if has_landed && self.level {
             let mut row = [0.0; COUNT];
             row[places + 1] = 1.0;
             rows.push((-self.soles[foot].y, row, FLOOR_M));
@@ -238,7 +298,7 @@ impl Estimate {
     }
 
     /// Tells all in another frame, level and on the floor like this one.
-    pub(crate) fn reframe(&mut self, frame: Transform3) {
+    pub fn reframe(&mut self, frame: Transform3) {
         let into = frame.rotation.inverse();
         self.place = into * (self.place - frame.translation);
         self.speed = into * self.speed;

@@ -16,11 +16,9 @@
 //! other grounds, rougher and steeper. `--film` writes frames of the smoke
 //! run to `target/g1-rough-ground` and `--gif` the demo GIF.
 
-mod ground;
-
 use g1_parkour::stage::render_film;
+use g1_rough_ground::ground::{Ground, Kind};
 use g1_rough_ground::walk_over::{root, run, Knows, Report, GOAL_M};
-use ground::{Ground, Kind};
 use std::path::{Path, PathBuf};
 
 /// A film: the ground, a robot that falls on it, and one that gets over.

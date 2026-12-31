@@ -432,6 +432,36 @@ move is read from the simulator without noise; a real robot would have to estima
 that.
 [source](../examples/179_g1_loose_ground/main.rs)*
 
+![A Unitree G1 that knows its own motion only from its sensors, on slabs that rock, brown, and then on ice, blue: the first robot falls before the ice, the second walks to the end; white footprints beside the colored ones show where it takes its feet to be](media/showcase-g1-own-senses.gif)
+
+*Nobody tells this robot how it moves. It works that out from an inertial sensor in
+its pelvis, the angles of its joints and switches under its soles, with a Kalman
+filter that goes by the feet that stand. The first robot takes every foot that
+touches to stand still. Once one slides or a slab moves it, the robot is wrong about
+its speed, and falls. The second notices that the foot tells another speed than the
+inertial sensor has felt, and goes by that sensor until the foot stands again. White
+footprints are where the robot takes its feet to be.*
+
+| Ground | Told how it moves | Trusts its feet | Doubts its feet |
+|---|---|---|---|
+| level and firm | 15 of 16 | 15 of 16 | 16 of 16 |
+| friction 0.3 | 16 of 16 | 3 of 16 | 16 of 16 |
+| friction 0.1 | 16 of 16 | 0 of 16 | 11 of 16 |
+| slabs that rock by 2 cm | 8 of 16 | 3 of 16 | 6 of 16 |
+| the same, then friction 0.1 | 10 of 16 | 0 of 16 | 9 of 16 |
+| bumps of 2 cm, ramps of 10 % | 11 of 16 | 3 of 16 | 6 of 16 |
+| bumps of 3 cm, ramps of 15 % | 1 of 16 | 3 of 16 | 3 of 16 |
+
+*Who gets past 10.6 m, on sixteen grounds each from seeds that nothing was tuned on
+(`--sweep`). All three walk like the robot above that learns its footing. The film
+shows a ground picked from six for the difference to be seen; it is not one of the
+table. The robots that doubted their feet and got over were wrong about their tilt by
+up to 0.9 degrees, and by up to 1 m about where they were in the end: without eyes
+nothing puts that right. The inertial sensor and the joints have noise, biases and
+offsets; the switches always tell the truth, no sensor is late, and the robot knows
+its own masses and begins at rest where it is told.
+[source](../examples/180_g1_own_senses/main.rs)*
+
 ![A Unitree G1 on a snowboard: it turns down a slope between trees, jumps over a kicker, turns over backwards once over a second one, lands and rides on](media/showcase-g1-snowboard.gif)
 
 *A G1 with its feet fixed to a snowboard rides 328 m in 36 s: three curves, a

@@ -1,8 +1,8 @@
 //! Ground that is neither flat nor known to the robot: bumps from a seed, a
 //! ramp up, a flat top and a ramp down.
 
+use crate::walk_over::{self, LOW_M};
 use g1_parkour::plant::Plant;
-use g1_rough_ground::walk_over::{self, LOW_M};
 use rne_ecs::Name;
 use rne_math::{Quat, Vec3};
 use rne_physics::{
@@ -26,17 +26,17 @@ const ROUND_M: f64 = 0.15;
 
 /// How rough and how steep.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct Kind {
-    pub(crate) seed: u64,
+pub struct Kind {
+    pub seed: u64,
     /// The bumps lie within this much of the ramps, up or down.
-    pub(crate) bumps_m: f64,
+    pub bumps_m: f64,
     /// Rise of the ramps over their length.
-    pub(crate) slope: f64,
+    pub slope: f64,
 }
 
 /// The ground as laid.
 #[derive(Clone, Debug)]
-pub(crate) struct Ground {
+pub struct Ground {
     seed: u64,
     shape: ColliderShape,
 }
@@ -53,7 +53,7 @@ fn along(x: f64, [from, to]: [f64; 2]) -> f64 {
 }
 
 impl Ground {
-    pub(crate) fn new(kind: Kind) -> Self {
+    pub fn new(kind: Kind) -> Self {
         let noise = FractalTerrain {
             size_x_m: LENGTH_M,
             size_z_m: WIDTH_M,
@@ -88,7 +88,7 @@ impl Ground {
 
     /// The ground as a grid of squares, light and dark by turns, for its shape
     /// to show, and the sides it stands on.
-    pub(crate) fn drawn(&self) -> Vec<RenderSceneItem> {
+    pub fn drawn(&self) -> Vec<RenderSceneItem> {
         const SQUARE: usize = 5;
         const COLOURS: [[f32; 4]; 3] = [
             [0.13, 0.17, 0.22, 1.0],
