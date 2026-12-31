@@ -3065,6 +3065,15 @@ optimization. The first 76 s then slid in none of 8 runs (0.05 to 0.06 m off),
 and drone 1's whole flight ended 0.23 m off instead of 6.55 m with the same
 random numbers, its shape unchanged (0.18 m).
 
+A full flight with that fix (2026-12-31): the maps visloc-rs saved of the three
+drones ended 0.16, 0.19 and 0.28 m off on average, none slid. Whether one would
+have without the fix is not known. It saw 60.1% at 150 s, 74.9% at 200 s and
+87.5% when explored, at 242 s, and all had landed after 260 s, the soonest of
+the five flights at 330 m. The estimate steered on was 0.13 m off and the map
+after the joint solve 0.11 m. All 7 matches were true to 0.13 m; 5 were checked
+and agreed, 2 had no neighbour that matched, so the weak-check fix again had
+nothing to do. No collision, 7.1 m apart at the closest.
+
 Stopping the exploring at 200 s instead costs much more: 77 and 75% seen
 instead of 87 and 85% in the full flights, 73% instead of 82% in the simulated
 ones, for a map as true (0.10 and 0.09 m) and about 40 s less.
