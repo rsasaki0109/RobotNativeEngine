@@ -31,8 +31,9 @@ pub fn command_multirotor(
 /// velocity to the acceleration of
 /// [`MultirotorFlight::next_acceleration_m_s2`], then semi-implicit position
 /// integration. The Y-up body's up axis is where its thrust points, which is
-/// that acceleration without gravity. Entities with invalid configurations or
-/// without a [`Transform3`] are left unchanged.
+/// that acceleration without gravity. With a [`MultirotorAir`] the air's drag
+/// comes on top, and the thrust leans against it. Entities with invalid
+/// configurations or without a [`Transform3`] are left unchanged.
 pub fn multirotor_flight(world: &mut World, dt: SimDuration) {
     let dt_s = dt.as_seconds().value();
     if !dt_s.is_finite() || dt_s <= 0.0 {
@@ -52,15 +53,21 @@ pub fn multirotor_flight(world: &mut World, dt: SimDuration) {
         let Some(mut transform) = world.get::<Transform3>(entity).copied() else {
             continue;
         };
+        let air = world
+            .get::<MultirotorAir>(entity)
+            .copied()
+            .unwrap_or_default();
         if !flight.is_valid()
+            || !air.is_valid()
             || !transform.translation.is_finite()
             || !transform.rotation.is_finite()
         {
             continue;
         }
 
-        let acceleration_m_s2 = flight.next_acceleration_m_s2(transform.translation, dt_s);
-        flight.velocity_m_s += acceleration_m_s2 * dt_s;
+        let drag_m_s2 = air.drag_m_s2(flight.velocity_m_s);
+        let thrust_m_s2 = flight.next_thrust_m_s2(transform.translation, drag_m_s2, dt_s);
+        flight.velocity_m_s += (thrust_m_s2 + drag_m_s2) * dt_s;
         transform.translation += flight.velocity_m_s * dt_s;
 
         let yaw_error_rad = wrap_angle_rad(flight.target_yaw_rad - flight.yaw_rad);
@@ -69,11 +76,11 @@ pub fn multirotor_flight(world: &mut World, dt: SimDuration) {
         flight.yaw_rad = wrap_angle_rad(flight.yaw_rad + yaw_rate_rad_s * dt_s);
 
         // Rotors push along the body's up axis only: it points where the thrust does.
-        let up = (acceleration_m_s2 + Vec3::Y * GRAVITY_M_S2).normalize_or(Vec3::Y);
+        let up = (thrust_m_s2 + Vec3::Y * GRAVITY_M_S2).normalize_or(Vec3::Y);
         let tilt = Quat::from_rotation_arc(Vec3::Y, up);
         transform.rotation = (tilt * Quat::from_rotation_y(flight.yaw_rad)).normalize();
 
-        flight.commanded_acceleration_m_s2 = acceleration_m_s2;
+        flight.commanded_acceleration_m_s2 = thrust_m_s2;
         if let Some(mut body) = world.get_mut::<RigidBody>(entity) {
             body.linear_velocity_m_s = flight.velocity_m_s;
             body.angular_velocity_rad_s = Vec3::new(0.0, yaw_rate_rad_s, 0.0);

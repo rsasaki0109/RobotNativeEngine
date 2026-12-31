@@ -1,8 +1,8 @@
 use super::*;
 use crate::actuator::ActuatorLimits;
 use crate::components::{
-    AckermannDrive, JointKind, JointLimits, LateralLoadTransferSpec, Link, MultirotorFlight, Robot,
-    RobotId,
+    AckermannDrive, JointKind, JointLimits, LateralLoadTransferSpec, Link, MultirotorAir,
+    MultirotorFlight, Robot, RobotId,
 };
 use rne_core::{SimClock, SimTime};
 use rne_ecs::spawn_named;
@@ -1660,6 +1660,110 @@ fn a_multirotor_gives_what_it_says_it_can_at_most() {
         let given = flight.next_acceleration_m_s2(Vec3::ZERO, 0.01);
         assert!((given - to * most_m_s2).length() < 1.0e-9, "{to}: {given}");
     }
+}
+
+/// Flies one aircraft through `air` for `steps` of 5 ms to a far target along
+/// +x, or to where it starts, and returns its state and pose.
+fn fly_in_air(
+    air: Option<MultirotorAir>,
+    far: bool,
+    steps: usize,
+) -> (MultirotorFlight, Transform3) {
+    let mut world = World::new();
+    let aircraft = spawn_named(&mut world, "in_the_air");
+    let flight = MultirotorFlight {
+        max_horizontal_speed_m_s: 4.0,
+        ..MultirotorFlight::default()
+    };
+    world
+        .entity_mut(aircraft)
+        .insert((Transform3::IDENTITY, flight));
+    if let Some(air) = air {
+        world.entity_mut(aircraft).insert(air);
+    }
+    let target_m = if far { Vec3::X * 1.0e4 } else { Vec3::ZERO };
+    command_multirotor(&mut world, aircraft, target_m, 0.0);
+    for _ in 0..steps {
+        multirotor_flight(&mut world, SimDuration::from_seconds(Seconds::new(0.005)));
+    }
+    (
+        *world.get::<MultirotorFlight>(aircraft).unwrap(),
+        *world.get::<Transform3>(aircraft).unwrap(),
+    )
+}
+
+#[test]
+fn still_air_without_drag_changes_nothing() {
+    assert_eq!(
+        fly_in_air(None, true, 700),
+        fly_in_air(Some(MultirotorAir::default()), true, 700)
+    );
+}
+
+#[test]
+fn a_multirotor_leans_into_the_air_it_flies_through() {
+    let linear_drag_s_inv = 0.25;
+    for (wind_m_s, far, speed_m_s) in [
+        // At its full speed through still air, and hovering in a wind.
+        (Vec3::ZERO, true, 4.0),
+        (Vec3::new(-6.0, 0.0, 0.0), false, 0.0),
+    ] {
+        let air = MultirotorAir {
+            linear_drag_s_inv,
+            wind_m_s,
+        };
+        let (flight, pose) = fly_in_air(Some(air), far, 4000);
+        assert!((flight.velocity_m_s - Vec3::X * speed_m_s).length() < 1.0e-3);
+        let up = pose.rotation * Vec3::Y;
+        let lean = linear_drag_s_inv * (speed_m_s - wind_m_s.x) / 9.81;
+        assert!((up.x / up.y - lean).abs() < 1.0e-3, "{up} for {lean}");
+    }
+}
+
+#[test]
+fn a_wind_too_strong_to_lean_against_carries_a_multirotor_away() {
+    let air = MultirotorAir {
+        linear_drag_s_inv: 0.25,
+        wind_m_s: Vec3::new(0.0, 0.0, 40.0),
+    };
+    let (flight, pose) = fly_in_air(Some(air), false, 2000);
+    let up = pose.rotation * Vec3::Y;
+    assert!(up.y.clamp(-1.0, 1.0).acos() <= flight.max_tilt_rad + 1.0e-6);
+    assert!(pose.translation.z > 10.0, "{}", pose.translation);
+}
+
+#[test]
+fn a_gust_pushes_a_multirotor_off_and_it_comes_back() {
+    let mut world = World::new();
+    let aircraft = spawn_named(&mut world, "gusts");
+    world
+        .entity_mut(aircraft)
+        .insert((Transform3::IDENTITY, MultirotorFlight::default()));
+    let mut farthest_m: f64 = 0.0;
+    for step in 0..3000 {
+        let wind_m_s = Vec3::Z * if step < 200 { 5.0 } else { 0.0 };
+        world.entity_mut(aircraft).insert(MultirotorAir {
+            linear_drag_s_inv: 0.25,
+            wind_m_s,
+        });
+        multirotor_flight(&mut world, SimDuration::from_seconds(Seconds::new(0.005)));
+        let at_m = world.get::<Transform3>(aircraft).unwrap().translation;
+        farthest_m = farthest_m.max(at_m.length());
+    }
+    let at_m = world.get::<Transform3>(aircraft).unwrap().translation;
+    assert!((0.01..0.5).contains(&farthest_m), "{farthest_m}");
+    assert!(at_m.length() < 1.0e-3, "{at_m}");
+}
+
+#[test]
+fn invalid_air_leaves_a_multirotor_unchanged() {
+    let air = MultirotorAir {
+        linear_drag_s_inv: -0.1,
+        wind_m_s: Vec3::ZERO,
+    };
+    assert!(!air.is_valid());
+    let (_, pose) = fly_in_air(Some(air), true, 10);
+    assert_eq!(pose, Transform3::IDENTITY);
 }
 
 #[test]

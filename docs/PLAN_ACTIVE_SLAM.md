@@ -3103,6 +3103,65 @@ without a change were at 57 to 59% at 150 s, the others at 63 to 72%. Nor did
 it cost anything in the end: those 5 saw 84.1% when explored, the other 7
 82.7%. What is seen at 150 s says little about the whole flight.
 
+###### After the time is up
+
+The exploring is to end after 240 s, but the last drone lands 28 s later on
+average in the five full flights at 330 m and 25 s later in simulated ones, for
+0.5 points more seen. Two things take that time. A drone sets off to its next
+view however far it is, up to 29 s past the end, while a revisit is only begun
+if it gets there in time. And it comes down at 1.5 m/s, nearly 20 s from 28 m to
+the street, most of it still on the way to the point over the site.
+
+Tried in simulated flights (seeds 108 to 115, against the same seeds without):
+only views the drone reaches in time, and 3 m/s down to 6 m over the site.
+
+| | Now | With both | Difference |
+| --- | --- | --- | --- |
+| Last drone landed (s) | 264.7 | 253.5 | -11.2 ± 1.2 |
+| Seen in the end (%) | 83.2 | 82.7 | -0.5 ± 0.2 |
+| Map error after the joint solve (m) | 0.16 | 0.16 | 0.00 ± 0.01 |
+
+Of the 11 s, 5.3 ± 1.0 are the faster descent. The last drone landed sooner in
+all eight, nothing collided, and all touched down at 1.5 m/s as before. The
+simulated flights do not run the visual-inertial odometry, so how it takes the
+faster descent is for a full flight to show.
+
+A full flight with both (2026-12-31), without air: the last drone landed 254 s
+after take-off, against 268 s on average in the five before it (260 s in the
+last). It saw 84.4%, nothing collided, and the drones came no closer than 7.5 m.
+They sank at up to 3.0 m/s, and the odometry drifted 0.02 to 0.07 m over the last
+12 s (0.02 to 0.10 m in the flight before, at 1.5 m/s), so the faster descent did
+not disturb it. The joint solve left 0.08, 0.09 and 0.10 m.
+
+Drone 3 was up to 1.7 m off on the pose it steered on, long before the descent.
+At 112 s its own loops turned that pose by 0.6 degrees, and the error grew with
+the way flown from there until corrections at 173 and 175 s. Its odometry was
+0.05 degrees and 0.35 m off at the time. Over 18 drones in six full flights the
+odometry's heading was never more than 0.16 degrees off, the steered pose's up to
+0.57, and 4.6 once after a wrong match. A loop that turns the pose much further
+than that is wrong, in heading as in tilt (`--loop-tilt`); leaving it out is
+still to be tried. At 168.5 s a match to drone 2 that would have corrected the
+error may have been dropped for being 1.6 m from the estimate.
+
+###### Air drag and wind
+
+All flights so far were in still air without drag. `--drag`, `--wind` and
+`--gust` add both. Simulated flights (seeds 108 to 111, four each, mean ±
+standard error), drag 0.25 1/s, about that of a small quadrotor, and the same
+with 4 m/s of wind and gusts of 1.5 m/s:
+
+| | No air | Drag | Drag and wind |
+| --- | --- | --- | --- |
+| Seen in the end (%) | 81.3 ± 1.9 | 79.0 ± 1.3 | 82.5 ± 1.1 |
+| Last drone landed (s) | 253.1 | 252.1 | 252.9 |
+| Map error after the joint solve (m) | 0.16 ± 0.02 | 0.14 ± 0.02 | 0.11 ± 0.01 |
+
+No difference shows: seen changes by -2.3 ± 2.7 and +1.2 ± 2.5 points, and
+single pairs by up to 8 points either way, as any change to a flight does. Four
+flights would miss an effect of a few points. Nothing collided. What the simulated
+flights cannot show is the visual-inertial odometry's part: the leaning camera
+and the gusts in the IMU.
+
 ## Decisions
 
 - P1 scene: the warehouse of example 127 (2026-11-26).

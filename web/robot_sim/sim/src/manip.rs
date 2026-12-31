@@ -101,15 +101,23 @@ const TALL_M: f64 = 0.165;
 /// Around a thing held over its place, the surface shows within this.
 const PLACE_AROUND_M: f32 = 0.13;
 /// It pushes something round so many times, at once when the base cannot get to its narrow side, or
-/// after so many attempts: with one finger so high above what it stands on and so far in from its
-/// end (the higher ones for when a table's edge is in the arm's way: up there a box falls over
-/// rather than turning, unless pushed right at its end), from so far before it and so far on.
+/// after so many attempts, or when one push will probably do: with one finger from so far before it.
 const NUDGES: u32 = 4;
 const NUDGE_AFTER: u32 = 2;
-const NUDGE_UP_IN_M: [[f32; 2]; 3] = [[0.045, 0.012], [0.055, 0.006], [0.065, 0.006]];
 const NUDGE_FROM_M: f32 = 0.07;
-const NUDGE_REACH_M: f32 = 0.09;
-const NUDGE_M: [f32; 4] = [0.05, 0.04, 0.03, 0.02];
+const NUDGE_REACH_M: f32 = 0.13;
+const NUDGES_FROM: [NudgeFrom; 3] = [
+    NudgeFrom::new(0.045, 0.012, 9),
+    NudgeFrom::new(0.055, 0.006, 5),
+    NudgeFrom::new(0.065, 0.006, 3),
+];
+const NUDGE_LEAST_CM: u32 = 2;
+/// One push so far on will probably do for something off by less than the first of these, and so
+/// much more per metre of the push.
+const NUDGE_DOES_DEG: [f64; 2] = [35.0, 300.0];
+/// After a push there are at least so many attempts left: what went wrong before was with the thing
+/// pointing elsewhere.
+const NUDGE_LEAVES: u32 = 3;
 /// A place from which the arm has no way to push it is as bad as so much more driving.
 const NO_NUDGE_COST_M: f64 = 6.0;
 /// Something is lower than it can be from so much on.
@@ -1467,9 +1475,6 @@ impl Sim {
             let pose = self.side_approach_along(item, s, along, false);
             pose.is_some()
         });
-        if early && goes_round {
-            return false;
-        }
         let side = far_side(long, toward);
         let push = Push {
             toward,
@@ -1479,13 +1484,18 @@ impl Sim {
             top: front.top,
         };
         let map = self.autonomy.height_map();
-        let Some(steps) = push.steps(from, &map, self.autonomy.estimate) else {
+        let Some((on, steps)) = push.steps(from, &map, self.autonomy.estimate) else {
             return false;
         };
+        let off = (sensors::wrap(2.0 * (long - toward) as f64) / 2.0).abs();
+        let does = off.to_degrees() < NUDGE_DOES_DEG[0] + NUDGE_DOES_DEG[1] * on as f64;
+        if early && goes_round && !does {
+            return false;
+        }
         let m = self.manip.as_mut().unwrap();
         m.nudges += 1;
         // It gets on by pushing: the look before it was no failed attempt.
-        m.attempts = m.attempts.saturating_sub(1);
+        m.attempts = m.attempts.saturating_sub(1).min(ATTEMPTS - NUDGE_LEAVES);
         m.long = None;
         m.avoid.pop();
         self.perception.turned(item);
@@ -2078,6 +2088,26 @@ struct Push {
     top: f32,
 }
 
+/// Where the finger pushes something round: so high above what it stands on, so far in from its end,
+/// and at most so far on. The higher ones are for when a table's edge is in the arm's way: up there a
+/// box falls over rather than turning, unless pushed right at its end and not far.
+#[derive(Clone, Copy)]
+struct NudgeFrom {
+    up: f32,
+    inside: f32,
+    most_cm: u32,
+}
+
+impl NudgeFrom {
+    const fn new(up: f32, inside: f32, most_cm: u32) -> NudgeFrom {
+        NudgeFrom {
+            up,
+            inside,
+            most_cm,
+        }
+    }
+}
+
 impl Push {
     /// To push a thing with these `sides`, its middle `r` before the turret towards `toward`, and its
     /// long side along `long`; with the heights still open.
@@ -2099,9 +2129,9 @@ impl Push {
         }
     }
 
-    /// The way of the hand from `from` and back, as far on as the arm can push it at `pose`.
-    fn steps(&self, from: [f32; 3], map: &HeightMap, pose: Pose2d) -> Option<Vec<Step>> {
-        let push = |[up, inside]: [f32; 2], on: f32| {
+    /// As far on as the arm can push it at `pose`, and the way of the hand from `from` and back.
+    fn steps(&self, from: [f32; 3], map: &HeightMap, pose: Pose2d) -> Option<(f32, Vec<Step>)> {
+        let push = |NudgeFrom { up, inside, .. }: NudgeFrom, on: f32| {
             // One of the open fingers meets it, and the other passes beside it.
             let left = self.end[1] + self.side * (FINGER_OPEN_M - inside);
             let at = |far: f32, z: f32| polar(self.toward + left.atan2(far), far.hypot(left), z);
@@ -2116,12 +2146,15 @@ impl Push {
             steps.extend(line_out(past, before)?);
             steps.extend(line_out(before, beside)?);
             steps.extend(line_out(beside, from)?);
-            steps_clear(map, pose, &steps, -SIDE_ALLOW_M).then_some(steps)
+            steps_clear(map, pose, &steps, -SIDE_ALLOW_M).then_some((on, steps))
         };
-        let most = (self.top - self.support) / 2.0;
-        (NUDGE_UP_IN_M.into_iter())
-            .filter(|&at| at == NUDGE_UP_IN_M[0] || at[0] < most)
-            .flat_map(|at| NUDGE_M.map(|on| (at, on)))
+        let middle = (self.top - self.support) / 2.0;
+        (NUDGES_FROM.into_iter().enumerate())
+            .filter(|&(i, at)| i == 0 || at.up < middle)
+            .flat_map(|(_, at)| {
+                let on = (NUDGE_LEAST_CM..=at.most_cm).rev();
+                on.map(move |cm| (at, cm as f32 / 100.0))
+            })
             .find_map(|(at, on)| push(at, on))
     }
 }
