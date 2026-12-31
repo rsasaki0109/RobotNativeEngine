@@ -1777,17 +1777,16 @@ impl Nav {
         }
         let here = self.pose();
         let here = Vec3::new(here.x_m, here.y_m, 0.0);
-        // Rather not behind a wall that it stands beside.
+        // Rather not behind a wall that it stands beside: nowhere on the way there does it go up so much.
         let is_clear = |to: Vec3| {
-            let cells = ((to - here).length() / (0.5 * CELL_M)).ceil().max(1.0);
-            let mut on_way = (0..=cells as usize).map(|i| here + (to - here) * (i as f64 / cells));
-            // Once it is out of what it stands on or against.
-            let mut was_out = false;
-            !on_way.any(|at| {
-                let is_blocked = index(at).is_some_and(|index| blocked[index]);
-                was_out |= !is_blocked;
-                is_blocked && was_out
-            })
+            let parts = ((to - here).length() / (0.5 * CELL_M)).ceil().max(1.0);
+            let mut heights_m = (0..=parts as usize).filter_map(|part| {
+                let cell = self.cells[index(here + (to - here) * (part as f64 / parts))?];
+                (cell.count > 0).then_some(f64::from(cell.height_m))
+            });
+            let mut last_m = f64::INFINITY;
+            heights_m
+                .all(|height_m| height_m - std::mem::replace(&mut last_m, height_m) < MAX_STEP_M)
         };
         let start = nearest_free(&costmap, here, GET_OUT_M, is_clear)
             .or_else(|| nearest_free(&costmap, here, GET_OUT_M, |_| true))
@@ -2367,11 +2366,11 @@ mod tests {
             std::array::from_fn(|joint| [0.0, 0.8, -1.6][joint % 3]),
         );
         let feet_m = (nav.odometry.position_m.z - STANDING_M) as f32;
-        // A long wall close to its left, and a box to its right: behind the wall is nearer than past the box.
+        // A long thin wall close to its left, and a box to its right: behind the wall there is room nearer than past the box.
         for column in -60_i32..=60 {
             for row in -60_i32..=60 {
-                let is_wall = (2..4).contains(&row);
-                let is_box = (-8..-4).contains(&row) && column.abs() <= 4;
+                let is_wall = row == 2;
+                let is_box = (-8..-4).contains(&row) && column.abs() <= 1;
                 let at = [column, row].map(|cell| CELL_M * (f64::from(cell) + 0.5));
                 let cell = &mut nav.cells[index(Vec3::new(at[0], at[1], 0.0)).unwrap()];
                 let height_m = if is_wall || is_box { 1.0 } else { 0.0 };
