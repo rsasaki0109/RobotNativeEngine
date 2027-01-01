@@ -265,7 +265,7 @@ def overlap(a: np.ndarray, b: np.ndarray) -> float:
     h = min(a[3], b[3]) - max(a[1], b[1])
     if w <= 0 or h <= 0:
         return 0.0
-    area = lambda box: (box[2] - box[0]) * (box[3] - box[1])  # noqa: E731
+    area = lambda box: (box[2] - box[0]) * (box[3] - box[1])
     return float(w * h / (area(a) + area(b) - w * h))
 
 
