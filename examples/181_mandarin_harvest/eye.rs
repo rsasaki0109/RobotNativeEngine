@@ -7,6 +7,7 @@ use crate::grove::Grove;
 use crate::judge::Verdict;
 use crate::pick::{Moment, Phase, Pick, Stand};
 use crate::pile::Pile;
+use crate::weather::Weather;
 use rne_math::Vec3;
 use serde_json::{json, Value};
 use std::io::{BufRead, Write};
@@ -35,7 +36,9 @@ fn told(verdict: Option<&Verdict>) -> Value {
         "stub_m": v.stub_m,
         "blade_in_peel_m": v.peel_m,
         "hurts": v.hurts(),
-        "struck": v.struck,
+        "struck_twigs": v.struck.twigs,
+        "thickest_twig_m": 2.0 * v.struck.thickest_m,
+        "struck_fruits": v.struck.fruits,
     })
 }
 
@@ -43,7 +46,7 @@ fn told(verdict: Option<&Verdict>) -> Value {
 /// `{"look": stand, "time_s": t, "blades_rad": b}` also gets the picture, three
 /// bytes a pixel, after its line; `{"grip": stand}` closes the hand there.
 pub(crate) fn serve(setting: Setting, size: [u32; 2], samples: u32) {
-    let grove = Grove::new(setting.seed, setting.ground, setting.wind_rad);
+    let grove = Grove::new(&setting);
     let lying = Pile::new(setting.seed, setting.crated).lying();
     let mut gone = Vec::new();
     let (mut looks, mut out) = (0_u64, std::io::stdout().lock());
@@ -96,12 +99,14 @@ pub(crate) fn serve(setting: Setting, size: [u32; 2], samples: u32) {
     }
 }
 
-/// Plays again what such a program did: `{"seed": n, "tries": [{"ways":
+/// Plays again what such a program did: `{"seed": n, "weather": name, "tries": [{"ways":
 /// [stand, ...], "grips": bool}, ...]}`, the last stand being where it grips.
 pub(crate) fn replay(text: &str, frames_hz: f64) -> Episode {
     let told: Value = serde_json::from_str(text).expect("JSON");
-    let setting = Setting::of(told["seed"].as_u64().expect("a seed"));
-    let grove = Grove::new(setting.seed, setting.ground, setting.wind_rad);
+    let weather = told["weather"].as_str().and_then(Weather::named);
+    let setting =
+        Setting::of(told["seed"].as_u64().expect("a seed")).under(weather.unwrap_or(Weather::Dry));
+    let grove = Grove::new(&setting);
     let tries = told["tries"].as_array().expect("tries");
     let ways = |k: usize| -> Vec<Stand> {
         let ways = tries[k]["ways"].as_array().expect("ways");

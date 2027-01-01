@@ -30,6 +30,7 @@ mod paint;
 mod pick;
 mod pile;
 mod tree;
+mod weather;
 
 use episode::{Episode, Setting, Sky};
 use grove::Class;
@@ -38,6 +39,7 @@ use paint::Ground;
 use pile::INNER_M;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
+use weather::Weather;
 
 /// Runs jobs `0..count` on all processors, and gives what they found in order.
 fn all<T: Send>(count: usize, job: impl Fn(usize) -> T + Sync) -> Vec<T> {
@@ -69,6 +71,12 @@ fn option<T: std::str::FromStr>(args: &[String], name: &str, other: T) -> T {
         .unwrap_or(other)
 }
 
+/// `--weather rain` or `snow`; dry without it.
+fn weather(args: &[String]) -> Weather {
+    let name: String = option(args, "--weather", String::from("dry"));
+    Weather::named(&name).expect("the weather is dry, rain or snow")
+}
+
 fn about(episode: &Episode, size: [u32; 2], frames: Vec<Value>) -> Value {
     let setting = &episode.setting;
     let names = |(class, name): (Class, &str)| (name.to_string(), json!(class as u8));
@@ -76,6 +84,7 @@ fn about(episode: &Episode, size: [u32; 2], frames: Vec<Value>) -> Value {
         "seed": setting.seed,
         "ground": setting.ground.name(),
         "sky": setting.sky.name(),
+        "weather": setting.weather.name(),
         "sun_up_rad": setting.sun_up,
         "sun_right_rad": setting.sun_right,
         "wind_rad": setting.wind_rad,
@@ -99,7 +108,7 @@ fn dataset(folder: &Path, args: &[String]) {
     for seed in first..first + count {
         let replayed: String = option(args, "--replay", String::new());
         let mut episode = if replayed.is_empty() {
-            Episode::act(Setting::of(seed), picks, hz)
+            Episode::act(Setting::of(seed).under(weather(args)), picks, hz)
         } else {
             let text = std::fs::read_to_string(replayed).expect("read what was done");
             eye::replay(&text, hz)
@@ -127,6 +136,7 @@ fn shown() -> [Setting; 2] {
         seed: 7,
         ground: Ground::DryGrass,
         sky: Sky::Clear,
+        weather: Weather::Dry,
         sun_up: 0.84,
         sun_right: 0.59,
         wind_rad: 0.03,
@@ -217,7 +227,7 @@ fn main() {
         dataset(&folder, &args);
     } else if has("--serve") {
         let wide: u32 = option(&args, "--width", 384);
-        let setting = Setting::of(option(&args, "--seed", 1));
+        let setting = Setting::of(option(&args, "--seed", 1)).under(weather(&args));
         eye::serve(
             setting,
             [wide, wide * 9 / 16],

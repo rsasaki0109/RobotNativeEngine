@@ -248,15 +248,31 @@ impl Pick {
     }
 }
 
-/// How much is in the way of a hand that comes to this fruit from there.
-pub(crate) fn hindrance(tree: &Tree, fruit: &Fruit, gone: &[usize], hand: &Stand) -> (usize, f64) {
+/// What is in the way of a hand that goes straight to where it grips.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct Hindrance {
+    /// Pieces of twig, and the thickest of them, by half.
+    pub(crate) twigs: usize,
+    pub(crate) thickest_m: f64,
+    pub(crate) fruits: usize,
+    cost: f64,
+}
+
+impl Hindrance {
+    pub(crate) const fn count(&self) -> usize {
+        self.twigs + self.fruits
+    }
+}
+
+/// Looks for what is in the way of a hand that comes to grip this fruit here.
+pub(crate) fn hindrance(tree: &Tree, fruit: &Fruit, gone: &[usize], hand: &Stand) -> Hindrance {
     let back = hand.rotation() * Vec3::Z;
     let (grip, eye) = (hand.pose().transform_point(GRIP) + back * 0.03, hand.at);
     let paths = [
         (grip, grip + back * 0.45, 0.052),
         (eye - back * 0.05, eye + back * 0.35, 0.040),
     ];
-    let (mut struck, mut cost) = (0, 0.0);
+    let mut found = Hindrance::default();
     for (a, b, thick) in paths {
         for (from, to, r) in &tree.lines {
             let gap = [0.0, 0.5, 1.0]
@@ -264,8 +280,9 @@ pub(crate) fn hindrance(tree: &Tree, fruit: &Fruit, gone: &[usize], hand: &Stand
                 .into_iter()
                 .fold(f64::INFINITY, f64::min);
             if gap < thick + r {
-                struck += 1;
-                cost += 1.0 + 100.0 * r;
+                found.twigs += 1;
+                found.thickest_m = found.thickest_m.max(*r);
+                found.cost += 1.0 + 100.0 * r;
             }
         }
         for (k, other) in tree.fruits.iter().enumerate() {
@@ -273,12 +290,12 @@ pub(crate) fn hindrance(tree: &Tree, fruit: &Fruit, gone: &[usize], hand: &Stand
                 continue;
             }
             if distance(other.at, a, b).0 < thick + other.radius_m {
-                struck += 1;
-                cost += 4.0;
+                found.fruits += 1;
+                found.cost += 4.0;
             }
         }
     }
-    (struck, cost)
+    found
 }
 
 /// Over the crate, down into it and up again with the `n`th fruit, a little
@@ -310,7 +327,8 @@ pub(crate) fn plan(tree: &Tree, count: usize) -> Vec<Pick> {
                 for dip in [0.1, 0.2, 0.32] {
                     let straight = (turn - 0.6 * p.x).abs();
                     let hand = Stand::holding(fruit.at, turn, dip);
-                    let (struck, cost) = hindrance(tree, fruit, &gone, &hand);
+                    let found = hindrance(tree, fruit, &gone, &hand);
+                    let (struck, cost) = (found.count(), found.cost);
                     let cost = cost + straight - 0.8 * p.z;
                     if best.is_none_or(|(least, ..)| cost < least) {
                         best = Some((cost, (k, struck), turn, dip));

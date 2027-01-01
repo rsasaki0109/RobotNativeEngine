@@ -6,6 +6,7 @@ use crate::hand::GRIP;
 use crate::paint::Ground;
 use crate::pick::{plan, Moment, Phase, Pick, CRATE, CRATE_TURN, CUT_OFF_S};
 use crate::pile::{Lying, Pile};
+use crate::weather::Weather;
 use rne_math::{Quat, Transform3, Vec3};
 use rne_render::Camera;
 use rne_render_cpu::{CpuRenderOutput, PathTracer, PathTracerConfig, PreparedScene};
@@ -34,6 +35,7 @@ pub(crate) struct Setting {
     pub(crate) seed: u64,
     pub(crate) ground: Ground,
     pub(crate) sky: Sky,
+    pub(crate) weather: Weather,
     /// Toward the sun: above the horizon, and to the right of the viewer's
     /// back.
     pub(crate) sun_up: f64,
@@ -57,6 +59,7 @@ impl Setting {
             seed,
             ground: grounds[chance.one_of(3)],
             sky,
+            weather: Weather::Dry,
             sun_up: if sky == Sky::Evening {
                 chance.within(0.25, 0.45)
             } else {
@@ -66,6 +69,20 @@ impl Setting {
             wind_rad: chance.within(0.01, 0.07),
             exposure: chance.within(0.85, 1.15),
             crated: 60 + chance.one_of(150),
+        }
+    }
+
+    /// The same take in this weather. It neither rains nor snows from a clear sky.
+    pub(crate) fn under(self, weather: Weather) -> Self {
+        let sky = if weather == Weather::Dry {
+            self.sky
+        } else {
+            Sky::Cloudy
+        };
+        Self {
+            sky,
+            weather,
+            ..self
         }
     }
 
@@ -93,16 +110,30 @@ impl Setting {
             threads: 1,
             ..PathTracerConfig::default()
         };
-        match self.sky {
-            Sky::Clear => clear,
-            Sky::Cloudy => PathTracerConfig {
+        match (self.sky, self.weather) {
+            (_, Weather::Rain) => PathTracerConfig {
+                sun_rgb: [0.0; 3],
+                zenith_rgb: [1.25, 1.33, 1.42],
+                horizon_rgb: [0.95, 1.01, 1.07],
+                exposure: clear.exposure * 1.35,
+                ..clear
+            },
+            (_, Weather::Snow) => PathTracerConfig {
+                sun_rgb: [0.0; 3],
+                zenith_rgb: [1.55, 1.62, 1.72],
+                horizon_rgb: [1.25, 1.31, 1.38],
+                exposure: clear.exposure * 1.25,
+                ..clear
+            },
+            (Sky::Clear, _) => clear,
+            (Sky::Cloudy, _) => PathTracerConfig {
                 sun_rgb: [0.9, 0.9, 0.9],
                 sun_radius_rad: 0.35,
                 zenith_rgb: [1.95, 2.02, 2.12],
                 horizon_rgb: [1.35, 1.42, 1.50],
                 ..clear
             },
-            Sky::Evening => PathTracerConfig {
+            (Sky::Evening, _) => PathTracerConfig {
                 sun_rgb: [4.6, 3.0, 1.5],
                 zenith_rgb: [0.20, 0.28, 0.48],
                 horizon_rgb: [0.85, 0.68, 0.52],
@@ -161,7 +192,7 @@ fn crate_pose() -> Transform3 {
 impl Episode {
     /// Lets the hand pick this many fruits, or as many as it can reach.
     pub(crate) fn act(setting: Setting, count: usize, frames_hz: f64) -> Self {
-        let grove = Grove::new(setting.seed, setting.ground, setting.wind_rad);
+        let grove = Grove::new(&setting);
         let picks = plan(&grove.tree, count);
         Self::play(setting, grove, picks, frames_hz)
     }

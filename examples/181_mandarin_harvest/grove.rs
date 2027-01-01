@@ -1,12 +1,13 @@
 //! Everything that is seen: trees, ground, wall, crates and hand.
 
-use crate::episode::Frame;
+use crate::episode::{Frame, Setting};
 use crate::form::{Chance, Form};
 use crate::hand::{hand, GRIP};
 use crate::paint::{self, Ground};
 use crate::pick::{Moment, CRATE, CRATE_TURN};
 use crate::pile::{INNER_M, WALL_M};
-use crate::tree::{foliage, Fruit, Pushing, Tree, FLATNESS};
+use crate::tree::{foliage, on_foliage, Fruit, Leaf, Pushing, Tree, FLATNESS};
+use crate::weather::{beads, cap, Weather};
 use rne_math::{Quat, Transform3, Vec3};
 use rne_render::{
     ImageFrame, PbrMaterial, RenderScene, RenderSceneItem, TriangleMesh, VisualShape,
@@ -29,10 +30,12 @@ pub(crate) enum Class {
     Crate = 7,
     Cart = 8,
     Hand = 9,
+    /// Rain and snow in the air, and snow that lies on something.
+    Weather = 10,
 }
 
 impl Class {
-    pub(crate) const ALL: [(Self, &'static str); 10] = [
+    pub(crate) const ALL: [(Self, &'static str); 11] = [
         (Self::Sky, "sky"),
         (Self::Ground, "ground"),
         (Self::Wall, "wall"),
@@ -43,6 +46,7 @@ impl Class {
         (Self::Crate, "crate"),
         (Self::Cart, "cart"),
         (Self::Hand, "hand"),
+        (Self::Weather, "weather"),
     ];
 }
 
@@ -77,12 +81,17 @@ struct Surfaces {
 pub(crate) struct Grove {
     pub(crate) tree: Tree,
     wind: f64,
+    weather: Weather,
+    seed: u64,
     surfaces: Surfaces,
     /// What never moves, and the same made ready for the renderer.
     pub(crate) still: Vec<Thing>,
     pub(crate) prepared: Arc<PreparedScene>,
     balls: [Arc<TriangleMesh>; 3],
     star: Arc<TriangleMesh>,
+    /// Water and snow on a fruit.
+    beads: Arc<TriangleMesh>,
+    cap: Arc<TriangleMesh>,
     /// Trees further away, with their fruits.
     others: Vec<Seen>,
 }
@@ -118,6 +127,27 @@ impl Thing {
     fn rough(mut self, roughness: f32, metallic: f32) -> Self {
         self.item.material.roughness = roughness;
         self.item.material.metallic = metallic;
+        self
+    }
+
+    /// Dark and shiny with water, if it is not so already.
+    fn wet(mut self) -> Self {
+        let dark = match self.class {
+            Class::Ground | Class::Wall => 0.55,
+            Class::Branch => 0.65,
+            _ => 0.9,
+        };
+        let material = &mut self.item.material;
+        if material.roughness > 0.06 && self.class != Class::Weather {
+            material.roughness *= if self.class == Class::Ground {
+                0.6
+            } else {
+                0.5
+            };
+            for c in &mut self.item.color_rgba[..3] {
+                *c *= dark;
+            }
+        }
         self
     }
 
@@ -237,7 +267,7 @@ fn pierced_crate() -> TriangleMesh {
 }
 
 /// The ground, a little uneven, and what lies and grows on it.
-fn ground(kind: Ground, seed: u64) -> Vec<Thing> {
+fn ground(kind: Ground, seed: u64, snow: bool) -> Vec<Thing> {
     let mut chance = Chance::new(seed, 3);
     let high = |x: f64, z: f64| {
         let wave = (1.3 * x + 0.7).sin() * (1.1 * z).cos() + 0.5 * (3.1 * x - 2.3 * z).sin();
@@ -269,7 +299,7 @@ fn ground(kind: Ground, seed: u64) -> Vec<Thing> {
         [1.0; 3],
         Class::Ground,
     );
-    let mut things = vec![soil.painted(&paint::ground(kind)).rough(0.9, 0.0)];
+    let mut things = vec![soil.painted(&paint::ground(kind, snow)).rough(0.9, 0.0)];
     let blades = match kind {
         Ground::DryGrass => [34_000, 22_000, 5_000],
         Ground::Earth => [4_000, 3_000, 9_000],
@@ -396,30 +426,38 @@ fn cart() -> Vec<Thing> {
     ]
 }
 
+/// Fresh snow, and rain before a gray sky.
+const SNOW: [f32; 3] = [0.86, 0.88, 0.92];
+
 /// Number of the first fruit of the other trees, and of those in the crates.
 const AWAY: u32 = 1000;
 pub(crate) const CRATED: u32 = 5000;
 const CRATED_TOO: u32 = 6000;
 
 impl Grove {
-    pub(crate) fn new(seed: u64, kind: Ground, wind: f64) -> Self {
+    pub(crate) fn new(setting: &Setting) -> Self {
+        let (seed, weather) = (setting.seed, setting.weather);
         let surfaces = Surfaces {
             leaves: paint::leaves(),
             peel: paint::peel(),
             bark: paint::bark(),
             milled: paint::milled(),
         };
-        let mut still = ground(kind, seed);
+        let mut still = ground(setting.ground, seed, weather == Weather::Snow);
         still.push(wall(seed));
         still.extend(cart());
         let mut grove = Self {
             tree: Tree::grow(seed),
-            wind,
+            wind: setting.wind_rad,
+            weather,
+            seed,
             surfaces,
             still,
             prepared: Arc::new(PreparedScene::for_paths(&RenderScene::new())),
             balls: [8, 14, 28].map(|rows| Arc::new(mandarin(rows))),
             star: Arc::new(star()),
+            beads: Arc::new(beads()),
+            cap: Arc::new(cap()),
             others: Vec::new(),
         };
         let own = grove.wood(&grove.tree, Transform3::IDENTITY);
@@ -434,6 +472,9 @@ impl Grove {
                     .rough(0.38, 0.0)
                     .shines(0.06),
             );
+        }
+        if weather == Weather::Rain {
+            grove.still = grove.still.into_iter().map(Thing::wet).collect();
         }
         let mut prepared = PreparedScene::for_paths(&scene(&grove.still));
         prepared.shine_through(|item| grove.still[item].through);
@@ -473,6 +514,7 @@ impl Grove {
             let leaves = foliage(&tree.leaves, far, 0.0, 0.0, &calm);
             let mut things = self.wood(tree, Transform3::IDENTITY);
             things.push(self.leafy(leaves, Transform3::IDENTITY));
+            things.extend(self.on_leaves(&tree.leaves, far, 0.0, &calm));
             things
         });
         let spots = [
@@ -507,6 +549,8 @@ impl Grove {
                     None,
                 );
                 self.still.extend(things);
+                self.still
+                    .extend(self.on_fruit((number, false), fruit, place(middle, turn)));
                 self.others.push(Seen {
                     number,
                     at: place(middle, turn),
@@ -514,6 +558,43 @@ impl Grove {
                 });
                 number += 1;
             }
+        }
+    }
+
+    /// What the weather leaves on leaves and on a fruit that hangs.
+    fn on_leaves(
+        &self,
+        leaves: &[Leaf],
+        eye: Vec3,
+        time_s: f64,
+        pushing: &Pushing,
+    ) -> Option<Thing> {
+        let mesh = on_foliage(self.weather, leaves, eye, (time_s, self.wind), pushing)?;
+        let mesh = Arc::new(mesh);
+        Some(if self.weather == Weather::Snow {
+            thing(mesh, Transform3::IDENTITY, SNOW, Class::Weather).rough(0.9, 0.0)
+        } else {
+            thing(mesh, Transform3::IDENTITY, [0.055, 0.10, 0.02], Class::Leaf).rough(0.05, 0.0)
+        })
+    }
+
+    fn on_fruit(
+        &self,
+        (number, near): (u32, bool),
+        fruit: &Fruit,
+        at: Transform3,
+    ) -> Option<Thing> {
+        let size = sized(at.translation, at.rotation, fruit.radius_m);
+        match self.weather {
+            Weather::Snow => {
+                Some(thing(self.cap.clone(), size, SNOW, Class::Weather).rough(0.9, 0.0))
+            }
+            Weather::Rain if near => Some(
+                thing(self.beads.clone(), size, [0.72, 0.15, 0.006], Class::Fruit)
+                    .rough(0.05, 0.0)
+                    .numbered(number),
+            ),
+            _ => None,
         }
     }
 
@@ -591,6 +672,11 @@ impl Grove {
         );
         let mut things = Vec::new();
         things.push(self.leafy(leaves, Transform3::IDENTITY));
+        things.extend(self.on_leaves(&self.tree.leaves, eye.translation, time_s, &pushing));
+        if let Some(mesh) = self.weather.falling(self.seed, time_s, eye.translation) {
+            let drawn = thing(Arc::new(mesh), Transform3::IDENTITY, SNOW, Class::Weather);
+            things.push(drawn.shines(0.5).rough(0.5, 0.0));
+        }
         let mut seen = self.others.clone();
         // How finely a fruit is to be drawn here.
         let fine = |at: Vec3| {
@@ -613,6 +699,7 @@ impl Grove {
             let fine = fine(fruit.at);
             things.extend(self.fruit((number, fine), fruit.radius_m, fruit.tint, at, None));
             things.push(self.stalk(number, &fruit.stalk, Transform3::IDENTITY));
+            things.extend(self.on_fruit((number, fine > 0), fruit, at));
             seen.push(Seen {
                 number,
                 at,
@@ -624,6 +711,7 @@ impl Grove {
             let number = k as u32 + 1;
             let stump = Self::stump(fruit);
             things.extend(self.fruit((number, 2), fruit.radius_m, fruit.tint, at, Some(&stump)));
+            things.extend(self.on_fruit((number, true), fruit, at));
             seen.push(Seen {
                 number,
                 at,
@@ -655,6 +743,9 @@ impl Grove {
             }
         }
         things.extend(self.hand(moment, eye));
+        if self.weather == Weather::Rain {
+            things = things.into_iter().map(Thing::wet).collect();
+        }
         (things, seen)
     }
 

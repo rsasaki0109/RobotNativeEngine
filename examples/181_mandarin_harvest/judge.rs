@@ -2,7 +2,7 @@
 //! stalk are: nothing here knows what the hand was after.
 
 use crate::hand::{pad_low, BLADES_RAD, GRIP, OPEN_M, PADS_Z, PAD_HIGH_M, SCREW, TIP};
-use crate::pick::{hindrance, Outcome, Stand};
+use crate::pick::{hindrance, Hindrance, Outcome, Stand};
 use crate::tree::{Tree, FLATNESS};
 use rne_math::Vec3;
 
@@ -24,8 +24,8 @@ pub(crate) struct Verdict {
     pub(crate) stub_m: Option<f64>,
     /// How deep the blades go into the fruit.
     pub(crate) peel_m: f64,
-    /// Pieces of twig and other fruits that the hand went through.
-    pub(crate) struck: usize,
+    /// What the hand went through.
+    pub(crate) struck: Hindrance,
 }
 
 impl Verdict {
@@ -71,7 +71,7 @@ impl Verdict {
             holds,
             stub_m: cut(&stalk),
             peel_m,
-            struck: hindrance(tree, it, gone, hand).0,
+            struck: hindrance(tree, it, gone, hand),
         })
     }
 
@@ -86,7 +86,7 @@ impl Verdict {
             fruit: self.fruit,
             cuts: self.stub_m.is_some(),
             holds: self.holds && self.stub_m.is_some(),
-            struck: self.struck,
+            struck: self.struck.count(),
         }
     }
 }

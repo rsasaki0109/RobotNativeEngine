@@ -3,6 +3,7 @@
 
 use crate::form::{Chance, Form};
 use crate::paint::LEAF_LOOKS;
+use crate::weather::{leaf_beads, Weather};
 use rne_math::{Quat, Vec3};
 use rne_render::TriangleMesh;
 use std::f64::consts::{PI, TAU};
@@ -346,21 +347,58 @@ impl Leaf {
         self.up = (by * self.up).normalize();
     }
 
+    /// A point of it: `t` from the stalk to the tip, `s` from side to side.
+    fn spot(&self, t: f64, s: f64) -> Vec3 {
+        let side = self.along.cross(self.up);
+        let stem = 0.10 * self.long_m;
+        // Widest a little below the middle, pointed at the tip.
+        let broad = (PI * t.powf(0.82)).sin().max(0.0).powf(0.85) * (1.0 - 0.25 * t);
+        let half = 0.5 * self.wide_m * broad + 0.0006;
+        let wave = 0.035 * (self.wave + 9.0 * t).sin() * s * s * self.wide_m;
+        let low = -self.bend * 0.28 * t * t * self.long_m;
+        let high = self.fold * s.abs() * half * (1.0 - 0.3 * s.abs()) + wave + low;
+        let long = stem + t * self.long_m * (1.0 - 0.10 * self.bend);
+        self.base + self.along * long + side * (s * half) + self.up * high
+    }
+
+    /// A little snow on it, if it lies flat enough and is not deep in the tree.
+    fn snow(&self, form: &mut Form) {
+        let out = Vec3::new(
+            self.base.x / 1.05,
+            (self.base.y - CROWN_M[1]) / CROWN_M[0],
+            self.base.z / 1.05,
+        );
+        let share = (1.5 * (out.length() - 0.35) + 0.3 * out.y).clamp(0.0, 0.85);
+        if self.up.y < 0.45 || (self.wave * 13.7).fract() > share {
+            return;
+        }
+        let (from, long) = (0.12 + 0.2 * (self.wave * 3.1).fract(), 0.5);
+        let place = |a: f64, b: f64| {
+            let round = (1.0 - (2.0 * a - 1.0).powi(4)).max(0.0).sqrt();
+            let edge = round * (0.5 + 0.16 * (self.wave + 7.0 * a + b.signum()).sin());
+            let high = 0.0035 * (1.0 - b.powi(4)) * (PI * a).sin().max(0.0).sqrt();
+            self.spot(from + long * a, b * edge) + self.up * (high - 0.0002)
+        };
+        form.net(17, 7, |row, column| {
+            let (a, b) = (row as f64 / 16.0, column as f64 / 3.0 - 1.0);
+            let d = 0.02;
+            let normal = (place(a, b + d) - place(a, b - d))
+                .cross(place((a + d).min(1.0), b) - place((a - d).max(0.0), b))
+                .normalize_or(self.up);
+            let normal = if normal.dot(self.up) < 0.0 {
+                -normal
+            } else {
+                normal
+            };
+            (place(a, b), normal, [0.5, 0.5])
+        });
+    }
+
     /// Adds it to a mesh, in so many parts along and across.
     fn draw(&self, form: &mut Form, rows: usize, columns: usize) {
         let side = self.along.cross(self.up);
         let sheet = [self.look % LEAF_LOOKS[0], self.look / LEAF_LOOKS[0]];
-        let stem = 0.10 * self.long_m;
-        let place = |t: f64, s: f64| {
-            // Widest a little below the middle, pointed at the tip.
-            let broad = (PI * t.powf(0.82)).sin().max(0.0).powf(0.85) * (1.0 - 0.25 * t);
-            let half = 0.5 * self.wide_m * broad + 0.0006;
-            let wave = 0.035 * (self.wave + 9.0 * t).sin() * s * s * self.wide_m;
-            let low = -self.bend * 0.28 * t * t * self.long_m;
-            let high = self.fold * s.abs() * half * (1.0 - 0.3 * s.abs()) + wave + low;
-            let long = stem + t * self.long_m * (1.0 - 0.10 * self.bend);
-            self.base + self.along * long + side * (s * half) + self.up * high
-        };
+        let place = |t: f64, s: f64| self.spot(t, s);
         form.net(rows, columns, |row, column| {
             let t = row as f64 / (rows - 1) as f64;
             let s = 2.0 * column as f64 / (columns - 1) as f64 - 1.0;
@@ -421,4 +459,28 @@ pub(crate) fn foliage(
             .draw(&mut form, rows, columns);
     }
     form.finish()
+}
+
+/// What the weather leaves on the leaves as [`foliage`] has them: snow, or beads
+/// of water on those near the camera.
+pub(crate) fn on_foliage(
+    weather: Weather,
+    leaves: &[Leaf],
+    eye: Vec3,
+    (time_s, wind): (f64, f64),
+    pushing: &Pushing,
+) -> Option<TriangleMesh> {
+    let mut form = Form::default();
+    for leaf in leaves {
+        match weather {
+            Weather::Dry => return None,
+            Weather::Snow => leaf.now(time_s, wind, pushing).snow(&mut form),
+            Weather::Rain if (leaf.base - eye).length() < 0.6 => {
+                let leaf = leaf.now(time_s, wind, pushing);
+                leaf_beads(&mut form, leaf.wave, |t, s| leaf.spot(t, s), leaf.up);
+            }
+            Weather::Rain => {}
+        }
+    }
+    Some(form.finish())
 }

@@ -39,8 +39,9 @@ SURE, SURE_CUT = 0.35, 0.35
 class Example:
     """The hand in the example."""
 
-    def __init__(self, program: Path, seed: int):
+    def __init__(self, program: Path, seed: int, weather: str):
         command = [str(program), "--serve", "--seed", str(seed), "--width", str(WIDE)]
+        command += ["--weather", weather]
         self.run = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
 
     def ask(self, what: dict) -> dict:
@@ -271,14 +272,14 @@ def harvest(args: argparse.Namespace, seed: int) -> None:
     torch.set_num_threads(1)
     net = None if args.color else load(args.model)
     args.reports.mkdir(parents=True, exist_ok=True)
-    example = Example(args.example, seed)
+    example = Example(args.example, seed, args.weather)
     picker = Picker(example, by_color if args.color else lambda picture: find(net, picture))
     idle, k = 0, 0
     while sum(t["grips"] for t in picker.tries) < args.grips and len(picker.tries) < 3 * args.grips:
         ended = picker.attempt(places()[k % len(places())])
         print(seed, k, ended, flush=True)
         k += 1
-        text = json.dumps({"seed": seed, "tries": picker.tries}, indent=1)
+        text = json.dumps({"seed": seed, "weather": args.weather, "tries": picker.tries}, indent=1)
         (args.reports / f"tree-{seed:05}.json").write_text(text)
         idle = idle + 1 if ended == "nothing in reach" else 0
         if idle == len(places()):
@@ -300,7 +301,11 @@ def summary(folder: Path) -> dict:
         "no_fruit_in_hand": len(grips) - len(near),
         "picked": len(had),
         "picked_unhurt": len(clean),
-        "of_those_past_all_twigs_and_fruits": sum(t["struck"] == 0 for t in clean),
+        "of_those_past_everything": sum(not t["struck_twigs"] and not t["struck_fruits"] for t in clean),
+        # Green twigs are thinner than this, and would bend.
+        "of_those_through_a_fruit_or_wood_of_4_mm": sum(
+            t["struck_fruits"] > 0 or t["thickest_twig_m"] > 0.004 for t in clean
+        ),
         "not_between_fingers": sum(not t["between_fingers"] for t in near),
         "stalk_not_cut": sum(t["stub_m"] is None for t in near),
         "off_median_mm_right_up_back": np.median(offs, axis=0).round(1).tolist(),
@@ -315,6 +320,7 @@ def main() -> None:
     parser.add_argument("reports", type=Path, nargs="?")
     parser.add_argument("--seeds", type=int, nargs="+", default=[2001])
     parser.add_argument("--grips", type=int, default=4, help="times to close the hand for a tree")
+    parser.add_argument("--weather", choices=["dry", "rain", "snow"], default="dry")
     parser.add_argument("--color", action="store_true", help="go by orange patches, not the model")
     parser.add_argument("--sum", type=Path, help="only sum up these reports")
     args = parser.parse_args()
