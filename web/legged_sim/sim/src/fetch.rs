@@ -93,6 +93,16 @@ const FINGERS_M: f64 = 0.058;
 const HALF_M: [f64; 2] = [0.016, 0.026];
 /// The widest it takes so, and the narrowest, in metres.
 const SPAN_M: [f64; 2] = [0.010, 0.074];
+/// Where the fingers have no room it first draws the thing away from what it lies against: with closed fingers so far
+/// behind its middle and so far below its top, so far and so fast, and so often at most. In metres and m/s.
+const BEHIND_TOP_M: f64 = 0.018;
+const INTO_M: f64 = 0.012;
+const DRAW_M: f64 = 0.10;
+const DRAW_M_S: f64 = 0.10;
+const MOST_DRAWS: u32 = 3;
+/// Pressing on it it goes so far deeper than it gets, in metres; and the longest that all of this takes, in seconds.
+const PRESS_M: f64 = 0.006;
+const DRAW_S: f64 = 5.0;
 /// It feels for the floor from so far above where it should be, in metres, and compares with the lag over
 /// this long before, in seconds.
 const FLOOR_M: f64 = 0.025;
@@ -145,6 +155,8 @@ pub enum Stage {
     Measuring,
     /// The open hand goes over it, and then down.
     Reaching,
+    /// The closed fingers draw it away from what it lies against.
+    Drawing,
     /// The hand is around it.
     Lowering,
     /// The fingers close.
@@ -271,6 +283,7 @@ struct Grasp {
 const PITCHES_RAD: [f64; 4] = [FRAC_PI_2, 1.4, 1.25, 1.1];
 /// Beside something high it leans away from that, but not so far that the fingertips come against it.
 const LEANS_RAD: [f64; 2] = [1.4, 1.25];
+const DRAW_LEAN_RAD: f64 = 1.1;
 /// And to the far side of a table's edge.
 const FLATTER_RAD: [f64; 2] = [0.95, 0.8];
 
@@ -332,6 +345,9 @@ pub struct Fetch {
     points: Vec<Vec3>,
     pictures: usize,
     grasp: Option<Grasp>,
+    /// The way to what the thing lies against while it draws it away from that, and how often it has.
+    draws: Option<Vec3>,
+    drew: u32,
     /// Its fingers came down on the thing: it goes up from there and looks at it anew.
     on_top: bool,
     /// Since when the hand has been sent all the way down to the thing.
@@ -384,6 +400,8 @@ impl Fetch {
             points: Vec::new(),
             pictures: 0,
             grasp: None,
+            draws: None,
+            drew: 0,
             on_top: false,
             down_s: None,
             size: None,
@@ -728,7 +746,11 @@ impl Fetch {
                 }
                 STAND
             }
-            Stage::Reaching | Stage::Lowering | Stage::Closing | Stage::Lifting => {
+            Stage::Reaching
+            | Stage::Drawing
+            | Stage::Lowering
+            | Stage::Closing
+            | Stage::Lifting => {
                 self.take(senses, arm, there_s);
                 STAND
             }
@@ -1127,19 +1149,23 @@ impl Fetch {
             return;
         };
         let mut top = top_of(&found);
+        let mut draws = None;
         if self.table_m.is_none() && (found.against.is_some() || top.width_m > WIDEST_M) {
             // Something is beside it: where there is room for the fingers.
             if let Some(held) = hold_of(&found) {
                 found.top_m = held.middle.z;
                 top = held;
+            } else {
+                draws = found.against.filter(|_| self.drew < MOST_DRAWS);
             }
         }
+        self.draws = draws;
         self.size = Some(Size {
             width_m: top.width_m,
             length_m: top.length_m,
             height_m: found.top_m - found.floor_m,
         });
-        if top.width_m > WIDEST_M {
+        if top.width_m > WIDEST_M && draws.is_none() {
             self.end(Outcome::TooWide, now_s);
             return;
         }
@@ -1153,18 +1179,24 @@ impl Fetch {
         } else {
             top.across_rad
         };
-        let grasp = Grasp {
+        let mut grasp = Grasp {
             at,
             closing_rad,
             pitch_rad: FRAC_PI_2,
         };
+        if let Some(way) = draws {
+            let at = top.middle + way * BEHIND_TOP_M;
+            grasp.at = at.with_z(found.top_m - INTO_M + arm::TIP_M);
+            grasp.closing_rad = way.y.atan2(way.x);
+        }
         self.held_m = height - found.floor_m;
         self.at = grasp.at;
         // From a table the same all the way up.
         let on_table = self.table_m.is_some();
         let flatter = FLATTER_RAD.into_iter().filter(|_| on_table);
         let leans = LEANS_RAD.into_iter().filter(|_| found.against.is_some());
-        let pitch = (leans.chain(PITCHES_RAD).chain(flatter)).find(|pitch_rad| {
+        let more = draws.map(|_| DRAW_LEAN_RAD).into_iter();
+        let pitch = (more.chain(leans).chain(PITCHES_RAD).chain(flatter)).find(|pitch_rad| {
             let grasp = Grasp {
                 pitch_rad: *pitch_rad,
                 ..grasp
@@ -1191,16 +1223,27 @@ impl Fetch {
             self.again(Stage::Approaching, now_s);
             return;
         };
+        // How far it has drawn the thing so far.
+        let drawn_m = match (self.stage, self.down_s) {
+            (Stage::Drawing, Some(down_s)) => DRAW_M_S * (now_s - down_s - DOWN_S).max(0.0),
+            _ => 0.0,
+        };
         let up = match self.stage {
             Stage::Reaching | Stage::Lifting => ABOVE_M,
+            _ if drawn_m > DRAW_M => ABOVE_M,
             _ => 0.0,
         };
         arm.open(match self.stage {
-            Stage::Reaching | Stage::Lowering => arm::OPEN_M,
+            Stage::Reaching | Stage::Lowering if self.draws.is_none() => arm::OPEN_M,
             _ => 0.0,
         });
+        let drawn = self.draws.unwrap_or_default() * -drawn_m.min(DRAW_M);
         // The body sways, the thing does not.
-        if let Some(pose) = over(senses, &grasp, up) {
+        let hand = Grasp {
+            at: grasp.at + drawn,
+            ..grasp
+        };
+        if let Some(pose) = over(senses, &hand, up) {
             if (arm.sent() - arm::grip(&pose)).length() < DOWN_M {
                 self.down_s.get_or_insert(now_s);
             }
@@ -1216,7 +1259,27 @@ impl Fetch {
                 self.again(Stage::Approaching, now_s);
             }
             Stage::Reaching if done && now_s - self.since_s > 0.6 => {
-                self.enter(Stage::Lowering, now_s)
+                let draws = self.draws.is_some();
+                let next = if draws {
+                    Stage::Drawing
+                } else {
+                    Stage::Lowering
+                };
+                self.enter(next, now_s)
+            }
+            Stage::Drawing => {
+                let is_over = drawn_m > DRAW_M + 0.5 * DRAW_M_S && done;
+                if is_over || drawn_m > 2.0 * DRAW_M || now_s - self.since_s > DRAW_S {
+                    self.drew += 1;
+                    self.enter(Stage::Approaching, now_s);
+                } else if bumps && drawn_m == 0.0 {
+                    // It presses on it, but not so hard that it pushes itself away.
+                    let is_at = senses.body.position_m + senses.body.rotation * grip;
+                    self.grasp = Some(Grasp {
+                        at: grasp.at.with_z(grasp.at.z.max(is_at.z - PRESS_M)),
+                        ..grasp
+                    });
+                }
             }
             Stage::Lowering if bumps => {
                 let is_at = senses.body.position_m + senses.body.rotation * grip;
@@ -1690,6 +1753,9 @@ fn top_of(found: &Found) -> Top {
 fn hold_of(found: &Found) -> Option<Top> {
     const STEP_M: f64 = 0.005;
     const GAP_M: f64 = 0.012;
+    // Over so many rows, in all about as wide as a finger, each side slants no more than this, in metres.
+    const FLAT_ROWS: usize = 5;
+    const SLANT_M: f64 = 0.008;
     let mut best: Option<(usize, Top)> = None;
     for step in 0..45 {
         let angle = PI * f64::from(step) / 45.0;
@@ -1753,7 +1819,15 @@ fn hold_of(found: &Found) -> Option<Top> {
                 });
             let goes_on = match (&held, run.last()) {
                 (Some(([u, width_m], _)), Some(([u0, width0_m], _))) => {
-                    (u - u0).abs() < STEP_M && (width_m - width0_m).abs() < 2.0 * STEP_M
+                    // Its sides run on: from a corner the fingers would slip.
+                    let is_straight = run.iter().rev().nth(FLAT_ROWS - 2).is_none_or(|run| {
+                        let [u0, width0_m] = run.0;
+                        let (off, wider) = (u - u0, 0.5 * (width_m - width0_m));
+                        (off - wider).abs().max((off + wider).abs()) < SLANT_M
+                    });
+                    is_straight
+                        && (u - u0).abs() < STEP_M
+                        && (width_m - width0_m).abs() < 2.0 * STEP_M
                 }
                 _ => false,
             };
@@ -1764,7 +1838,7 @@ fn hold_of(found: &Found) -> Option<Top> {
                 continue;
             };
             run.push(held);
-            if best.as_ref().is_none_or(|(most, _)| run.len() > *most) {
+            if run.len() >= FLAT_ROWS && best.as_ref().is_none_or(|(most, _)| run.len() > *most) {
                 best = Some((run.len(), run[run.len() / 2].1.clone()));
             }
         }
@@ -1861,6 +1935,9 @@ mod tests {
         assert!(held.across_rad.sin() > 0.95, "{}", held.across_rad);
         assert!((held.width_m - 0.07).abs() < 0.01, "{}", held.width_m);
         assert!(held.middle.truncate().length() < 0.02, "{}", held.middle);
+        // A can is too long for that, and its corners are no hold.
+        let can = seen(|x, y| lying(x, y, 0.0, 0.033, 0.0575).max(side(x)));
+        assert!(hold_of(&find(&can, true).unwrap()).is_none());
         // The box alone is nothing to take.
         let alone = seen(|x, _| side(x));
         assert!(find(&alone, false).is_none() && find(&alone, true).is_none());

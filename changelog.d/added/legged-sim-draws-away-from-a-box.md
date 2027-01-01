@@ -1,0 +1,1 @@
+- `web/legged_sim`: where a box leaves no room for the fingers, as beside a can that lies along it, the quadruped first draws the thing away with closed fingers on its top, and then takes it. It no longer tries to hold things by their corners, from which the fingers slip.
