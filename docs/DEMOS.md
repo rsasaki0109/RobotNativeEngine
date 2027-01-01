@@ -341,10 +341,11 @@ its own state from the simulator, and some motors reach their limits.
 2 cm up or down, a ramp of 10 % up, a flat top and a ramp down. A robot that takes
 it for a floor falls on the ramp. The other one feels the height and the slope with
 the feet that stand, and leads its body and the next foot along them. It pushes only
-on the corners of a sole that have touched, lets a foot go on down, as fast as the body goes ahead, when
-the ground is lower than expected, and leaves on its toes when a leg gets nearly straight.*
+on the corners of a sole that have touched, lets a foot go on down, as fast as the
+body goes ahead, when the ground is lower than expected, and leaves on its toes when a
+leg gets nearly straight.*
 
-![A Unitree G1 on rougher ground: the one that only feels it falls on the ramp, the one that sees it with its LiDAR, drawn in colors by height, walks over bumps and both ramps to the end](media/showcase-g1-sees-the-ground.gif)
+![A Unitree G1 on rougher ground: the one that only feels it falls at the top of the ramp, the one that sees it with its LiDAR, drawn in colors by height, walks over bumps and both ramps to the end](media/showcase-g1-sees-the-ground.gif)
 
 *Bumps of 6 cm and ramps of 20 %. Feeling the ground is rarely enough here. The second
 robot also sees it with the Mid-360 LiDAR in its head and keeps a map (the colored
@@ -435,7 +436,7 @@ move is read from the simulator without noise; a real robot would have to estima
 that.
 [source](../examples/179_g1_loose_ground/main.rs)*
 
-![A Unitree G1 that knows its own motion only from its sensors, on slabs that rock, brown, and then on ice, blue: the first robot falls before the ice, the second walks to the end; white footprints beside the colored ones show where it takes its feet to be](media/showcase-g1-own-senses.gif)
+![A Unitree G1 that knows its own motion only from its sensors, on slabs that rock, brown, and then on ice, blue: the first robot steps on the ice, goes backwards and falls, the second walks to the end; white footprints beside the colored ones show where it takes its feet to be](media/showcase-g1-own-senses.gif)
 
 *Nobody tells this robot how it moves. It works that out from an inertial sensor in
 its pelvis, the angles of its joints and switches under its soles, with a Kalman
