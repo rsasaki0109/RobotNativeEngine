@@ -76,6 +76,8 @@ alone (`sim/src/get_up.rs`):
 1. It folds its legs and waits until it lies still.
 2. If it does not lie on its belly, it rolls over the side it leans to: the legs swing over the body, press on the
    ground behind its back and turn it over in under two seconds. The poses were found by a search in the simulation.
+   With the arm on, it holds that out before its head meanwhile: folded on the back it would be in the legs' way, and the robot got up at
+   the first attempt in only 6 of 48 falls. So it does in all 48.
 3. It pushes itself up, on a slope of more than 11 degrees with its feet downhill of the middle to keep the weight above them, and counts as standing when it is upright and its feet carry its weight.
 
 If that fails it tries again, over the other side. If it leaned too far as it pushed itself up, on the side of a bank, it stretches
@@ -260,7 +262,8 @@ It touched nobody in any of these runs. In the two that failed it fell. People a
 1. It walks to the place by its own navigation. It is told only the place clicked, not what lies there.
 2. The depth camera on its hand (`sim/src/camera.rs`: 96 × 72 pixels, 70° wide, five pictures a second, with 2 to 4 mm of noise up to a metre away) looks
    for something that stands by itself on the floor within 60 cm of the place. If it sees nothing from there it turns once on the spot.
-3. It walks up until the thing is 43 cm ahead, looks at it from above and measures it: how wide, long and high it is, and how it is turned.
+3. It walks up until the thing is 41 cm ahead and 14 cm to one side, the one it is nearer to: straight ahead the arm would come against the robot's
+   head on its way down. Once its gait has stopped stepping it looks at it from above and measures it: how wide, long and high it is, and how it is turned.
 4. The open hand goes over it and down, and the fingers close across the narrow side. If they close on nothing, it tries again, up to four times.
    If the hand comes down on something, which it feels as the arm stays behind, it goes up again and starts anew from step 3.
 5. It carries the thing upright before its chest, above what the LiDAR has to see, back to where it stood, or to any place (`fetchTo`).
@@ -614,9 +617,10 @@ It did not fall. In 3 of the 7 that failed it did not find the thing, and in 4 i
 - A foot feels a riser only once its centre is over it, a limit of
   `rne_locomotion`'s sphere contacts.
 - The body touches the ground at points and spheres on its collision shapes.
-- The arm does not touch the robot, walls or people, only the ground and the things. The things touch each other at points about 3 cm apart on their
+- The arm touches the robot's head, body and legs, walls and boxes, the ground and the things, but not people. Against the robot it is a row of
+  spheres. The things touch each other at points about 3 cm apart on their
   surfaces.
-- The robot does not touch itself. While it falls, and as it folds its legs after that, they may pass through each other.
+- The legs do not touch each other or the body. While it falls, and as it folds its legs after that, they may pass through each other.
 - After a fall it looks for itself within 2 m of where it fell, or 3 m where there are no walls. Moved further, it would not find itself.
 - Navigation expects walls above everything it walks on, or ground that is not flat: on a flat field without anything on it only the odometry is left. People walk in the house only. It takes someone who has not moved since it
   first saw them for a part of the house until they walk on, and people beyond 6 m are not told apart.

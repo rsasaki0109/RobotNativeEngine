@@ -253,6 +253,9 @@ const RAISED_M: f64 = 0.14;
 /// To take something from a table, the body's middle is this far before it at least and at most, in
 /// metres, tried in so many steps, from so many sides; and what the longest reach costs, in metres of way.
 pub const REACH_M: [f64; 2] = [0.43, 0.58];
+/// It stands so that a thing on the floor is so far ahead of the body's middle, and so far to one side, in metres:
+/// straight ahead the arm would come against the robot's head on its way down there.
+pub const FLOOR_AT_M: [f64; 2] = [0.41, 0.14];
 const REACHES: u32 = 5;
 const STAND_WAYS: u32 = 24;
 const REACH_COST: f64 = 1.5;
@@ -277,6 +280,8 @@ pub struct Stand {
     pub facing_rad: f64,
     /// How far before the thing its middle is, in metres.
     pub ahead_m: f64,
+    /// How far to the left of straight ahead the thing is then, in metres.
+    pub left_m: f64,
     /// How far behind that it comes from, straight ahead, in metres.
     pub behind_m: f64,
     /// How far ahead of its middle there is room, in metres.
@@ -289,8 +294,8 @@ impl Stand {
         let (sin, cos) = self.facing_rad.sin_cos();
         let away_m = self.ahead_m + back_m;
         Pose2d::new(
-            self.at[0] - away_m * cos,
-            self.at[1] - away_m * sin,
+            self.at[0] - away_m * cos + self.left_m * sin,
+            self.at[1] - away_m * sin - self.left_m * cos,
             self.facing_rad,
         )
     }
@@ -1184,15 +1189,17 @@ impl Nav {
         const TURNS: [i32; 7] = [0, 1, -1, 2, -2, 3, -3];
         const TURN_RAD: f64 = 0.1;
         let floor = self.floor_around_m(at)?;
-        let stand = |(behind_m, turn): (f64, i32)| Stand {
+        let stand = |(behind_m, turn, side): (f64, i32, f64)| Stand {
             at,
             facing_rad: facing_rad + TURN_RAD * f64::from(turn),
-            ahead_m: REACH_M[0],
+            ahead_m: FLOOR_AT_M[0],
+            left_m: side * FLOOR_AT_M[1],
             behind_m,
             front_m: STAND_CLOSE_M,
         };
         (BEHIND_M.into_iter())
             .flat_map(|behind_m| TURNS.map(|turn| (behind_m, turn)))
+            .flat_map(|(behind_m, turn)| [1.0, -1.0].map(|side| (behind_m, turn, side)))
             .map(stand)
             .find(|stand| self.room(stand, floor).is_some())
     }
@@ -1209,6 +1216,7 @@ impl Nav {
                     at,
                     facing_rad,
                     ahead_m,
+                    left_m: 0.0,
                     behind_m,
                     front_m,
                 };
@@ -2081,6 +2089,7 @@ impl Nav {
             at: [here.x_m + ahead_m * cos, here.y_m + ahead_m * sin],
             facing_rad: here.yaw_rad,
             ahead_m,
+            left_m: 0.0,
             behind_m: STEP_BACK_M,
             front_m: 0.0,
         };

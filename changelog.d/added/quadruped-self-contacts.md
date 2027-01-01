@@ -1,0 +1,1 @@
+- `rne_locomotion`: `QuadrupedTerrainSim::set_self_contacts` lets spheres on some links of the robot touch spheres on others, such as an arm the body that it is on; `SimStep::self_touches` counts those that carry an impulse.

@@ -6,7 +6,7 @@
 
 use crate::arm::{self, Arm, Pose};
 use crate::camera::PIXEL_RAD;
-use crate::nav::{self, Nav, Stand};
+use crate::nav::{self, Nav, Stand, FLOOR_AT_M};
 use crate::sim::{wrap, DT_S};
 use rne_locomotion::BaseState;
 use rne_math::{Quat, Vec3};
@@ -52,10 +52,11 @@ const STANDS_M: f64 = 0.335;
 const OTHER_M: f64 = 0.2;
 /// Tracking it, it looks this far around where it was, in metres.
 const TRACK_M: f64 = 0.2;
-/// It stands so that the thing is this far ahead of the body's middle, in metres; and how far off
-/// that, ahead and to the side, will do.
+/// Not told where to, it brings a thing so far ahead of where the body's middle is as it sets out, in metres.
 pub const AHEAD_M: f64 = 0.43;
-const OFF_M: [f64; 2] = [0.03, 0.05];
+/// How far off where it is to stand, ahead and to the side, will do, in metres: before a thing on the floor, and before
+/// one on a table.
+const OFF_M: [[f64; 2]; 2] = [[0.03, 0.03], [0.03, 0.05]];
 /// A thing worth taking is no wider and no higher than this, in metres.
 const MOST_M: f64 = 0.17;
 /// The widest it takes, in metres: the open hand is 8 cm wide.
@@ -72,6 +73,8 @@ const BUMPS_M: [f64; 2] = [0.012, 0.005];
 const DOWN_M: f64 = 0.005;
 const DOWN_S: f64 = 0.15;
 const ON_TOP_M: f64 = 0.015;
+/// Before the arm goes out its gait has this long at most to stop stepping, in seconds.
+const STOPS_S: f64 = 2.0;
 /// Fingers closer together than this hold nothing, in metres.
 const EMPTY_M: f64 = 0.006;
 /// How fast it sets it down, in m/s; how much deeper it tries than the floor should be, and how far the
@@ -222,6 +225,8 @@ pub struct Senses<'a> {
     pub map: &'a Nav,
     /// The body by the odometry.
     pub body: &'a BaseState,
+    /// Whether its gait still steps.
+    pub steps: bool,
     /// Height of the floor under the feet there.
     pub floor_m: f64,
     /// How wide the fingers stand open.
@@ -316,6 +321,10 @@ pub struct Fetch {
     /// It was not on the table where it should be.
     off_table: bool,
     stand: Option<Stand>,
+    /// See [`STOPS_S`].
+    stops_until_s: f64,
+    /// To which side it has what it walks up to on the floor, in metres to the left; 0 until it does.
+    left_m: f64,
     /// The way on the map from what it sees to something high that it lies against, if it does; and that by which it has
     /// chosen where to stand.
     beside_rad: Option<f64>,
@@ -385,6 +394,8 @@ impl Fetch {
             on_floor: false,
             off_table: false,
             stand: None,
+            left_m: 0.0,
+            stops_until_s: 0.0,
             beside_rad: None,
             faces_rad: None,
             mapped_s: f64::NEG_INFINITY,
@@ -512,6 +523,15 @@ impl Fetch {
 
     fn enter(&mut self, stage: Stage, time_s: f64) {
         self.stage = stage;
+        match stage {
+            Stage::Approaching | Stage::Returning => self.left_m = 0.0,
+            Stage::Placing if self.left_m == 0.0 => self.left_m = FLOOR_AT_M[1],
+            _ => {}
+        }
+        self.stops_until_s = match stage {
+            Stage::Measuring | Stage::Placing => time_s + STOPS_S,
+            _ => time_s,
+        };
         self.in_line = false;
         self.since_s = time_s;
         self.there_s = None;
@@ -648,6 +668,11 @@ impl Fetch {
             .map_or(0.0, |from_s| now_s - from_s)
             .min(for_s - 0.02);
         if now_s < self.wait_until_s {
+            return STAND;
+        }
+        if senses.steps && now_s < self.stops_until_s {
+            // With the arm out to one side it would rock, and not stop stepping.
+            self.since_s = now_s;
             return STAND;
         }
         match self.stage {
@@ -1088,9 +1113,12 @@ impl Fetch {
             self.again(Stage::Going, now_s);
             return STAND;
         }
+        if self.left_m == 0.0 {
+            self.left_m = to_the_side_m(senses, self.at);
+        }
         let go = match &self.stand {
             Some(stand) => walk_to(senses, self.at, stand),
-            None => walk_up(senses, self.at),
+            None => walk_up(senses, self.at, self.left_m),
         };
         // Its head may stand against the table before it is quite there.
         let reaches = |stand: &Stand| {
@@ -1098,7 +1126,7 @@ impl Fetch {
             now_s - self.since_s > STOPPED_S
                 && level.x < stand.ahead_m + 0.12
                 && level.x < nav::REACH_M[1]
-                && level.y.abs() < 0.12
+                && (level.y - stand.left_m).abs() < 0.12
         };
         let go = go.filter(|_| !self.stand.as_ref().is_some_and(reaches));
         match go {
@@ -1157,7 +1185,10 @@ impl Fetch {
                 self.sightings = 1;
                 self.seen_s = now_s;
             }
-            return walk_up(senses, place)
+            if self.left_m == 0.0 {
+                self.left_m = to_the_side_m(senses, place);
+            }
+            return walk_up(senses, place, self.left_m)
                 .filter(|_| now_s - self.seen_s < LAST_BIT_S)
                 .unwrap_or_else(|| {
                     self.enter(Stage::Placing, now_s);
@@ -1367,7 +1398,8 @@ impl Fetch {
             // Letting go the hand stays where it is, and then goes straight up.
             Some(grasp) => grasp,
             None => {
-                let ahead = Quat::from_rotation_z(senses.body.heading_rad()) * Vec3::X * AHEAD_M;
+                let before = Vec3::new(FLOOR_AT_M[0], self.left_m, 0.0);
+                let ahead = Quat::from_rotation_z(senses.body.heading_rad()) * before;
                 // Down until it feels the floor under the thing: the arm lags behind where it is sent.
                 let up = if self.stage == Stage::Setting {
                     (ABOVE_M - SET_M_S * for_s).max(-DEEPER_M)
@@ -1423,15 +1455,24 @@ impl Fetch {
     }
 }
 
-/// Walks so that `at` gets to [`AHEAD_M`] before the body; `None` once it is.
-fn walk_up(senses: &Senses, at: Vec3) -> Option<Go> {
+/// To which side of it something on the floor at `at` is to be: where it is already.
+fn to_the_side_m(senses: &Senses, at: Vec3) -> f64 {
+    if senses.to_level(at).y < 0.0 {
+        -FLOOR_AT_M[1]
+    } else {
+        FLOOR_AT_M[1]
+    }
+}
+
+/// Walks so that `at` gets to [`FLOOR_AT_M`], `left_m` to the left; `None` once it is there.
+fn walk_up(senses: &Senses, at: Vec3, left_m: f64) -> Option<Go> {
     let level = senses.to_level(at);
-    let off = [level.x - AHEAD_M, level.y];
-    if off[0].abs() < OFF_M[0] && off[1].abs() < OFF_M[1] {
+    let off = [level.x - FLOOR_AT_M[0], level.y - left_m];
+    if off[0].abs() < OFF_M[0][0] && off[1].abs() < OFF_M[0][1] {
         return None;
     }
     let far = level.x.hypot(level.y);
-    let bearing = level.y.atan2(level.x);
+    let bearing = off[1].atan2(level.x);
     let turn = (1.5 * bearing).clamp(-0.6, 0.6);
     if far > 0.7 && bearing.abs() > 0.5 {
         return Some(Go::Walk([0.0, 0.0, turn]));
@@ -1451,8 +1492,9 @@ fn walk_to(senses: &Senses, at: Vec3, stand: &Stand) -> Option<Go> {
     // The place seen from the body as it faces there.
     let (sin, cos) = turn.sin_cos();
     let ahead_m = level.x * cos + level.y * sin - stand.ahead_m;
-    let left_m = level.y * cos - level.x * sin;
-    if ahead_m.abs() < OFF_M[0] && left_m.abs() < OFF_M[1] && turn.abs() < 0.12 {
+    let left_m = level.y * cos - level.x * sin - stand.left_m;
+    let off_m = OFF_M[usize::from(stand.left_m == 0.0)];
+    if ahead_m.abs() < off_m[0] && left_m.abs() < off_m[1] && turn.abs() < 0.12 {
         return None;
     }
     let turns = (1.5 * turn).clamp(-0.6, 0.6);

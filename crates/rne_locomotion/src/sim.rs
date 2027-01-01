@@ -83,6 +83,8 @@ pub struct SimStep {
     pub solver_converged: bool,
     /// The robot's contacts with things.
     pub touches: Vec<ThingTouch>,
+    /// How many contacts between the robot's own links ([`QuadrupedTerrainSim::set_self_contacts`]) carried an impulse.
+    pub self_touches: usize,
 }
 
 impl SimStep {
@@ -123,6 +125,8 @@ pub struct QuadrupedTerrainSim {
     body_spheres: Vec<BodySphere>,
     /// Kinematic link index of each body sphere.
     body_sphere_links: Vec<usize>,
+    /// The robot's spheres that touch its others, each with its link's index.
+    self_spheres: [Vec<(BodySphere, usize)>; 2],
     /// Bounds of the terrain: see [`TerrainBounds`].
     terrain_bounds: TerrainBounds,
     /// Each actuated joint's own stiffness and damping, in place of the
@@ -154,6 +158,7 @@ struct TouchedStep {
     robot: ContactStep,
     solver: (usize, bool),
     on_robot: Vec<ThingTouch>,
+    on_itself: usize,
     /// The things that were stepped with it.
     held: Vec<usize>,
 }
@@ -295,6 +300,7 @@ impl QuadrupedTerrainSim {
             time_s: 0.0,
             body_spheres: Vec::new(),
             body_sphere_links: Vec::new(),
+            self_spheres: [Vec::new(), Vec::new()],
             terrain_bounds: TerrainBounds::NONE,
             joint_gains: None,
             recovery_speed_m_s: f64::INFINITY,
@@ -453,6 +459,73 @@ impl QuadrupedTerrainSim {
         self.body_sphere_links = self.links_of(&spheres)?;
         self.body_spheres = spheres;
         Ok(())
+    }
+
+    /// Lets each of the robot's `moving` spheres touch each of its `still` ones: an arm the body that it is on. They
+    /// need not be those of [`Self::set_body_spheres`]. A robot whose spheres are all apart steps exactly as if there were
+    /// none. None by default.
+    ///
+    /// # Errors
+    ///
+    /// [`LocomotionError::InvalidInput`] for a link that the robot does not have, or a place or radius that makes no sense.
+    pub fn set_self_contacts(
+        &mut self,
+        moving: Vec<BodySphere>,
+        still: Vec<BodySphere>,
+    ) -> Result<(), LocomotionError> {
+        let links = [self.links_of(&moving)?, self.links_of(&still)?];
+        let [moving_links, still_links] = links;
+        self.self_spheres = [
+            moving.into_iter().zip(moving_links).collect(),
+            still.into_iter().zip(still_links).collect(),
+        ];
+        Ok(())
+    }
+
+    /// The contacts between the spheres of [`Self::set_self_contacts`], none deeper than `deepest_m`.
+    fn on_itself(&self, kinematics: &ForwardKinematics, deepest_m: f64) -> Vec<CoupledContact> {
+        let placed = |(sphere, link): &(BodySphere, usize)| {
+            let frame = kinematics.transforms()[*link];
+            (
+                *sphere,
+                *link,
+                frame.translation + frame.rotation * sphere.center_local_m,
+            )
+        };
+        let [moving, still] = &self.self_spheres;
+        let still: Vec<_> = still.iter().map(placed).collect();
+        let mut contacts = Vec::new();
+        for (sphere, link, center) in moving.iter().map(placed) {
+            for (other, other_link, other_center) in &still {
+                let off = center - *other_center;
+                let apart = off.length();
+                let gap_m = apart - sphere.radius_m - other.radius_m;
+                if gap_m > BODY_CONTACT_MARGIN_M || apart < 1.0e-9 {
+                    continue;
+                }
+                let normal = off / apart;
+                let anchor = |link: usize, entity: Entity, point: Vec3| {
+                    let frame = kinematics.transforms()[link];
+                    ContactAnchor {
+                        body: 0,
+                        link: entity,
+                        point_local_m: frame.rotation.conjugate() * (point - frame.translation),
+                    }
+                };
+                contacts.push(CoupledContact {
+                    a: anchor(link, sphere.link, center - normal * sphere.radius_m),
+                    b: Some(anchor(
+                        *other_link,
+                        other.link,
+                        *other_center + normal * other.radius_m,
+                    )),
+                    normal_world: normal,
+                    gap_m: gap_m.max(-deepest_m),
+                    friction_coefficient: self.config.friction_coefficient,
+                });
+            }
+        }
+        contacts
     }
 
     /// The kinematic link of each sphere.
@@ -653,7 +726,8 @@ impl QuadrupedTerrainSim {
         let robot_contacts = limited.as_ref().unwrap_or(&contacts);
         let near = self.things_near(&kinematics);
         let together = self.things_together();
-        let touched = if near.is_empty() {
+        let itself = self.on_itself(&kinematics, deepest_m);
+        let touched = if near.is_empty() && itself.is_empty() {
             let robot = contact_step_with_kinematics(
                 model,
                 &kinematics,
@@ -670,10 +744,18 @@ impl QuadrupedTerrainSim {
                 solver: (robot.solver_iterations, robot.solver_converged),
                 robot,
                 on_robot: Vec::new(),
+                on_itself: 0,
                 held: Vec::new(),
             }
         } else {
-            self.step_touching(near, &together, robot_contacts, warm, (&tau, &pd), &config)?
+            self.step_touching(
+                near,
+                &together,
+                (robot_contacts, &itself),
+                warm,
+                (&tau, &pd),
+                &config,
+            )?
         };
         self.step_untouched(&touched.held, together, &config)?;
         let step = touched.robot;
@@ -698,6 +780,7 @@ impl QuadrupedTerrainSim {
             solver_iterations: touched.solver.0,
             solver_converged: touched.solver.1,
             touches: touched.on_robot,
+            self_touches: touched.on_itself,
         })
     }
 
@@ -766,7 +849,7 @@ impl QuadrupedTerrainSim {
         &mut self,
         mut near: Vec<(ThingContactKey, CoupledContact)>,
         together: &[(ThingContactKey, CoupledContact)],
-        robot_contacts: &[ContactPoint],
+        (robot_contacts, itself): (&[ContactPoint], &[CoupledContact]),
         warm: Option<Vec<[f64; 3]>>,
         (tau, pd): (&[f64], &JointPdControl),
         config: &ContactStepConfig,
@@ -800,8 +883,10 @@ impl QuadrupedTerrainSim {
         }
         near.extend(among(&held, together, 1));
         let mut contacts: Vec<_> = robot_contacts.iter().map(|c| on_world(0, c)).collect();
+        contacts.extend(itself);
         contacts.extend(near.iter().map(|(_, contact)| *contact));
         let mut seed = warm.unwrap_or_else(|| vec![[0.0; 3]; robot_contacts.len()]);
+        seed.resize(robot_contacts.len() + itself.len(), [0.0; 3]);
         seed.extend(near.iter().map(|(key, _)| {
             let before = self.thing_warm.iter().find(|(warm, _)| warm == key);
             before.map_or([0.0; 3], |(_, impulse)| *impulse)
@@ -816,7 +901,8 @@ impl QuadrupedTerrainSim {
         bodies.extend(held.iter().map(|&index| self.things[index].body()));
         let config = &soft(config);
         let step = contact_step_coupled(&bodies, &contacts, config, Some(&seed))?;
-        let (on_robots, on_things) = step.contacts.split_at(robot_contacts.len());
+        let (on_robots, rest) = step.contacts.split_at(robot_contacts.len());
+        let (on_itself, on_things) = rest.split_at(itself.len());
         self.thing_warm = near
             .iter()
             .zip(on_things)
@@ -847,6 +933,9 @@ impl QuadrupedTerrainSim {
             robot,
             solver: (step.solver_iterations, step.solver_converged),
             on_robot,
+            on_itself: (on_itself.iter())
+                .filter(|contact| contact.impulse_world_n_s != Vec3::ZERO)
+                .count(),
             held,
         })
     }
@@ -1357,6 +1446,66 @@ mod tests {
             assert!(sim.set_body_spheres(vec![bad]).is_err());
         }
         assert!(sim.body_spheres().is_empty());
+    }
+
+    #[test]
+    fn a_robot_s_legs_do_not_pass_through_each_other() {
+        let go2 = Arc::new(Quadruped::go2().expect("go2"));
+        let knee = |leg: usize| BodySphere {
+            link: go2.legs()[leg].foot_link,
+            center_local_m: Vec3::ZERO,
+            radius_m: 0.03,
+        };
+        // In the air, the front legs swing in across each other.
+        let mut pose = go2.stand_pose_rad().to_vec();
+        for (leg, inwards) in [(0, -0.9), (1, 0.9)] {
+            pose[go2.legs()[leg].joints[0]] = inwards;
+        }
+        let command = JointCommand::positions(pose);
+        let run = |touches: bool| {
+            let config = TerrainSimConfig::default();
+            let mut sim =
+                QuadrupedTerrainSim::new(go2.clone(), flat_terrain(), config).expect("sim");
+            if touches {
+                sim.set_self_contacts(vec![knee(0)], vec![knee(1)])
+                    .expect("spheres");
+            }
+            let mut q = sim.q().to_vec();
+            q[2] += 3.0;
+            sim.set_state(&q, &vec![0.0; q.len()]).expect("state");
+            let (mut nearest, mut touched, mut drift) = (f64::INFINITY, 0, 0.0);
+            for _ in 0..(0.5 / config.step_time_s) as usize {
+                touched += sim.step(&command, Vec3::ZERO).expect("step").self_touches;
+                let kinematics = (go2.model().kinematic())
+                    .forward_kinematics(sim.q())
+                    .expect("kinematics");
+                let at = |leg: usize| {
+                    let link = kinematics.link_transform(go2.legs()[leg].foot_link);
+                    link.expect("foot").translation
+                };
+                nearest = nearest.min((at(0) - at(1)).length());
+                let off = sim.base_state().position_m;
+                drift = (off.x - q[0]).hypot(off.y - q[1]).max(drift);
+            }
+            (nearest, touched, drift)
+        };
+        let (through, none, _) = run(false);
+        assert!(through < 0.05, "without contacts they meet: {through}");
+        assert_eq!(none, 0);
+        let (apart, touched, drift) = run(true);
+        assert!(apart > 0.057, "{apart}");
+        assert!(touched > 0);
+        // What it does to itself does not move it.
+        assert!(drift < 0.05, "{drift}");
+
+        let mut sim =
+            QuadrupedTerrainSim::new(go2.clone(), flat_terrain(), TerrainSimConfig::default())
+                .expect("sim");
+        let bad = BodySphere {
+            radius_m: -0.01,
+            ..knee(0)
+        };
+        assert!(sim.set_self_contacts(vec![knee(1)], vec![bad]).is_err());
     }
 
     #[test]

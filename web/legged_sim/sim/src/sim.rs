@@ -391,6 +391,11 @@ impl Carrier {
             self.picture.clear();
         }
         self.arm.open(0.0);
+        self.rest();
+    }
+
+    /// The arm goes to how it walks.
+    fn rest(&mut self) {
         self.arm.go(if self.holds().is_some() {
             fetch::carrying()
         } else {
@@ -579,7 +584,10 @@ impl Sim {
         let mut plant = QuadrupedTerrainSim::new(go2.clone(), terrain, config)?;
         let mut touching = contact_points(&go2)?;
         if options.arm {
-            touching.extend(arm::body_points(&go2)?);
+            let rest = arm::rest_of_it(&go2, &touching)?;
+            let arm = arm::body_points(&go2)?;
+            plant.set_self_contacts(arm.clone(), rest)?;
+            touching.extend(arm);
             plant.set_grip_points(arm::grip_points(&go2)?)?;
         }
         plant.set_body_spheres(touching)?;
@@ -1261,6 +1269,9 @@ impl Sim {
         if self.round.is_some() {
             self.go_on();
         }
+        if let Some(carrier) = &mut self.carrier {
+            carrier.rest();
+        }
         self.errand_after_fall();
         Ok(())
     }
@@ -1311,7 +1322,7 @@ impl Sim {
         self.fallen_at_s = self.time_s;
         self.stepping = false;
         if let Some(carrier) = &mut self.carrier {
-            carrier.arm.go(arm::STOWED);
+            carrier.arm.go(arm::LYING);
         }
         self.plant.set_pd_gains(LIMP_GAINS[0], LIMP_GAINS[1])
     }
@@ -1587,6 +1598,7 @@ impl Sim {
             nav: map.state(),
             map,
             body: &body,
+            steps: self.stepping,
             floor_m: carrier.floor_m,
             gap_m: carrier.arm.gap_m(joints),
             lag_m: carrier.arm.lag_m(joints),

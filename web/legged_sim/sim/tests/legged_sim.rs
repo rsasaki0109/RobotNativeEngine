@@ -1467,6 +1467,24 @@ fn gets_up_and_walks_the_courses_with_the_arm_on() {
 }
 
 #[test]
+fn with_the_arm_on_it_gets_up_at_the_first_attempt() {
+    let runs = [1, 2, 3, 4].map(|seed| {
+        std::thread::spawn(move || {
+            let mut sim = house_with_arm(seed);
+            sim.throw_down(seed).unwrap();
+            sim.step(1000).unwrap();
+            sim.get_up().unwrap();
+            // A second attempt would take it another five seconds.
+            sim.step(3000).unwrap();
+            assert_eq!(sim.status().unwrap().phase, Phase::Up, "{seed}");
+        })
+    });
+    for run in runs {
+        run.join().unwrap();
+    }
+}
+
+#[test]
 fn own_gait_has_the_legs_only_and_the_arm_stays_folded() {
     let mut sim = house_with_arm(1);
     sim.set_own(true, false).unwrap();

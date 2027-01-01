@@ -79,6 +79,9 @@ pub type Pose = [f64; 5];
 /// Folded behind the LiDAR and over it, the hand forward: how it walks.
 pub const STOWED: Pose = [0.0, -1.75, 2.6, -0.85, 0.0];
 
+/// Before the head: how it lies and gets up. To roll over it swings its legs over its back, where the folded arm is.
+pub const LYING: Pose = [0.0, -0.4, 1.5, -0.6, 0.0];
+
 /// The Go2 with the arm on, folded.
 pub fn robot() -> Result<Quadruped, LocomotionError> {
     let mut robot = Quadruped::new(&QuadrupedSpec {
@@ -363,6 +366,34 @@ pub fn body_points(robot: &Quadruped) -> Result<Vec<BodySphere>, LocomotionError
     Ok(points)
 }
 
+/// The rest of the robot as the arm meets it: of `touching`, which touch the ground, those that are round, and rows of
+/// spheres along the body and the thighs, of which that has only the corners.
+pub fn rest_of_it(
+    robot: &Quadruped,
+    touching: &[BodySphere],
+) -> Result<Vec<BodySphere>, LocomotionError> {
+    let mut spheres: Vec<_> = (touching.iter().filter(|sphere| sphere.radius_m > 0.0))
+        .copied()
+        .collect();
+    for x in [-0.13, -0.065, 0.0, 0.065, 0.13] {
+        spheres.push(BodySphere {
+            link: link(robot, "base")?,
+            center_local_m: Vec3::X * x,
+            radius_m: 0.057,
+        });
+    }
+    for leg in ["FL", "FR", "RL", "RR"] {
+        for z in [-0.04, -0.08, -0.12, -0.16, -0.20] {
+            spheres.push(BodySphere {
+                link: link(robot, &format!("{leg}_thigh"))?,
+                center_local_m: Vec3::Z * z,
+                radius_m: 0.017,
+            });
+        }
+    }
+    Ok(spheres)
+}
+
 /// The finger pads, and the palm between them.
 pub fn grip_points(robot: &Quadruped) -> Result<Vec<BodySphere>, LocomotionError> {
     let mut points = Vec::new();
@@ -450,6 +481,58 @@ mod tests {
         );
         assert!((is.rotation * Vec3::Y - rotation * Vec3::Y).length() < 1.0e-6);
         assert!((robot.mass_kg() - 17.5).abs() < 0.2, "{}", robot.mass_kg());
+    }
+
+    /// How far the arm's spheres are from the rest of the robot, in metres, in `pose`.
+    fn apart_m(robot: &Quadruped, pose: Pose) -> f64 {
+        let links = robot.model().kinematic();
+        let mut q = vec![0.0; robot.model().nv()];
+        for (slot, angle) in q[6..].iter_mut().zip(robot.stand_pose_rad()) {
+            *slot = *angle;
+        }
+        for (name, angle) in JOINTS.iter().zip(pose) {
+            q[6 + robot.joint_index(name).expect("joint")] = angle;
+        }
+        let frames = links.forward_kinematics(&q).expect("fk");
+        let at = |sphere: &BodySphere| {
+            let frame = frames.link_transform(sphere.link).expect("link");
+            frame.translation + frame.rotation * sphere.center_local_m
+        };
+        let touching = rne_locomotion::go2_learning::collision_spheres(robot).expect("spheres");
+        let rest = rest_of_it(robot, &touching).expect("spheres");
+        let arm = body_points(robot).expect("points");
+        let gaps = arm.iter().flat_map(|a| {
+            let gap = |b: &BodySphere| (at(a) - at(b)).length() - a.radius_m - b.radius_m;
+            rest.iter().map(gap).collect::<Vec<_>>()
+        });
+        gaps.fold(f64::INFINITY, f64::min)
+    }
+
+    #[test]
+    fn to_the_floor_it_goes_past_the_head_on_either_side_and_not_straight_ahead() {
+        use crate::nav::FLOOR_AT_M;
+        let robot = robot().expect("robot");
+        let down = |ahead_m: f64, left_m: f64| {
+            let poses = (0..=10).filter_map(|up| {
+                let at = Vec3::new(ahead_m, left_m, -0.303 + 0.01 * f64::from(up));
+                [FRAC_PI_2, 1.4, 1.25, 1.1]
+                    .into_iter()
+                    .find_map(|pitch| reach(at, pitch, 0.0))
+            });
+            let gaps: Vec<f64> = poses.map(|pose| apart_m(&robot, pose)).collect();
+            assert_eq!(gaps.len(), 11, "{ahead_m} {left_m}: out of reach");
+            gaps.into_iter().fold(f64::INFINITY, f64::min)
+        };
+        for side in [-1.0, 1.0] {
+            for [ahead, left] in [[0.0, 0.0], [-0.03, -0.03], [-0.03, 0.03], [0.03, -0.03]] {
+                let least = down(FLOOR_AT_M[0] + ahead, side * (FLOOR_AT_M[1] + left));
+                assert!(least > 0.0, "{side} {ahead} {left}: {least}");
+            }
+        }
+        assert!(down(0.43, 0.0) < -0.01);
+        for pose in [STOWED, LYING, crate::fetch::carrying()] {
+            assert!(apart_m(&robot, pose) > 0.01);
+        }
     }
 
     #[test]
