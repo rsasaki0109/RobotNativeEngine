@@ -3256,11 +3256,31 @@ On average over the drones the odometry was no worse than without air, so the
 first flight's larger error was not repeated. But one part of it was: drone 3's
 odometry sank, to 0.61 and 0.48 m too low at the end, most of it by 200 s, where
 in the six flights without air its height was within 0.23 m. The other drones show
-no such thing, and drone 1's height was truer than without air. Every flight draws
-the same IMU noise for the same drone, so this may be how that one noise
-sequence meets the changed flight, not what air does in general; it also means
-that the six flights are not fully independent of each other. Other noise on the
-same images would tell the two apart.
+no such thing, and drone 1's height was truer than without air. (Every flight draws
+the same IMU noise for the same drone, so the six flights are not fully
+independent of each other.)
+
+Replays of drone 3's second flight through the odometry show where the sinking
+comes from. The simulator's noise can be drawn again and taken out of the IMU's
+record, and the stored poses can be rendered again:
+
+| Replay | Runs | Height off at the end (m) |
+| --- | --- | --- |
+| As flown (repeats the flight exactly) | 1 | -0.48 |
+| IMU noise of two other seeds | 2 | -0.47, -0.49 |
+| No IMU noise | 1 | -0.52 |
+| No IMU noise, feature grid of 40, 45, 55 or 60 px for 50 | 4 | -0.40, -0.34, -0.38, -0.48 |
+| The same without the lean against the air, grid of 40, 45, 50 or 55 px | 4 | -0.28, -0.21, -0.24, -0.08 |
+
+So it is not the noise, and not which features are tracked. Nor is it the IMU's
+record: integrated without its noise, it ends 4 mm from the truth. What is left is
+what the cameras see. In the last row the drone flies the same path with the same
+headings, but leans only as its acceleration asks (7.6 degrees on average for
+10.5), with pictures and IMU to match. At the same four grids the drone sinks by
+0.41 m with the lean and by 0.20 m without. About half of the sinking is thus the
+lean against drag and wind, and the rest the path and what is seen from it. It
+builds up over the whole flight, not at one place. This is one drone in one
+flight; why a leaning camera's tracks pull the height down is not known.
 
 ## Decisions
 
