@@ -382,15 +382,7 @@ fn facade_items(
             Some((image, uv)) => {
                 let (atlas, slot) = ((image / per_atlas) as usize, image % per_atlas);
                 let (cx, cy) = ((slot % per_row) * cell_px, (slot / per_row) * cell_px);
-                // CityGML's v runs up from the photo's lower edge.
-                let uv = uv.map(|[u, v]| {
-                    [
-                        (cx as f32 + PAD_PX as f32 + u.clamp(0.0, 1.0) * inner as f32)
-                            / ATLAS_PX as f32,
-                        (cy as f32 + PAD_PX as f32 + (1.0 - v.clamp(0.0, 1.0)) * inner as f32)
-                            / ATLAS_PX as f32,
-                    ]
-                });
+                let uv = uv.map(|uv| atlas_uv(uv, cx + PAD_PX, cy + PAD_PX, inner));
                 meshes[atlas].both_sides(corners, uv);
             }
             None => plain.both_sides(corners, [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]]),
@@ -442,6 +434,15 @@ fn facade_items(
         items.push(plain.item([0.26, 0.24, 0.22, 1.0], Some(concrete())));
     }
     (items, atlases, missing)
+}
+
+/// Where a photo's point is on its atlas, for the photo `inner` px wide and
+/// high whose upper left corner is at (`left`, `top`) px. `CityGML`'s v runs up
+/// from the photo's lower edge, and the renderer's up from the atlas's.
+fn atlas_uv([u, v]: [f32; 2], left: u32, top: u32, inner: u32) -> [f32; 2] {
+    let x = left as f32 + u.clamp(0.0, 1.0) * inner as f32;
+    let y = top as f32 + (1.0 - v.clamp(0.0, 1.0)) * inner as f32;
+    [x / ATLAS_PX as f32, 1.0 - y / ATLAS_PX as f32]
 }
 
 /// Where the roads are, a metre a cell.
@@ -695,5 +696,31 @@ impl Mesh {
         item.material = PbrMaterial::new(color, 0.9, 0.0, [0.0; 3]);
         item.base_color_texture = texture.map(Arc::new);
         item
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The photo pixel the renderer reads at an atlas coordinate: it turns v
+    /// over to count rows from the top.
+    fn row_and_column([u, v]: [f32; 2]) -> (f32, f32) {
+        ((1.0 - v) * ATLAS_PX as f32, u * ATLAS_PX as f32)
+    }
+
+    #[test]
+    fn a_photo_stands_upright_in_its_own_cell() {
+        let (left, top, inner) = (1026, 2050, 508);
+        let lower_left = row_and_column(atlas_uv([0.0, 0.0], left, top, inner));
+        let upper_right = row_and_column(atlas_uv([1.0, 1.0], left, top, inner));
+        for (got, want) in [
+            (lower_left.0, top + inner),
+            (lower_left.1, left),
+            (upper_right.0, top),
+            (upper_right.1, left + inner),
+        ] {
+            assert!((got - want as f32).abs() < 0.01, "{got} px for {want}");
+        }
     }
 }
