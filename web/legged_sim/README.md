@@ -531,7 +531,7 @@ along x and y each), and where it starts.
 | people-jar | 6/6 · 68.1 s · 0.02 m · 0.01 m | 6/6 · 64.9 s · 0.05 m · 0.01 m |
 | pushed-can | 6/6 · 71.1 s · 0.02 m · 0.01 m | 6/6 · 70.5 s · 0.07 m · 0.03 m |
 | nothing | 6/6 · – · – · – | 6/6 · – · – · – |
-| table-can | 6/6 · 53.3 s · 0.03 m · 0.01 m | 6/6 · 57.5 s · 0.05 m · 0.01 m |
+| table-can | 6/6 · 53.3 s · 0.03 m · 0.01 m | 6/6 · 57.7 s · 0.04 m · 0.01 m |
 | table-carton | 6/6 · 68.0 s · 0.02 m · 0.01 m | 6/6 · 66.9 s · 0.04 m · 0.01 m |
 | table-block-12 | 6/6 · 52.4 s · 0.03 m · 0.01 m | 6/6 · 52.8 s · 0.03 m · 0.01 m |
 | table-jar | 6/6 · 46.0 s · 0.02 m · 0.01 m | 6/6 · 44.6 s · 0.04 m · 0.01 m |
@@ -561,8 +561,8 @@ in the row. `--seeds 1,2,3,4,5`:
 | people-tidy | 4/5 · 289.3 s · 0.03 m · 0.01 m · 20/20 things | 5/5 · 291.3 s · 0.04 m · 0.01 m · 20/20 things |
 | pushed-tidy | 5/5 · 284.0 s · 0.03 m · 0.01 m · 20/20 things | 5/5 · 270.8 s · 0.05 m · 0.02 m · 20/20 things |
 | table-tidy | 5/5 · 246.0 s · 0.02 m · 0.01 m · 20/20 things | 5/5 · 235.6 s · 0.04 m · 0.01 m · 20/20 things |
-| people-table-tidy | 5/5 · 264.5 s · 0.03 m · 0.01 m · 20/20 things | 5/5 · 263.2 s · 0.05 m · 0.01 m · 20/20 things |
-| **All** | 29/30 · 268.3 s · 0.03 m · 0.01 m · 120/120 things | 30/30 · 264.2 s · 0.04 m · 0.01 m · 120/120 things |
+| people-table-tidy | 5/5 · 264.5 s · 0.03 m · 0.01 m · 20/20 things | 5/5 · 260.0 s · 0.05 m · 0.01 m · 20/20 things |
+| **All** | 29/30 · 268.3 s · 0.03 m · 0.01 m · 120/120 things | 30/30 · 263.7 s · 0.04 m · 0.01 m · 120/120 things |
 
 Successes, time, distance of the things from their places, error of the robot's position, and things in the row. `fetch_nav.py` failed once:
 among people it walked into someone.
