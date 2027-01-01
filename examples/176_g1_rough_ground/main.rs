@@ -42,7 +42,7 @@ const FEELS: Film = Film {
 };
 const SEES: Film = Film {
     ground: Kind {
-        seed: 101,
+        seed: 102,
         bumps_m: 0.06,
         slope: 0.20,
     },
