@@ -127,8 +127,9 @@ far room upstairs or beyond the bank and the gully. Click several places and it 
 - **The ground:** a map of heights in 5 cm cells. Each frame is laid on what was mapped before.
 - **The way:** `rne_nav`'s costmap and planner, once a second. A rise of more than 11 cm
   within 20 cm is an obstacle, and what it has not seen yet is worth a try. Over steps it goes at
-  most 0.4 m/s. If it finds no way it forgets the map further off and looks
-  once more before it gives up.
+  most 0.4 m/s. Its middle keeps 27 cm from walls. In the house, if it has found no way for a second it goes as near as 22 cm,
+  at 0.25 m/s: the map blurs a wall by a cell, which may close a narrow way that it came through. If there is still none it
+  forgets the map further off and looks once more before it gives up.
 
 - **What moves** (`movers.rs`): a group of points that stands apart, is no larger than a person and
   is seen to move. It is kept off the map, which also forgets what is no longer there. What has not moved for a second
@@ -265,6 +266,11 @@ It touched nobody in any of these runs. In the two that failed it fell. People a
 5. It carries the thing upright before its chest, above what the LiDAR has to see, back to where it stood, or to any place (`fetchTo`).
 6. There it lowers the thing until the arm feels the floor under it, opens the fingers and takes the hand away.
 
+What lies against a box or another thing it takes too. Seen from above, a thing that leans on a box hangs together with it. So where it finds nothing else,
+it leaves out what is higher than 17 cm, and 3 cm around that for the box's sloping side, and looks at the rest. If the map has something high there too, it goes to the open side and faces the box, so
+that neither the body nor the arm comes against it. Then it looks for a place where the fingers have room on both sides and the hand has room too: the two ends of a jar that lies along
+the box, or the one of two things that it can get hold of. What is thinner than about 4 cm it may not see beside a box.
+
 After a fall it gets up. If it still holds the thing it goes on, and if not it looks for it there. Where people block the way it waits
 four seconds and tries again. On its last steps to a thing it stands still, for up to 20 s, while going on would take it into someone. If they
 have stood there for 4 s, and may not get past it either, it steps back from them where it has room. Someone who stands close by a wall looks like a part of it, so for 10 s after something has moved near it, it stops for walls right before it too. It says so when it finds nothing, when the thing is wider than 7 cm, when it finds no way, and when it gives up.
@@ -342,7 +348,7 @@ robot can walk up to. The robot is told as little as before: the place, up to 28
 - **Away from there** it first walks straight back, and draws the arm in slowly.
 - If the thing is not on the table, it looks for it on the floor around: it may have fallen off.
 
-In the [evaluation](#evaluate-fetching) it brought the thing in 36 of 36 runs with tables, and 638 of 640 things when [tidying up](#evaluate-tidying-up) from them.
+In the [evaluation](#evaluate-fetching) it brought the thing in 36 of 36 runs with tables, and 640 of 640 things when [tidying up](#evaluate-tidying-up) from them.
 Where the thing stood in the end was 4 cm from where it was to go on average.
 
 ### Tidying up
@@ -530,7 +536,7 @@ along x and y each), and where it starts.
 | people-jar | 6/6 · 68.1 s · 0.02 m · 0.01 m | 6/6 · 64.9 s · 0.05 m · 0.01 m |
 | pushed-can | 6/6 · 71.1 s · 0.02 m · 0.01 m | 6/6 · 70.5 s · 0.07 m · 0.03 m |
 | nothing | 6/6 · – · – · – | 6/6 · – · – · – |
-| table-can | 6/6 · 53.3 s · 0.03 m · 0.01 m | 6/6 · 57.5 s · 0.05 m · 0.01 m |
+| table-can | 6/6 · 53.3 s · 0.03 m · 0.01 m | 6/6 · 57.7 s · 0.04 m · 0.01 m |
 | table-carton | 6/6 · 68.0 s · 0.02 m · 0.01 m | 6/6 · 66.9 s · 0.04 m · 0.01 m |
 | table-block-12 | 6/6 · 52.4 s · 0.03 m · 0.01 m | 6/6 · 52.8 s · 0.03 m · 0.01 m |
 | table-jar | 6/6 · 46.0 s · 0.02 m · 0.01 m | 6/6 · 44.6 s · 0.04 m · 0.01 m |
@@ -560,8 +566,8 @@ in the row. `--seeds 1,2,3,4,5`:
 | people-tidy | 4/5 · 289.3 s · 0.03 m · 0.01 m · 20/20 things | 5/5 · 291.3 s · 0.04 m · 0.01 m · 20/20 things |
 | pushed-tidy | 5/5 · 284.0 s · 0.03 m · 0.01 m · 20/20 things | 5/5 · 270.8 s · 0.05 m · 0.02 m · 20/20 things |
 | table-tidy | 5/5 · 246.0 s · 0.02 m · 0.01 m · 20/20 things | 5/5 · 235.6 s · 0.04 m · 0.01 m · 20/20 things |
-| people-table-tidy | 5/5 · 264.5 s · 0.03 m · 0.01 m · 20/20 things | 5/5 · 263.2 s · 0.05 m · 0.01 m · 20/20 things |
-| **All** | 29/30 · 268.3 s · 0.03 m · 0.01 m · 120/120 things | 30/30 · 264.2 s · 0.04 m · 0.01 m · 120/120 things |
+| people-table-tidy | 5/5 · 264.5 s · 0.03 m · 0.01 m · 20/20 things | 5/5 · 260.0 s · 0.05 m · 0.01 m · 20/20 things |
+| **All** | 29/30 · 268.3 s · 0.03 m · 0.01 m · 120/120 things | 30/30 · 263.7 s · 0.04 m · 0.01 m · 120/120 things |
 
 Successes, time, distance of the things from their places, error of the robot's position, and things in the row. `fetch_nav.py` failed once:
 among people it walked into someone.
@@ -571,15 +577,33 @@ RNE in more runs, with seeds 1 to 80, 480 in all:
 | Task | Succeeded | Things in the row |
 | --- | --- | --- |
 | tidy | 80/80 | 320/320 |
-| tidy-12 | 79/80 | 319/320 |
-| people-tidy | 77/80 | 315/320 |
-| pushed-tidy | 76/80 | 315/320 |
+| tidy-12 | 80/80 | 320/320 |
+| people-tidy | 79/80 | 318/320 |
+| pushed-tidy | 78/80 | 317/320 |
 | table-tidy | 80/80 | 320/320 |
-| people-table-tidy | 78/80 | 318/320 |
-| **All** | 470/480 | 1907/1920 |
+| people-table-tidy | 80/80 | 320/320 |
+| **All** | 477/480 | 1915/1920 |
 
-It walked into nobody. In 6 of the 10 that failed it did not find a thing or a way to it, or could not take it, once because
-the jar lay against a box and looked like a part of it. In 4 a thing fell over in the row or stood too far off.
+It walked into nobody. In 2 of the 3 that failed a thing fell over in the row or stood too far off. In the third, after it was pushed over, it brought all four,
+but the can and the jar to each other's places.
+
+Things that lie against the side of a box, 16 seeds for each way of laying them, without people or pushes:
+
+| Thing | Fetched |
+| --- | --- |
+| can, upright | 16/16 |
+| can, lying towards the box | 15/16 |
+| can, lying along the box | 3/16 |
+| carton, upright | 13/16 |
+| carton, lying along the box | 7/16 |
+| block | 11/16 |
+| jar, upright | 15/16 |
+| jar, lying towards the box | 14/16 |
+| jar, lying along the box | 15/16 |
+| **All** | 109/144 |
+
+It fell in one of these runs. Of the 35 that failed, it lost its hold on the thing or did not get one in 22, nearly all
+of them cans and cartons that lay along the box. In 12 it did not find the thing. In one it put the thing down wrongly.
 
 ## Limits
 
@@ -589,7 +613,8 @@ the jar lay against a box and looked like a part of it. In 4 a thing fell over i
 - A foot feels a riser only once its centre is over it, a limit of
   `rne_locomotion`'s sphere contacts.
 - The body touches the ground at points and spheres on its collision shapes.
-- The arm does not touch the robot, walls or people, only the ground and the things. The things do not touch each other.
+- The arm does not touch the robot, walls or people, only the ground and the things. The things touch each other at points about 3 cm apart on their
+  surfaces.
 - The robot does not touch itself. While it falls, and as it folds its legs after that, they may pass through each other.
 - After a fall it looks for itself within 2 m of where it fell, or 3 m where there are no walls. Moved further, it would not find itself.
 - Navigation expects walls above everything it walks on, or ground that is not flat: on a flat field without anything on it only the odometry is left. People walk in the house only. It takes someone who has not moved since it

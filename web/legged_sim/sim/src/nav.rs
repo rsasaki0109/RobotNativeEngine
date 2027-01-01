@@ -58,6 +58,11 @@ const UNKNOWN_COST: u8 = 40;
 /// The body's middle keeps this far from what it cannot step on, and further if there is room.
 const CLEAR_M: f64 = 0.27;
 const ROOM_M: f64 = 0.6;
+/// Between walls, if there has been no way for so long, in seconds, it goes this near to them, in metres, and no faster
+/// than so many m/s: the map blurs them by a cell, which may close a narrow way that it came through.
+const TIGHT_AFTER_S: f64 = 1.0;
+const TIGHT_M: f64 = 0.22;
+const TIGHT_M_S: f64 = 0.25;
 /// Over steps higher than this it goes no faster than so many m/s.
 const CAREFUL_STEP_M: f32 = 0.06;
 const CAREFUL_M_S: f64 = 0.4;
@@ -742,7 +747,7 @@ impl Nav {
         let on_floor = || {
             let feet_m = self.odometry.position_m.z - STANDING_M;
             let mut floor_m = Vec::new();
-            self.for_cells([best.x_m, best.y_m], UNDER_M, |height_m| {
+            self.for_cells([best.x_m, best.y_m], UNDER_M, |_, height_m| {
                 floor_m.push(height_m);
             });
             floor_m.sort_unstable_by(f64::total_cmp);
@@ -1109,7 +1114,7 @@ impl Nav {
     pub fn raised_m(&self, at: [f64; 2], near_m: f64) -> Option<f64> {
         let floor = self.floor_around_m(at)?;
         let mut raised = Vec::new();
-        self.for_cells(at, near_m, |height_m| {
+        self.for_cells(at, near_m, |_, height_m| {
             if height_m - floor > RAISED_M {
                 raised.push(height_m - floor);
             }
@@ -1122,12 +1127,12 @@ impl Nav {
     /// The height of the lowest ground around a place, but for the odd cell.
     fn floor_around_m(&self, at: [f64; 2]) -> Option<f64> {
         let mut heights = Vec::new();
-        self.for_cells(at, TABLE_M, |height_m| heights.push(height_m));
+        self.for_cells(at, TABLE_M, |_, height_m| heights.push(height_m));
         heights.sort_by(f64::total_cmp);
         heights.get(heights.len() / 20).copied()
     }
 
-    fn for_cells(&self, [x, y]: [f64; 2], within_m: f64, mut see: impl FnMut(f64)) {
+    fn for_cells(&self, [x, y]: [f64; 2], within_m: f64, mut see: impl FnMut(Vec3, f64)) {
         let most = (within_m / CELL_M).ceil() as i32;
         for row in -most..=most {
             for column in -most..=most {
@@ -1135,7 +1140,7 @@ impl Nav {
                 let away_m = by_x.hypot(by_y);
                 let height_m = self.sure_height_m(Vec3::new(x + by_x, y + by_y, 0.0));
                 if let Some(height_m) = height_m.filter(|_| away_m <= within_m) {
-                    see(height_m);
+                    see(Vec3::new(by_x, by_y, 0.0), height_m);
                 }
             }
         }
@@ -1158,6 +1163,38 @@ impl Nav {
         ]
         .into_iter()
         .find_map(|(behind_m, front_m)| self.stand_from(at, behind_m, front_m, floor))
+    }
+
+    /// The direction to the nearest ground that is no floor, up to `near_m` away.
+    pub fn way_to_raised_rad(&self, at: [f64; 2], near_m: f64) -> Option<f64> {
+        let floor = self.floor_around_m(at)?;
+        let mut sum = Vec3::ZERO;
+        self.for_cells(at, near_m, |off, height_m| {
+            if height_m - floor > RAISED_M {
+                // The nearest count most.
+                sum += off / off.length().max(CELL_M).powi(5);
+            }
+        });
+        (sum.length() > 0.0).then(|| sum.y.atan2(sum.x))
+    }
+
+    /// Where to stand so that the arm reaches what lies at `at` on the floor against something high, which is from there in
+    /// the direction `facing_rad`: as nearly facing that as there is room.
+    pub fn stand_facing(&self, at: [f64; 2], facing_rad: f64) -> Option<Stand> {
+        const TURNS: [i32; 7] = [0, 1, -1, 2, -2, 3, -3];
+        const TURN_RAD: f64 = 0.1;
+        let floor = self.floor_around_m(at)?;
+        let stand = |(behind_m, turn): (f64, i32)| Stand {
+            at,
+            facing_rad: facing_rad + TURN_RAD * f64::from(turn),
+            ahead_m: REACH_M[0],
+            behind_m,
+            front_m: STAND_CLOSE_M,
+        };
+        (BEHIND_M.into_iter())
+            .flat_map(|behind_m| TURNS.map(|turn| (behind_m, turn)))
+            .map(stand)
+            .find(|stand| self.room(stand, floor).is_some())
     }
 
     fn stand_from(&self, at: [f64; 2], behind_m: f64, front_m: f64, floor: f64) -> Option<Stand> {
@@ -1804,8 +1841,12 @@ impl Nav {
 
     /// Plans a way to the goal, around what moves too if `around`.
     fn plan(&mut self, goal: Vec3, around: bool) -> Result<Path2d, PlanError> {
-        let has_none = self.looked_again && self.no_way_s >= LAST_WAY_S;
-        let tries_last = self.open && (self.last_way || has_none);
+        let has_none = if self.open {
+            self.looked_again && self.no_way_s >= LAST_WAY_S
+        } else {
+            self.no_way_s >= TIGHT_AFTER_S
+        };
+        let tries_last = self.last_way || has_none;
         self.last_way = false;
         let found = self.plan_on_map(goal, around);
         if found.is_ok() || !tries_last {
@@ -1838,7 +1879,11 @@ impl Nav {
             }
         }
         let config = CostmapConfig {
-            inscribed_radius_m: CLEAR_M,
+            inscribed_radius_m: if self.last_way && !self.open {
+                TIGHT_M
+            } else {
+                CLEAR_M
+            },
             inflation_radius_m: ROOM_M,
             cost_scaling_factor: 5.0,
             ..CostmapConfig::default()
@@ -2153,7 +2198,11 @@ impl Nav {
             f64::INFINITY
         };
         let most = if !self.open {
-            most
+            most.min(if self.last_way {
+                TIGHT_M_S
+            } else {
+                f64::INFINITY
+            })
         } else if self.is_blind(path, closest.arc_length_m) {
             BLIND_M_S
         } else if self.steepest(path, closest.arc_length_m) > GENTLE {
@@ -2688,6 +2737,71 @@ mod tests {
         let path = nav.plan_on_map(Vec3::new(2.0, -1.0, 0.0), false).unwrap();
         let start = path.point_at_distance(0.0).unwrap();
         assert!(start.y < 0.1, "{start:?}");
+    }
+
+    #[test]
+    fn stands_facing_what_a_thing_lies_against() {
+        let go2 = Quadruped::go2().unwrap();
+        let mut nav = Nav::new(
+            &go2,
+            std::array::from_fn(|joint| [0.0, 0.8, -1.6][joint % 3]),
+        );
+        // A box of 25 cm from 2 m on.
+        for column in -60_i32..=60 {
+            for row in -60_i32..=60 {
+                let at = [column, row].map(|cell| CELL_M * (f64::from(cell) + 0.5));
+                let is_box = (2.0..2.8).contains(&at[0]) && at[1].abs() < 0.8;
+                let cell = &mut nav.cells[index(Vec3::new(at[0], at[1], 0.0)).unwrap()];
+                (cell.height_m, cell.count) = (if is_box { 0.25 } else { 0.0 }, 9);
+            }
+        }
+        let way = nav.way_to_raised_rad([1.95, 0.1], 0.2).unwrap();
+        assert!(way.abs() < 0.2, "{way}");
+        assert!(nav.way_to_raised_rad([1.0, 0.1], 0.2).is_none());
+        let stand = nav.stand_facing([1.95, 0.1], way).unwrap();
+        assert!(
+            (stand.facing_rad - way).abs() < 1.0e-9 && nav.has_room(&stand),
+            "{stand:?}"
+        );
+        // Not from over the box.
+        assert!(nav.stand_facing([1.95, 0.1], PI).is_none());
+    }
+
+    #[test]
+    fn a_narrow_way_is_taken_only_if_there_is_no_other() {
+        let go2 = Quadruped::go2().unwrap();
+        // Two long walls with so many cells free between them.
+        let nav = |free: i32| {
+            let mut nav = Nav::new(
+                &go2,
+                std::array::from_fn(|joint| [0.0, 0.8, -1.6][joint % 3]),
+            );
+            let feet_m = (nav.odometry.position_m.z - STANDING_M) as f32;
+            for column in -60_i32..=60 {
+                for row in -60_i32..=60 {
+                    let is_wall = !(-free / 2..free - free / 2).contains(&row);
+                    let at = [column, row].map(|cell| CELL_M * (f64::from(cell) + 0.5));
+                    let cell = &mut nav.cells[index(Vec3::new(at[0], at[1], 0.0)).unwrap()];
+                    let height_m = if is_wall { 1.0 } else { 0.0 };
+                    (cell.height_m, cell.count) = (feet_m + height_m, 9);
+                }
+            }
+            nav
+        };
+        let goal = Vec3::new(2.0, 0.0, 0.0);
+        let finds = |nav: &mut Nav| nav.plan(goal, false).is_ok();
+        assert!(finds(&mut nav(16)));
+        let mut narrow = nav(13);
+        assert!(!finds(&mut narrow));
+        narrow.no_way_s = TIGHT_AFTER_S;
+        assert!(finds(&mut narrow) && narrow.last_way);
+        // It goes on so.
+        narrow.no_way_s = 0.0;
+        assert!(finds(&mut narrow));
+        // The body does not fit through this one.
+        let mut closed = nav(6);
+        closed.no_way_s = TIGHT_AFTER_S;
+        assert!(!finds(&mut closed));
     }
 
     #[test]
