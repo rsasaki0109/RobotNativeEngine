@@ -487,8 +487,8 @@ the poses and openings of the hand at every instant.*
 | What a take holds | |
 |---|---|
 | picks whose hand went through no twig and no other fruit on its way in | 24 of 24, in 12 trees |
-| time for a picture of 640 x 360 | 8 s, on four cores |
-| time for the 110 pictures of a take of 11 s at 10 Hz | 15 minutes |
+| time for a picture of 640 x 360 with 8 paths a pixel | 8 s, on a cloud machine with four cores |
+| time for the 110 pictures of a take of 11 s at 10 Hz | about 15 minutes |
 
 *The hand moves along a planned path: there is no arm behind it, so nothing says that
 a robot could reach there. Fruits are picked that are easy to come at from the front.
