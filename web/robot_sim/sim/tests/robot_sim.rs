@@ -1199,10 +1199,10 @@ fn it_does_not_set_off_for_where_it_cannot_pull_in() {
 }
 
 #[test]
-fn it_does_not_push_a_box_over_high_up() {
-    // The box's narrow sides are out of reach, and the map has the desk 2.5 cm too high around it, so
-    // that the arm only has room to push it round 6.5 cm above the desk. A push may go wrong; pushed
-    // further in from its end, as it is low down, 6 of the 20 boxes fell over.
+fn it_does_not_push_a_box_over_on_a_desk_too_high_on_the_map() {
+    // The box's narrow sides are out of reach, and the map has the desk 2.5 cm too high around it. It
+    // measures how high the desk is, and pushes it low down. A push may go wrong; when it went by the
+    // map, it pushed it 6.5 cm above the desk, and further in from its end 6 of the 20 boxes fell over.
     let fell = |seed: u64| {
         let mut sim = household(seed, [8.0, 2.8, 0.0]);
         let item = sim.perception.index("snack box").unwrap();

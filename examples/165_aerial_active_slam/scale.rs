@@ -132,6 +132,14 @@ pub(crate) struct Scale {
     /// (`--loop-tilt`, degrees): the VIO is within 0.05 there, so the loop
     /// is wrong, in yaw and position too (`None` keeps every loop).
     pub(crate) loop_tilt_deg: Option<f64>,
+    /// Leave out a loop off the VIO by more than this in yaw (`--loop-yaw`,
+    /// degrees): over a city the VIO is within 0.2 there for a whole flight,
+    /// and loops are off by about a degree (`None` keeps every loop).
+    pub(crate) loop_yaw_deg: Option<f64>,
+    /// How far the pose graph lets the VIO turn between two keyframes
+    /// (`--odometry-yaw-sigma`, degrees; `None` keeps the server's 0.2,
+    /// which a few loops can turn a flight by half a degree against).
+    pub(crate) odometry_yaw_sigma_deg: Option<f64>,
     /// Ask visloc-rs to leave out tracks that move against the IMU's
     /// prediction (`--moving-tracks`): traffic in view.
     pub(crate) moving_tracks: bool,
@@ -197,6 +205,8 @@ pub(crate) const APARTMENT: Scale = Scale {
     loop_pointwise_deg: None,
     loop_sigma_scale: None,
     loop_tilt_deg: None,
+    loop_yaw_deg: None,
+    odometry_yaw_sigma_deg: None,
     moving_tracks: false,
     revisit_after_m: f64::INFINITY,
     revisit_reach_m: f64::INFINITY,
@@ -253,6 +263,8 @@ pub(crate) const CITY: Scale = Scale {
     loop_pointwise_deg: Some(0.5),
     loop_sigma_scale: Some(2.0),
     loop_tilt_deg: Some(0.2),
+    loop_yaw_deg: Some(0.3),
+    odometry_yaw_sigma_deg: Some(0.02),
     moving_tracks: true,
     revisit_after_m: 330.0,
     revisit_reach_m: 105.0,
