@@ -1,7 +1,7 @@
 //! Loose rigid things that the robot can touch, push, grip and carry.
 
 use crate::quadruped::{sphere_terrain_gap, LocomotionError, GRAVITY_M_S2};
-use rne_dynamics::{ArticulatedModel, ContactAnchor, ContactPoint, CoupledContact};
+use rne_dynamics::{ArticulatedModel, ContactAnchor, ContactPoint, CoupledBody, CoupledContact};
 use rne_ecs::{Entity, World};
 use rne_math::{Quat, Vec3};
 use rne_physics::ColliderShape;
@@ -155,6 +155,29 @@ impl ThingShape {
         }
     }
 
+    /// The points of it that can touch another thing, in its frame: no further apart than half its size.
+    fn skin(&self) -> Vec<Vec3> {
+        let sides = [-1.0, 0.0, 1.0];
+        match *self {
+            Self::Box { half_m } => (0..27)
+                .filter(|i| *i != 13)
+                .map(|i| half_m * Vec3::new(sides[i % 3], sides[i / 3 % 3], sides[i / 9]))
+                .collect(),
+            Self::Cylinder {
+                radius_m,
+                half_height_m,
+            } => {
+                let rings = (0..3 * RIM_POINTS).map(|i| {
+                    let (sin, cos) = (TAU * (i / 3) as f64 / RIM_POINTS as f64).sin_cos();
+                    Vec3::new(radius_m * cos, radius_m * sin, half_height_m * sides[i % 3])
+                });
+                rings
+                    .chain([-1.0, 1.0].map(|side| Vec3::Z * half_height_m * side))
+                    .collect()
+            }
+        }
+    }
+
     /// Moments of inertia about its middle, in kg·m².
     fn inertia_kg_m2(&self, mass_kg: f64) -> Vec3 {
         match *self {
@@ -181,6 +204,7 @@ pub(crate) struct Loose {
     pub model: ArticulatedModel,
     link: Entity,
     corners: Vec<Vec3>,
+    skin: Vec<Vec3>,
     pub q: Vec<f64>,
     pub qd: Vec<f64>,
     still_s: f64,
@@ -206,6 +230,7 @@ impl Loose {
         let (model, link) = free_body(&thing)?;
         Ok(Self {
             corners: thing.shape.corners(),
+            skin: thing.shape.skin(),
             thing,
             model,
             link,
@@ -232,6 +257,27 @@ impl Loose {
             linear_velocity_m_s: rotation * Vec3::new(self.qd[0], self.qd[1], self.qd[2]),
             angular_velocity_rad_s: rotation * Vec3::new(self.qd[3], self.qd[4], self.qd[5]),
         }
+    }
+
+    /// Puts it there, turned so, at rest until the next step.
+    pub(crate) fn place(
+        &mut self,
+        position_m: Vec3,
+        rotation: Quat,
+    ) -> Result<(), LocomotionError> {
+        if !position_m.is_finite() || !rotation.is_finite() || !rotation.is_normalized() {
+            return Err(LocomotionError::InvalidInput("place of a thing"));
+        }
+        let [x, y, z] = [Vec3::X, Vec3::Y, Vec3::Z].map(|axis| rotation * axis);
+        let angles = [
+            y.z.atan2(z.z),
+            (-x.z).clamp(-1.0, 1.0).asin(),
+            x.y.atan2(x.x),
+        ];
+        self.q = position_m.to_array().into_iter().chain(angles).collect();
+        self.qd = vec![0.0; 6];
+        self.still_s = 0.0;
+        Ok(())
     }
 
     pub(crate) fn rests(&self) -> bool {
@@ -276,6 +322,56 @@ impl Loose {
             }
         }
         Ok(contacts)
+    }
+
+    /// It alone as a body of a coupled step, with no force on it but its weight.
+    pub(crate) fn body(&self) -> CoupledBody<'_> {
+        CoupledBody {
+            model: &self.model,
+            q: &self.q,
+            qd: &self.qd,
+            tau: &[0.0; 6],
+            pd: None,
+        }
+    }
+
+    /// The contacts of its skin with another thing, each with its point's number. `bodies` are its number and the
+    /// other's.
+    pub(crate) fn on_thing(
+        &self,
+        bodies: [usize; 2],
+        other: &Self,
+    ) -> Vec<(usize, CoupledContact)> {
+        let [is, to] = [self, other].map(Self::state);
+        let [own_m, other_m] = [self, other].map(|loose| loose.thing.shape.bounding_radius_m());
+        if (is.position_m - to.position_m).length() > own_m + other_m + TOUCH_M {
+            return Vec::new();
+        }
+        let friction_coefficient = self.thing.ground_friction.min(other.thing.ground_friction);
+        let touch = |(i, point): (usize, &Vec3)| {
+            let at = is.position_m + is.rotation * *point;
+            let local = to.rotation.conjugate() * (at - to.position_m);
+            let (gap_m, normal) = other.thing.shape.distance_m(local);
+            (gap_m <= TOUCH_M).then(|| {
+                let contact = CoupledContact {
+                    a: ContactAnchor {
+                        body: bodies[0],
+                        link: self.link,
+                        point_local_m: *point,
+                    },
+                    b: Some(ContactAnchor {
+                        body: bodies[1],
+                        link: other.link,
+                        point_local_m: local - normal * gap_m,
+                    }),
+                    normal_world: to.rotation * normal,
+                    gap_m,
+                    friction_coefficient,
+                };
+                (i, contact)
+            })
+        };
+        self.skin.iter().enumerate().filter_map(touch).collect()
     }
 
     /// The contact of a robot's sphere around `center_m` with it, if it is that near. `anchor` makes

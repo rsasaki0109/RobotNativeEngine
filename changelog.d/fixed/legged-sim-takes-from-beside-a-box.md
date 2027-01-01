@@ -1,0 +1,1 @@
+- `web/legged_sim`: the quadruped takes things that lie against a box or against each other. It faces the box from the open side, and looks for where the fingers have room. Before, it did not find them or said that they were too wide. The things no longer pass through each other.
