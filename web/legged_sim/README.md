@@ -269,7 +269,8 @@ It touched nobody in any of these runs. In the two that failed it fell. People a
 What lies against a box or another thing it takes too. Seen from above, a thing that leans on a box hangs together with it. So where it finds nothing else,
 it leaves out what is higher than 17 cm, and 3 cm around that for the box's sloping side, and looks at the rest. If the map has something high there too, it goes to the open side and faces the box, so
 that neither the body nor the arm comes against it. Then it looks for a place where the fingers have room on both sides and the hand has room too: the two ends of a jar that lies along
-the box, or the one of two things that it can get hold of. What is thinner than about 4 cm it may not see beside a box.
+the box, or the one of two things that it can get hold of. A can that lies along the box is too long for that. Then it puts its closed fingers on top, near the box, draws the thing 10 cm
+towards itself, and looks at it again. What is thinner than about 4 cm it may not see beside a box.
 
 After a fall it gets up. If it still holds the thing it goes on, and if not it looks for it there. Where people block the way it waits
 four seconds and tries again. On its last steps to a thing it stands still, for up to 20 s, while going on would take it into someone. If they
@@ -593,17 +594,16 @@ Things that lie against the side of a box, 16 seeds for each way of laying them,
 | --- | --- |
 | can, upright | 16/16 |
 | can, lying towards the box | 15/16 |
-| can, lying along the box | 3/16 |
+| can, lying along the box | 16/16 |
 | carton, upright | 13/16 |
-| carton, lying along the box | 7/16 |
+| carton, lying along the box | 13/16 |
 | block | 11/16 |
 | jar, upright | 15/16 |
 | jar, lying towards the box | 14/16 |
 | jar, lying along the box | 15/16 |
-| **All** | 109/144 |
+| **All** | 128/144 |
 
-It fell in one of these runs. Of the 35 that failed, it lost its hold on the thing or did not get one in 22, nearly all
-of them cans and cartons that lay along the box. In 12 it did not find the thing. In one it put the thing down wrongly.
+It fell in one of these runs, but brought the thing. In 13 of the 16 that failed it did not find the thing.
 
 ## Limits
 

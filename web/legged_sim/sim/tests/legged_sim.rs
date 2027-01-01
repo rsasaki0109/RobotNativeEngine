@@ -1186,6 +1186,16 @@ fn fetch_it(
     index: usize,
     falls_in: Option<fetch::Stage>,
 ) -> (rne_legged_sim::sim::FetchStatus, Vec3, Vec3) {
+    fetch_it_seeing(sim, index, falls_in, |_| ())
+}
+
+/// The same, and tells of each stage it sees it in.
+fn fetch_it_seeing(
+    sim: &mut Sim,
+    index: usize,
+    falls_in: Option<fetch::Stage>,
+    mut sees: impl FnMut(fetch::Stage),
+) -> (rne_legged_sim::sim::FetchStatus, Vec3, Vec3) {
     let at = sim.things().nth(index).unwrap().1.position_m;
     // Told not quite where it is.
     assert!(sim.fetch([at.x + 0.15, at.y - 0.1], None, 0.5));
@@ -1199,6 +1209,7 @@ fn fetch_it(
             let is = sim.things().nth(index).unwrap().1;
             return (errand, is.position_m, is.rotation * Vec3::Z);
         }
+        errand.stage.into_iter().for_each(&mut sees);
         if falls.is_some() && falls == errand.stage {
             falls = None;
             sim.throw_down(3).unwrap();
@@ -1242,32 +1253,44 @@ fn fetches_each_thing_from_where_it_stands() {
     }
 }
 
+/// The jar it takes by its ends. The can is too long for that: it draws it away from the box first.
 #[test]
 fn takes_what_lies_against_a_box() {
+    const CAN: usize = 0;
     const JAR: usize = 3;
-    let mut sim = house_with_arm(1);
-    // On its side along the face of a box, a little way off it.
-    let terrain = course::terrain(Kind::House, 6.0, 1);
-    let y = -2.65;
-    let is_floor = |x: f64| terrain_height_m(&terrain, x, y) < 0.03;
-    let face = (0..500)
-        .map(|i| -2.4 - 0.002 * f64::from(i))
-        .find(|x| !is_floor(*x))
-        .unwrap();
-    assert!(terrain_height_m(&terrain, face - 0.1, y) > 0.17);
-    let lies = Quat::from_rotation_x(std::f64::consts::FRAC_PI_2);
-    sim.place_thing(JAR, Vec3::new(face + 0.033, y, 0.032), lies)
-        .unwrap();
-    sim.step(300).unwrap();
-    let (errand, at, axis) = fetch_it(&mut sim, JAR, None);
-    assert_eq!(errand.outcome, Some(fetch::Outcome::Brought), "{errand:?}");
-    assert_eq!(errand.brought.unwrap().0, JAR);
-    assert!(
-        (at.x - errand.to_m[0]).hypot(at.y - errand.to_m[1]) < 0.2,
-        "{at}"
-    );
-    assert!(axis.z.abs() < 0.1, "{axis}");
-    assert_eq!(sim.status().unwrap().falls, 0);
+    let run = |index: usize, radius_m: f64| {
+        let mut sim = house_with_arm(1);
+        // On its side along the face of a box, a little way off it.
+        let terrain = course::terrain(Kind::House, 6.0, 1);
+        let y = -2.65;
+        let is_floor = |x: f64| terrain_height_m(&terrain, x, y) < 0.03;
+        let face = (0..500)
+            .map(|i| -2.4 - 0.002 * f64::from(i))
+            .find(|x| !is_floor(*x))
+            .unwrap();
+        assert!(terrain_height_m(&terrain, face - 0.1, y) > 0.17);
+        let lies = Quat::from_rotation_x(std::f64::consts::FRAC_PI_2);
+        let at = Vec3::new(face + radius_m + 0.003, y, radius_m + 0.002);
+        sim.place_thing(index, at, lies).unwrap();
+        sim.step(300).unwrap();
+        let mut drew = false;
+        let (errand, at, axis) = fetch_it_seeing(&mut sim, index, None, |stage| {
+            drew |= stage == fetch::Stage::Drawing;
+        });
+        assert_eq!(errand.outcome, Some(fetch::Outcome::Brought), "{errand:?}");
+        assert_eq!(errand.brought.unwrap().0, index);
+        assert!(
+            (at.x - errand.to_m[0]).hypot(at.y - errand.to_m[1]) < 0.2,
+            "{at}"
+        );
+        assert!(axis.z.abs() < 0.1, "{axis}");
+        assert_eq!(sim.status().unwrap().falls, 0);
+        assert_eq!(drew, index == CAN);
+    };
+    std::thread::scope(|all| {
+        all.spawn(|| run(CAN, 0.033));
+        all.spawn(|| run(JAR, 0.030));
+    });
 }
 
 /// Tables of 25 to 40 cm. It is told neither that the thing is on one nor how high that is.
