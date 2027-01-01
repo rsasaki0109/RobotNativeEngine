@@ -7,6 +7,9 @@ use rne_math::Vec3;
 use std::collections::VecDeque;
 
 const TICK_S: f64 = 1.0 / CONTROL_HZ;
+/// A foot that slides has this many corners of its sole on the ground. One that
+/// comes down on a bump slips a little on a single corner.
+const LIES_ON: usize = 3;
 /// Ground that turns under a sole moves it, by this much for each rad/s.
 const TURNS_M: f64 = 0.2;
 /// The share of the friction found that it counts on, how fast it takes that
@@ -40,6 +43,12 @@ struct Care {
     /// How well the body is pulled against the way that the foot slides, as a
     /// cosine.
     against: f64,
+    /// Sliding that ends sooner than this was only the foot settling, and what it
+    /// told of the friction is taken back.
+    settles_s: f64,
+    /// A foot that moves faster than this slides, whichever way and for however
+    /// short: on ice it shakes to and fro.
+    fast_m_s: f64,
 }
 
 /// For a robot that knows how it moves.
@@ -48,13 +57,17 @@ const KNOWN: Care = Care {
     loose_m_s: 0.0,
     span: 5,
     against: -1.0,
+    settles_s: 0.02,
+    fast_m_s: f64::INFINITY,
 };
 /// For one that has to tell that from its own sensors.
 const FELT: Care = Care {
     slides_m_s: 0.05,
-    loose_m_s: 0.4,
+    loose_m_s: 0.1,
     span: 15,
     against: 0.7,
+    settles_s: 0.01,
+    fast_m_s: 0.3,
 };
 
 /// The ground as the feet have found it.
@@ -68,6 +81,11 @@ pub struct Footing {
     rocked: f64,
     care: Care,
     speeds: VecDeque<Vec3>,
+    /// How long a foot has slid without a break, and the grip before that.
+    slid_s: f64,
+    before: f64,
+    /// Whether that was fast.
+    fast: bool,
 }
 
 impl Default for Footing {
@@ -78,6 +96,9 @@ impl Default for Footing {
             rocked: 0.0,
             care: KNOWN,
             speeds: VecDeque::new(),
+            slid_s: 0.0,
+            before: FRICTION,
+            fast: false,
         }
     }
 }
@@ -106,7 +127,7 @@ impl Footing {
         let found = SURE * pull.x.hypot(pull.z) / (GRAVITY_M_S2 + pull.y).max(2.0);
         let trusts = self.grip > ROCKED_GRIP;
         let rocked = if trusts { self.rocked } else { 0.0 };
-        let mut slides = false;
+        let (mut slides, mut fast) = (false, false);
         for (link, pads) in feet {
             let link = &state.motions[*link];
             let turning = link.angular_velocity_world_rad_s;
@@ -119,13 +140,17 @@ impl Footing {
                     (speed.x.hypot(speed.z), speed)
                 })
                 .min_by(|a, b| a.0.total_cmp(&b.0));
-            slides |= slowest.is_some_and(|(size, speed)| {
-                let against = -(pull.x * speed.x + pull.z * speed.z);
-                size > care.slides_m_s + care.loose_m_s * rocked + TURNS_M * tilting
-                    && (care.against <= -1.0
-                        || against >= care.against * size * pull.x.hypot(pull.z))
-            });
-            let flat = pads.iter().filter(|pad| **pad).count() >= 3;
+            let flat = pads.iter().filter(|pad| **pad).count() >= LIES_ON;
+            slides |= flat
+                && slowest.is_some_and(|(size, speed)| {
+                    let against = -(pull.x * speed.x + pull.z * speed.z);
+                    let races = size > care.fast_m_s + TURNS_M * tilting;
+                    fast |= races;
+                    size > care.slides_m_s + care.loose_m_s * rocked + TURNS_M * tilting
+                        && (races
+                            || care.against <= -1.0
+                            || against >= care.against * size * pull.x.hypot(pull.z))
+                });
             let rocks = alone && flat && tilting > ROCKS_RAD_S;
             if rocks && (trusts || care.loose_m_s <= 0.0) {
                 self.firm = (self.firm - TICK_S / LOOSE_S).max(0.0);
@@ -134,9 +159,19 @@ impl Footing {
         self.firm = (self.firm + TICK_S / FIRM_S).min(1.0);
         self.rocked += TICK_S / ROCKED_S * (1.0 - self.firm - self.rocked);
         if slides {
+            if self.slid_s <= 0.0 {
+                self.before = self.grip;
+            }
+            self.slid_s += TICK_S;
+            self.fast |= fast;
             let lower = (found.max(LEAST_GRIP) - self.grip).min(0.0);
             self.grip += lower * TICK_S / TAKES_S;
         } else {
+            if self.slid_s > 0.0 && self.slid_s < care.settles_s && !self.fast {
+                self.grip = self.before;
+            }
+            self.slid_s = 0.0;
+            self.fast = false;
             self.grip = (self.grip + TRUSTS * TICK_S).min(FRICTION);
         }
     }

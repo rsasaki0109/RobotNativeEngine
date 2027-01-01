@@ -3138,10 +3138,36 @@ At 112 s its own loops turned that pose by 0.6 degrees, and the error grew with
 the way flown from there until corrections at 173 and 175 s. Its odometry was
 0.05 degrees and 0.35 m off at the time. Over 18 drones in six full flights the
 odometry's heading was never more than 0.16 degrees off, the steered pose's up to
-0.57, and 4.6 once after a wrong match. A loop that turns the pose much further
-than that is wrong, in heading as in tilt (`--loop-tilt`); leaving it out is
-still to be tried. At 168.5 s a match to drone 2 that would have corrected the
-error may have been dropped for being 1.6 m from the estimate.
+0.57, and 4.6 once after a wrong match.
+
+The flight's images were drawn again and replayed with every loop logged. Of the
+22 loops at 112 and 113 s, 20 were 0.5 to 1.7 degrees off in heading, while the
+odometry was 0.02 degrees off between the same frames. The tilt limit kept 6 of
+those 20. Two rules follow: leave out a loop more than 0.3 degrees off the odometry
+in heading (`--loop-yaw`), and let the graph turn the odometry by 0.02 degrees
+per keyframe instead of 0.2 (`--odometry-yaw-sigma`). The error of the pose
+steered on, mean and largest (m), worked out from the logged loops and the
+flights' meetings on the paths as flown:
+
+| Drone | As now | Loops within 0.3 degrees | Heading at 0.02 | Both | No own loops |
+| --- | --- | --- | --- | --- | --- |
+| last flight, 1 | 0.14, 0.40 | 0.14, 0.40 | 0.14, 0.41 | 0.14, 0.41 | 0.14, 0.40 |
+| last flight, 2 | 0.08, 0.25 | 0.08, 0.25 | 0.08, 0.25 | 0.07, 0.25 | 0.07, 0.25 |
+| last flight, 3 | 0.43, 1.71 | 0.26, 0.61 | 0.24, 0.51 | 0.21, 0.38 | 0.21, 0.38 |
+| first at 330 m, 3 | 0.45, 3.65 | 0.36, 3.65 | 0.33, 3.46 | 0.33, 3.46 | 0.33, 3.65 |
+| first at 330 m, 1 | 0.14, 0.36 | 0.14, 0.36 | 0.13, 0.36 | 0.13, 0.36 | 0.14, 0.35 |
+| last but one, 1 | 0.16, 0.37 | 0.16, 0.37 | 0.15, 0.37 | 0.15, 0.37 | 0.15, 0.36 |
+
+Both drones 3 flew the same way until 113 s, so they are one case, not two. The
+3.65 m came from the wrong match. With the meetings alone, the heading at 0.02
+takes the mean over the 18 drones from 0.151 to 0.142 m. Replayed through the
+server with both, drone 3 of the last flight was 0.21 m off on average and 0.39 m
+at most; with the settings as flown, 0.43 and 1.72 m, as in the flight. Example
+165 now asks for both over the city. The loops themselves help none of the six by
+more than 0.01 m: without them the error is about the same.
+
+At 168.5 s a match to drone 2 that would have corrected the error may have been
+dropped for being 1.6 m from the estimate.
 
 ###### Air drag and wind
 

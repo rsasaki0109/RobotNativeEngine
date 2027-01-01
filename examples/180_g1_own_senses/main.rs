@@ -25,7 +25,7 @@ use std::path::{Path, PathBuf};
 
 /// The ground of the smoke run and the film.
 const SHOWN: paving::Kind = paving::Kind {
-    seed: 306,
+    seed: 304,
     loose: 1.0,
     rocks_m: 0.02,
     slick: 1.0,
@@ -106,7 +106,7 @@ fn grounds(seed: u64) -> Vec<(&'static str, Box<dyn walk_over::Ground + Send + S
 /// Counts who gets to the end of grounds from seeds that nothing was tuned on.
 fn sweep() {
     const SEEDS: usize = 16;
-    const FIRST: u64 = 201;
+    const FIRST: u64 = 501;
     const WHO: [Itself; 3] = [Itself::Told, Itself::Trusts, Itself::Doubts];
     for (kind, (name, _)) in grounds(FIRST).iter().enumerate() {
         let runs = all(WHO.len() * SEEDS, |job| {
