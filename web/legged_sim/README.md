@@ -266,7 +266,8 @@ It touched nobody in any of these runs. In the two that failed it fell. People a
 6. There it lowers the thing until the arm feels the floor under it, opens the fingers and takes the hand away.
 
 After a fall it gets up. If it still holds the thing it goes on, and if not it looks for it there. Where people block the way it waits
-four seconds and tries again. On its last steps to a thing it stands still, for up to 20 s, while going on would take it into someone. It says so when it finds nothing, when the thing is wider than 7 cm, when it finds no way, and when it gives up.
+four seconds and tries again. On its last steps to a thing it stands still, for up to 20 s, while going on would take it into someone. If they
+have stood there for 4 s, and may not get past it either, it steps back from them where it has room. It says so when it finds nothing, when the thing is wider than 7 cm, when it finds no way, and when it gives up.
 
 The physics is one solve for the robot and what it touches (`rne_locomotion`'s `QuadrupedTerrainSim::add_thing`). The fingers press with 25 N each, and only
 friction holds the thing: it can slip, swing or fall. The weight in the hand acts on the walk. The LiDAR sees the things too, and does not see through the arm.
