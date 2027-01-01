@@ -317,3 +317,130 @@ fn of_faces_in_one_place_the_first_item_is_seen() {
         assert!(output.depth.depth_m[center] > depth);
     }
 }
+
+/// A path tracer under a sky that is the same all around, without a sun.
+fn even_sky(samples: u32, threads: usize) -> PathTracer {
+    PathTracer::new(PathTracerConfig {
+        samples,
+        bounces: 12,
+        sun_rgb: [0.0; 3],
+        zenith_rgb: [0.5; 3],
+        horizon_rgb: [0.5; 3],
+        nadir_rgb: [0.5; 3],
+        denoise_passes: 0,
+        threads,
+        ..PathTracerConfig::default()
+    })
+}
+
+fn mean(output: &CpuRenderOutput, item: u32) -> f32 {
+    let pixels = output.color.rgba8.chunks_exact(4).zip(&output.item_ids);
+    let of = pixels.filter(|(_, seen)| **seen == item);
+    let values: Vec<f32> = of.map(|(pixel, _)| f32::from(pixel[1])).collect();
+    values.iter().sum::<f32>() / values.len() as f32
+}
+
+#[test]
+fn a_white_ball_vanishes_in_an_even_sky() {
+    // It sends back all the light that it gets, or lets it through.
+    // Each bounce loses a little, and light in the ball bounces often.
+    for (through, loss) in [(0.0, 4.0), (0.5, 10.0)] {
+        let mut scene = RenderScene::new();
+        let shape = VisualShape::Sphere { radius_m: 1.0 };
+        let mut ball = item(shape, DVec3::new(0.0, 0.0, -4.0), [1.0; 4]);
+        ball.material.roughness = 1.0;
+        scene.items.push(ball);
+        let mut scene = PreparedScene::for_paths(&scene);
+        scene.shine_through(|_| through);
+        let output = even_sky(256, 0).render(&camera(24, 24), &Transform3::IDENTITY, &scene);
+        let (ball, sky) = (mean(&output, 0), mean(&output, BACKGROUND_ITEM));
+        assert!((ball - sky).abs() < loss, "{through}: {ball} before {sky}");
+    }
+}
+
+#[test]
+fn paths_do_not_depend_on_the_number_of_threads_but_on_the_seed() {
+    let scene = PreparedScene::for_paths(&busy_scene());
+    let render = |threads: usize, seed: u64| {
+        let config = PathTracerConfig {
+            samples: 2,
+            threads,
+            seed,
+            ..PathTracerConfig::default()
+        };
+        PathTracer::new(config).render(&camera(48, 32), &Transform3::IDENTITY, &scene)
+    };
+    let one = render(1, 5);
+    assert_same(&one, &render(3, 5));
+    assert_ne!(one.color, render(1, 6).color);
+}
+
+#[test]
+fn paths_see_the_same_things_as_rays() {
+    let scene = busy_scene();
+    let size = camera(64, 48);
+    let rays = tracer(0).render(&size, &Transform3::IDENTITY, &scene, [0.0; 4]);
+    let scene = PreparedScene::for_paths(&scene);
+    let paths = even_sky(1, 0).render(&size, &Transform3::IDENTITY, &scene);
+    assert_eq!(rays.item_ids, paths.item_ids);
+    for (ray, path) in rays.depth.depth_m.iter().zip(&paths.depth.depth_m) {
+        assert_relative_eq!(*ray, *path, epsilon = 1e-4);
+    }
+}
+
+#[test]
+fn a_leaf_shines_in_the_light_from_behind() {
+    let mut scene = RenderScene::new();
+    let size_m = DVec3::new(3.0, 3.0, 0.001);
+    let mut leaf = item(
+        VisualShape::Box { size_m },
+        DVec3::new(0.0, 0.0, -4.0),
+        [1.0; 4],
+    );
+    leaf.mesh = Some(Arc::new(TriangleMesh {
+        positions: vec![[-1.0, -1.0, 0.0], [1.0, -1.0, 0.0], [0.0, 1.0, 0.0]],
+        normals: vec![[0.0, 0.0, 1.0]; 3],
+        texcoords: vec![[0.0; 2]; 3],
+        indices: vec![0, 1, 2],
+        skinning: None,
+    }));
+    leaf.shape = VisualShape::DynamicMesh;
+    leaf.transform.scale = DVec3::ONE;
+    scene.items.push(leaf);
+    let tracer = PathTracer::new(PathTracerConfig {
+        samples: 16,
+        sun_direction: [0.0, 0.0, -1.0],
+        zenith_rgb: [0.01; 3],
+        horizon_rgb: [0.01; 3],
+        nadir_rgb: [0.01; 3],
+        ..PathTracerConfig::default()
+    });
+    let bright = |through: f32| {
+        let mut scene = PreparedScene::for_paths(&scene);
+        scene.shine_through(|_| through);
+        let output = tracer.render(&camera(24, 24), &Transform3::IDENTITY, &scene);
+        mean(&output, 0)
+    };
+    let (dark, lit) = (bright(0.0), bright(0.5));
+    assert!(dark < 40.0 && lit > 150.0, "{dark} {lit}");
+}
+
+#[test]
+fn a_scene_in_two_parts_looks_like_the_whole() {
+    let whole = busy_scene();
+    let (mut still, mut moves) = (RenderScene::new(), RenderScene::new());
+    still.items = whole.items[..3].to_vec();
+    moves.items = whole.items[3..].to_vec();
+    let tracer = PathTracer::new(PathTracerConfig {
+        samples: 2,
+        ..PathTracerConfig::default()
+    });
+    let render = |mut scene: PreparedScene| {
+        scene.hide(|item| item == 4);
+        tracer.render(&camera(64, 48), &Transform3::IDENTITY, &scene)
+    };
+    let base = Arc::new(PreparedScene::for_paths(&still));
+    let parts = render(PreparedScene::upon(base, &moves));
+    assert_same(&parts, &render(PreparedScene::for_paths(&whole)));
+    assert!(parts.item_ids.contains(&5) && !parts.item_ids.contains(&4));
+}

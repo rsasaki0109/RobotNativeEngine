@@ -472,6 +472,33 @@ offsets; the switches always tell the truth, no sensor is late, and the robot kn
 its own masses and begins at rest where it is told.
 [source](../examples/180_g1_own_senses/main.rs)*
 
+![Seen from a camera on a harvesting hand with two fingers and a pair of blades: it comes up to a mandarin between leaves, grips it, cuts its stalk, draws it back, turns to a yellow crate full of mandarins and lets it go there; beside it the depth, and every fruit in a color of its own](media/showcase-mandarin-harvest.gif)
+
+*Pictures to train a harvesting robot with, for a harvest that lasts a few weeks a
+year. Nothing in them is a photo: the seed of a take grows the trees and throws the
+dice for the sun, the clouds, the ground, the wind and how full the crate is, and the
+CPU follows the light as it bounces and shines through the leaves. What is true in a
+picture comes with it, on the right: depth and a number for each fruit, and in files
+also classes, boxes, how much of each fruit shows, where the stalk is to be cut, and
+the poses and openings of the hand at every instant.*
+
+![Twelve such pictures from four seeds, in sun, under clouds and in the evening, over dry grass, earth and a white sheet](media/mandarin-harvest-takes.jpg)
+
+| What a take holds | |
+|---|---|
+| picks whose hand went through no twig and no other fruit on its way in | 24 of 24, in 12 trees |
+| time for a picture of 640 x 360 | 8 s, on four cores |
+| time for the 110 pictures of a take of 11 s at 10 Hz | 15 minutes |
+
+*The hand moves along a planned path: there is no arm behind it, so nothing says that
+a robot could reach there. Fruits are picked that are easy to come at from the front.
+Once gripped, the fruit is fixed to the hand, without friction or force, and the twig
+does not spring back when its stalk is cut. Leaves make way for the hand by a rule, not
+by a force. In the crate the fruit falls and rolls by the physics engine, and the blue
+crate shows the same pile turned around. No network has been trained on these pictures,
+so whether they help with real fruit is not known.
+[source](../examples/181_mandarin_harvest/main.rs)*
+
 ![A Unitree G1 on a snowboard: it turns down a slope between trees, jumps over a kicker, turns over backwards once over a second one, lands and rides on](media/showcase-g1-snowboard.gif)
 
 *A G1 with its feet fixed to a snowboard rides 328 m in 36 s: three curves, a

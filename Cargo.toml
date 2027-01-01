@@ -150,6 +150,7 @@ members = [
   "examples/178_g1_footholds",
   "examples/179_g1_loose_ground",
   "examples/180_g1_own_senses",
+  "examples/181_mandarin_harvest",
   "examples/79_tsukuba_full_run",
   "examples/80_ssl_adapter_smoke",
   "examples/81_g1_head_splat_background",

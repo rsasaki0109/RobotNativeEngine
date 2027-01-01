@@ -1,0 +1,268 @@
+//! One take: a grove, its light, and a hand that picks in it.
+
+use crate::form::Chance;
+use crate::grove::{scene, Grove, Seen, Thing};
+use crate::hand::GRIP;
+use crate::paint::Ground;
+use crate::pick::{plan, Moment, Pick, CRATE, CRATE_TURN, CUT_OFF_S, PICK_S};
+use crate::pile::{Lying, Pile};
+use rne_math::{Quat, Transform3, Vec3};
+use rne_render::Camera;
+use rne_render_cpu::{CpuRenderOutput, PathTracer, PathTracerConfig, PreparedScene};
+
+/// Light of a day.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Sky {
+    Clear,
+    Cloudy,
+    Evening,
+}
+
+impl Sky {
+    pub(crate) const fn name(self) -> &'static str {
+        match self {
+            Self::Clear => "clear",
+            Self::Cloudy => "cloudy",
+            Self::Evening => "evening",
+        }
+    }
+}
+
+/// What differs from take to take.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Setting {
+    pub(crate) seed: u64,
+    pub(crate) ground: Ground,
+    pub(crate) sky: Sky,
+    /// Toward the sun: above the horizon, and to the right of the viewer's
+    /// back.
+    pub(crate) sun_up: f64,
+    pub(crate) sun_right: f64,
+    /// How far leaves swing.
+    pub(crate) wind_rad: f64,
+    /// What the camera makes of the light.
+    pub(crate) exposure: f64,
+    /// Fruits in the crate to begin with.
+    pub(crate) crated: usize,
+}
+
+impl Setting {
+    /// Throws the dice for everything.
+    pub(crate) fn of(seed: u64) -> Self {
+        let mut chance = Chance::new(seed, 9);
+        let grounds = [Ground::DryGrass, Ground::WhiteSheet, Ground::Earth];
+        let skies = [Sky::Clear, Sky::Cloudy, Sky::Evening];
+        let sky = skies[chance.one_of(3)];
+        Self {
+            seed,
+            ground: grounds[chance.one_of(3)],
+            sky,
+            sun_up: if sky == Sky::Evening {
+                chance.within(0.25, 0.45)
+            } else {
+                chance.within(0.7, 1.1)
+            },
+            sun_right: chance.within(-1.1, 1.1),
+            wind_rad: chance.within(0.01, 0.07),
+            exposure: chance.within(0.85, 1.15),
+            crated: 60 + chance.one_of(150),
+        }
+    }
+
+    /// The light for the renderer.
+    fn light(&self, samples: u32, seed: u64) -> PathTracerConfig {
+        let (up, right) = (self.sun_up, self.sun_right);
+        let sun = [right.sin() * up.cos(), up.sin(), right.cos() * up.cos()];
+        // A camera takes less light where all is white.
+        let metered = if self.ground == Ground::WhiteSheet {
+            0.72
+        } else {
+            1.0
+        };
+        let clear = PathTracerConfig {
+            samples,
+            sun_direction: sun.map(|x| x as f32),
+            sun_rgb: [4.2, 3.8, 3.1],
+            sun_radius_rad: 0.006,
+            zenith_rgb: [0.16, 0.30, 0.62],
+            horizon_rgb: [0.55, 0.68, 0.88],
+            exposure: (self.exposure * metered) as f32,
+            lens_radius_m: 0.0006,
+            focus_m: 0.35,
+            seed,
+            threads: 1,
+            ..PathTracerConfig::default()
+        };
+        match self.sky {
+            Sky::Clear => clear,
+            Sky::Cloudy => PathTracerConfig {
+                sun_rgb: [0.9, 0.9, 0.9],
+                sun_radius_rad: 0.35,
+                zenith_rgb: [1.95, 2.02, 2.12],
+                horizon_rgb: [1.35, 1.42, 1.50],
+                ..clear
+            },
+            Sky::Evening => PathTracerConfig {
+                sun_rgb: [4.6, 3.0, 1.5],
+                zenith_rgb: [0.20, 0.28, 0.48],
+                horizon_rgb: [0.85, 0.68, 0.52],
+                ..clear
+            },
+        }
+    }
+}
+
+/// Everything that moves, at an instant.
+#[derive(Clone, Debug)]
+pub(crate) struct Frame {
+    pub(crate) time_s: f64,
+    pub(crate) moment: Moment,
+    /// The fruit that the hand is after.
+    pub(crate) target: usize,
+    /// Fruits off the tree, in the order they were picked.
+    pub(crate) gone: Vec<usize>,
+    /// The fruit in the hand, and its pose.
+    pub(crate) held: Option<(usize, Transform3)>,
+    /// Fruits in the crate; the first `before` were there.
+    pub(crate) lying: Vec<Lying>,
+    pub(crate) before: usize,
+}
+
+/// A take, ready to be rendered.
+#[allow(missing_debug_implementations)] // Pictures and meshes.
+pub(crate) struct Episode {
+    pub(crate) setting: Setting,
+    pub(crate) grove: Grove,
+    pub(crate) picks: Vec<Pick>,
+    pub(crate) frames: Vec<Frame>,
+}
+
+/// A frame as the camera sees it.
+#[allow(missing_debug_implementations)] // Mostly pixels.
+pub(crate) struct Shot {
+    pub(crate) camera: Camera,
+    pub(crate) output: CpuRenderOutput,
+    /// What moves; the items of the picture begin with what stands still.
+    pub(crate) things: Vec<Thing>,
+    pub(crate) seen: Vec<Seen>,
+}
+
+/// The pose of the crate.
+fn crate_pose() -> Transform3 {
+    Transform3 {
+        translation: CRATE,
+        rotation: Quat::from_rotation_y(CRATE_TURN),
+        scale: Vec3::ONE,
+    }
+}
+
+impl Episode {
+    /// Lets the hand pick this many fruits, or as many as it can reach.
+    pub(crate) fn act(setting: Setting, count: usize, frames_hz: f64) -> Self {
+        let grove = Grove::new(setting.seed, setting.ground, setting.wind_rad);
+        let picks = plan(&grove.tree, count);
+        let mut pile = Pile::new(setting.seed, setting.crated);
+        let before = pile.lying().len();
+        let into = crate_pose().inverse();
+        let mut frames = Vec::new();
+        let mut gone = Vec::new();
+        for (n, pick) in picks.iter().enumerate() {
+            let fruit = &grove.tree.fruits[pick.fruit];
+            let hung = Transform3 {
+                translation: fruit.at,
+                rotation: Quat::from_rotation_y(fruit.turn),
+                scale: Vec3::ONE,
+            };
+            // As it is in the hand from the cut until it is let go.
+            let grasp = pick
+                .at(CUT_OFF_S)
+                .stand
+                .pose()
+                .inverse()
+                .mul_transform(&hung);
+            let held_at = |time_s: f64| pick.at(time_s).stand.pose().mul_transform(&grasp);
+            let mut let_go = false;
+            for k in 0..(PICK_S * frames_hz).round() as usize {
+                let time_s = k as f64 / frames_hz;
+                let moment = pick.at(time_s);
+                let mut held = None;
+                if moment.cut && !let_go {
+                    if gone.len() == n {
+                        gone.push(pick.fruit);
+                    }
+                    let at = held_at(time_s);
+                    if moment.let_go {
+                        let before = held_at(time_s - 1.0e-3);
+                        let speed = (at.translation - before.translation) / 1.0e-3;
+                        let inside = into.mul_transform(&at);
+                        pile.put(
+                            fruit.radius_m,
+                            fruit.tint,
+                            inside.translation,
+                            inside.rotation,
+                            into.rotation * speed,
+                        );
+                        let_go = true;
+                    } else {
+                        held = Some((pick.fruit, at));
+                    }
+                }
+                frames.push(Frame {
+                    time_s: n as f64 * PICK_S + time_s,
+                    moment,
+                    target: pick.fruit,
+                    gone: gone.clone(),
+                    held,
+                    lying: pile.lying(),
+                    before,
+                });
+                pile.run(1.0 / frames_hz);
+            }
+        }
+        Self {
+            setting,
+            grove,
+            picks,
+            frames,
+        }
+    }
+
+    /// Takes a picture of a frame, with this many light paths a pixel, on one
+    /// thread.
+    pub(crate) fn shoot(&self, frame: usize, size: [u32; 2], samples: u32) -> Shot {
+        let now = &self.frames[frame];
+        let (things, seen) = self.grove.now(now);
+        let mut prepared = PreparedScene::upon(self.grove.prepared.clone(), &scene(&things));
+        let first = self.grove.still.len();
+        prepared.shine_through(|item| things[item - first].through);
+        let mut camera = Camera::new(size[0], size[1], 60.0_f64.to_radians());
+        camera.near_m = 0.01;
+        camera.far_m = 60.0;
+        let seed = self.setting.seed ^ (frame as u64) << 20;
+        let tracer = PathTracer::new(self.setting.light(samples, seed));
+        let output = tracer.render(&camera, &now.moment.stand.pose(), &prepared);
+        Shot {
+            camera,
+            output,
+            things,
+            seen,
+        }
+    }
+
+    /// Where the stalk of the target is to be cut, or was.
+    pub(crate) fn cut_point(&self, frame: &Frame) -> Vec3 {
+        let fruit = &self.grove.tree.fruits[frame.target];
+        frame.held.map_or_else(
+            || fruit.cut(),
+            |(_, at)| {
+                at.transform_point(Quat::from_rotation_y(-fruit.turn) * (fruit.cut() - fruit.at))
+            },
+        )
+    }
+
+    /// How far the middle of the target is from where the hand holds it.
+    pub(crate) fn off_grip_m(&self, frame: &Frame) -> f64 {
+        let grip = frame.moment.stand.pose().transform_point(GRIP);
+        (self.grove.tree.fruits[frame.target].at - grip).length()
+    }
+}
