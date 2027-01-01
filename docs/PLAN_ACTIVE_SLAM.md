@@ -3188,6 +3188,34 @@ flights would miss an effect of a few points. Nothing collided. What the simulat
 flights cannot show is the visual-inertial odometry's part: the leaning camera
 and the gusts in the IMU.
 
+A full flight with the same drag, wind and gusts (2027-01-01): the last drone
+landed 253 s after take-off, 84.2% was seen, nothing collided, and the drones came
+no closer than 7.0 m. They leaned by 11 degrees on average and 20 at most; the
+flight before, without air, by 7 and 15. Against the six full flights at 330 m
+without air (mean of the three drones, and the lowest and highest flight):
+
+| | Six without air | With air |
+| --- | --- | --- |
+| Odometry alone, mean error (m) | 0.21 (0.18 to 0.23) | 0.26 |
+| Odometry alone, error at the end (m) | 0.30 (0.24 to 0.37) | 0.54 |
+| Odometry alone, drift over 10 s (m) | 0.053 (0.050 to 0.057) | 0.060 |
+| Odometry alone, largest heading error (degrees) | 0.08 (0.07 to 0.09) | 0.11 |
+| Pose steered on, mean error (m) | 0.18 (0.13 to 0.24) | 0.16 |
+
+The odometry was worse than in any of the six on all four counts, by little over
+10 s and by more at the end, where drones 2 and 3 were 0.62 and 0.67 m off. That
+points to an effect of the air, but it is one flight, and it took other paths.
+
+The rules for a drone's own loops did what they were made for: no set of own
+loops turned the steered pose by more than 0.01 degrees, though some loops were
+up to 5.3 degrees off. Its heading was never more than 0.14 degrees off, against
+0.57 in the flight before.
+
+The joint solve left 0.09, 0.21 and 0.11 m. Drone 2's 0.21 m is the largest of all
+seven flights. It met no other drone itself, only drone 1 once matched a frame
+from its first seconds, so nothing corrected what its odometry gained later. Its
+one revisit went to a view of its own, and own loops hardly help.
+
 ## Decisions
 
 - P1 scene: the warehouse of example 127 (2026-11-26).
