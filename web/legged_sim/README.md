@@ -579,13 +579,31 @@ RNE in more runs, with seeds 1 to 80, 480 in all:
 | tidy | 80/80 | 320/320 |
 | tidy-12 | 80/80 | 320/320 |
 | people-tidy | 79/80 | 318/320 |
-| pushed-tidy | 76/80 | 315/320 |
+| pushed-tidy | 78/80 | 317/320 |
 | table-tidy | 80/80 | 320/320 |
 | people-table-tidy | 80/80 | 320/320 |
-| **All** | 475/480 | 1913/1920 |
+| **All** | 477/480 | 1915/1920 |
 
-It walked into nobody. In 3 of the 5 that failed, all after it was pushed over, it could not take a thing it had dropped: the jar lay
-against a box and looked like a part of it, or the can and the jar lay against each other. In 2 a thing fell over in the row or stood too far off.
+It walked into nobody. In 2 of the 3 that failed a thing fell over in the row or stood too far off. In the third, after it was pushed over, it brought all four,
+but the can and the jar to each other's places.
+
+Things that lie against the side of a box, 16 seeds for each way of laying them, without people or pushes:
+
+| Thing | Fetched |
+| --- | --- |
+| can, upright | 16/16 |
+| can, lying towards the box | 15/16 |
+| can, lying along the box | 3/16 |
+| carton, upright | 13/16 |
+| carton, lying along the box | 7/16 |
+| block | 11/16 |
+| jar, upright | 15/16 |
+| jar, lying towards the box | 14/16 |
+| jar, lying along the box | 15/16 |
+| **All** | 109/144 |
+
+It fell in one of these runs. Of the 35 that failed, it lost its hold on the thing or did not get one in 22, nearly all
+of them cans and cartons that lay along the box. In 12 it did not find the thing. In one it put the thing down wrongly.
 
 ## Limits
 
