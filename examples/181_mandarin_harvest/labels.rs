@@ -29,7 +29,12 @@ pub(crate) struct Label {
     pub(crate) shows: f64,
     /// Its middle from the camera: right, down and ahead.
     pub(crate) middle_m: [f64; 3],
+    /// Where to cut its stalk, if it hangs on the tree that is harvested.
+    pub(crate) cut: Option<Cut>,
 }
+
+/// A place to cut: pixel, depth, and whether the camera sees it.
+pub(crate) type Cut = ([f64; 2], f64, bool);
 
 /// Everything known about a picture.
 #[allow(missing_debug_implementations)] // Mostly pixels.
@@ -38,8 +43,8 @@ pub(crate) struct Labels {
     pub(crate) numbers: Vec<u16>,
     pub(crate) classes: Vec<u8>,
     pub(crate) fruits: Vec<Label>,
-    /// The place to cut: pixel, depth, and whether the camera sees it.
-    pub(crate) cut: Option<([f64; 2], f64, bool)>,
+    /// Where to cut the stalk of the target.
+    pub(crate) cut: Option<Cut>,
 }
 
 /// A point from the camera: right, down and ahead.
@@ -132,26 +137,30 @@ impl Labels {
                 pixels,
                 shows: f64::from(pixels) / f64::from(of),
                 middle_m,
+                cut: Self::cut(episode, frame, number, shot, &eye),
             });
         }
         Self {
             numbers,
             classes,
             fruits,
-            cut: Self::cut(episode, frame, shot, &eye),
+            cut: Self::cut(episode, frame, frame.target as u32 + 1, shot, &eye),
         }
     }
 
     fn cut(
         episode: &Episode,
         frame: &Frame,
+        number: u32,
         shot: &Shot,
         eye: &Transform3,
-    ) -> Option<([f64; 2], f64, bool)> {
-        if frame.moment.cut {
+    ) -> Option<Cut> {
+        let index = (number as usize).checked_sub(1)?;
+        let fruit = episode.grove.tree.fruits.get(index)?;
+        if frame.gone.contains(&index) {
             return None;
         }
-        let at = from_camera(eye, episode.cut_point(frame));
+        let at = from_camera(eye, fruit.cut());
         let [u, v] = on_picture(shot, at);
         let inside = at[2] > 0.0
             && (0.0..f64::from(shot.camera.width)).contains(&u)
@@ -177,6 +186,7 @@ impl Labels {
                     "pixels": label.pixels,
                     "shows": label.shows,
                     "middle_m": label.middle_m,
+                    "cut": label.cut.map(cut_json),
                 })
             })
             .collect();
@@ -197,12 +207,14 @@ impl Labels {
                 "holds": frame.held.map(|(k, _)| k + 1),
             },
             "target": frame.target + 1,
-            "cut": self.cut.map(|(px, depth_m, seen)| json!({
-                "px": px, "depth_m": depth_m, "seen": seen,
-            })),
+            "cut": self.cut.map(cut_json),
             "fruits": fruits,
         })
     }
+}
+
+fn cut_json((px, depth_m, seen): Cut) -> Value {
+    json!({ "px": px, "depth_m": depth_m, "seen": seen })
 }
 
 /// Writes a picture with so many bytes a pixel.

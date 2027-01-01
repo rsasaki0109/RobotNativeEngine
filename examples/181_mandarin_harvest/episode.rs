@@ -4,7 +4,7 @@ use crate::form::Chance;
 use crate::grove::{scene, Grove, Seen, Thing};
 use crate::hand::GRIP;
 use crate::paint::Ground;
-use crate::pick::{plan, Moment, Pick, CRATE, CRATE_TURN, CUT_OFF_S, PICK_S};
+use crate::pick::{plan, Moment, Phase, Pick, CRATE, CRATE_TURN, CUT_OFF_S, PICK_S};
 use crate::pile::{Lying, Pile};
 use rne_math::{Quat, Transform3, Vec3};
 use rne_render::Camera;
@@ -249,15 +249,30 @@ impl Episode {
         }
     }
 
-    /// Where the stalk of the target is to be cut, or was.
-    pub(crate) fn cut_point(&self, frame: &Frame) -> Vec3 {
-        let fruit = &self.grove.tree.fruits[frame.target];
-        frame.held.map_or_else(
-            || fruit.cut(),
-            |(_, at)| {
-                at.transform_point(Quat::from_rotation_y(-fruit.turn) * (fruit.cut() - fruit.at))
-            },
-        )
+    /// Keeps this many frames, by chance, most of them from before the cut, and
+    /// has the camera stray from its path in those: not every picture is to have
+    /// its fruit in the middle.
+    pub(crate) fn scatter(&mut self, count: usize) {
+        let mut chance = Chance::new(self.setting.seed, 10);
+        let all = std::mem::take(&mut self.frames);
+        while self.frames.len() < count {
+            let mut frame = all[chance.one_of(all.len())].clone();
+            let early = matches!(
+                frame.moment.phase,
+                Phase::Look | Phase::Approach | Phase::Reach
+            );
+            if !early && chance.is(0.75) {
+                continue;
+            }
+            if early {
+                let far = self.off_grip_m(&frame).clamp(0.03, 0.4);
+                let stand = &mut frame.moment.stand;
+                stand.at += chance.direction() * (0.5 * far * chance.within(0.0, 1.0));
+                stand.turn += chance.within(-0.3, 0.3);
+                stand.dip += chance.within(-0.25, 0.25);
+            }
+            self.frames.push(frame);
+        }
     }
 
     /// How far the middle of the target is from where the hand holds it.

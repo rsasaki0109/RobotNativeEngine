@@ -495,9 +495,33 @@ a robot could reach there. Fruits are picked that are easy to come at from the f
 Once gripped, the fruit is fixed to the hand, without friction or force, and the twig
 does not spring back when its stalk is cut. Leaves make way for the hand by a rule, not
 by a force. In the crate the fruit falls and rolls by the physics engine, and the blue
-crate shows the same pile turned around. No network has been trained on these pictures,
-so whether they help with real fruit is not known.
+crate shows the same pile turned around.
 [source](../examples/181_mandarin_harvest/main.rs)*
+
+![The same kind of take from a tree that the network has not seen: blue boxes around the mandarins on the tree and in the crate, red crosses where their stalks are to be cut](media/showcase-mandarin-finder.gif)
+
+*What such pictures teach. A network of 2.1 million weights learned from 840 single
+pictures of 70 trees, and from nothing else, to box the fruits and to mark where to cut.
+It is asked about 12 trees that it has not seen, and about 57 photos of real oranges, of
+which it has seen none either. Beside it: taking every orange patch for a fruit.*
+
+| | orange patches | 5 trees | 20 trees | 70 trees |
+|---|---|---|---|---|
+| rendered pictures of new trees, 2563 fruits: average precision (boxes that overlap by half) | 0.31 | 0.86 | 0.88 | 0.89 |
+| photos, 274 oranges: average precision | 0.20 | 0.38 | 0.42 | 0.49 |
+| cut points in sight within 1 m, 901: found within 4 pixels | | 65 % | 76 % | 78 % |
+| marks that are right | | 84 % | 81 % | 84 % |
+| cut points of the fruit to be picked, 83: found | | 96 % | 100 % | 100 % |
+
+*With 70 trees a mark that is right is off by 3.4 mm across the view in the middle of
+them and by 18 mm at worst, reckoned with the true depth; the network does not tell
+depth. Pictures are 384 x 216. Each column is one training, so small differences between
+columns may be chance. In photos it finds half of the oranges and four boxes in ten are
+wrong: it splits large fruits into several and overlooks green ones, which it was never
+shown. The photos have no cut points, so those are tested on rendered pictures only. The
+photos are the oranges of the DeepFruits set and are not in this repository. No robot has
+used the network.
+[source](../examples/181_mandarin_harvest/find_fruit.py)*
 
 ![A Unitree G1 on a snowboard: it turns down a slope between trees, jumps over a kicker, turns over backwards once over a second one, lands and rides on](media/showcase-g1-snowboard.gif)
 
