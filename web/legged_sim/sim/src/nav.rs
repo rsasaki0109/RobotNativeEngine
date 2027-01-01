@@ -139,7 +139,7 @@ const MOVER_AHEAD_S: f64 = 1.0;
 const KEEP_OFF_M: f64 = 0.7;
 const LOOK_AHEAD_S: f64 = 2.0;
 /// What is so high above the floor it stands on is a wall or someone, in metres.
-const UPRIGHT_M: [f64; 2] = [0.55, 1.3];
+const UPRIGHT_M: [f64; 2] = [0.7, 1.3];
 /// Half the body's length and width; it keeps so far off anything upright, and looks so far ahead.
 const BODY_HALF_M: [f64; 2] = [0.36, 0.17];
 const BESIDE_M: f64 = 0.05;
@@ -1983,18 +1983,17 @@ impl Nav {
             })
     }
 
-    /// Whether the body would soon come against something upright, be it someone by a wall who cannot be told from it.
+    /// Whether the body, walking ahead, would soon come against something upright before it, be it someone by a wall who
+    /// cannot be told from it. Its small steps back and to the side, as at a table, are close by walls.
     pub fn comes_against(&self, command_m_s: [f64; 2]) -> bool {
         let from_body = self.pose().inverse();
-        // Of the body's outline, moved on, only the sides that go ahead count: away from what is there it may go.
         self.upright.iter().any(|point| {
             let at = from_body.transform_point(Vec3::new(point.x, point.y, 0.0));
             let at = [at.x, at.y];
             let within = |moved_s: f64| {
                 (0..2).all(|i| (at[i] - command_m_s[i] * moved_s).abs() < BODY_HALF_M[i] + BESIDE_M)
             };
-            let toward = at[0] * command_m_s[0] + at[1] * command_m_s[1] > 0.0;
-            toward && (within(0.5 * SOON_S) || within(SOON_S))
+            command_m_s[0] > 0.0 && at[0] > 0.0 && (within(0.5 * SOON_S) || within(SOON_S))
         })
     }
 
@@ -2426,6 +2425,10 @@ mod tests {
         assert!(!nav.walks_into([0.1, 0.0]) && !nav.walks_into([-0.35, 0.0]));
         // Close by a wall at its side it walks on.
         nav.upright = vec![Vec3::new(0.3, -0.25, 0.9)];
+        assert!(!nav.walks_into([0.35, 0.0]));
+        // With a wall behind it, it may take its small steps at a table.
+        nav.upright = vec![Vec3::new(-0.4, 0.2, 0.9)];
+        assert!(!nav.walks_into([0.0, 0.12]) && !nav.walks_into([-0.2, 0.0]));
         assert!(!nav.walks_into([0.35, 0.0]));
     }
 
