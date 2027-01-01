@@ -871,6 +871,17 @@ impl Sim {
             .filter_map(|(i, item)| Some((item, self.plant.thing(i)?.1)))
     }
 
+    /// Puts one of the things around somewhere else: its middle at `position_m` in the locomotion frame, turned by
+    /// `rotation`.
+    pub fn place_thing(
+        &mut self,
+        index: usize,
+        position_m: Vec3,
+        rotation: Quat,
+    ) -> Result<(), LocomotionError> {
+        self.plant.place_thing(index, position_m, rotation)
+    }
+
     /// Gives navigation a goal, and the places after it.
     fn steer_to(&mut self, goal_m: [f64; 2], later: &[[f64; 2]], speed: f64) -> bool {
         let Some(pilot) = &mut self.pilot else {

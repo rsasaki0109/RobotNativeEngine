@@ -137,14 +137,25 @@ pub struct QuadrupedTerrainSim {
     thing_warm: Vec<(ThingContactKey, [f64; 3])>,
 }
 
-/// A contact of a thing: its number, and its corner's on the terrain or the robot's point's.
-type ThingContactKey = (usize, bool, usize);
+/// A contact of a thing: its number, what it is against, and which of its points or the robot's it is.
+type ThingContactKey = (usize, Against, usize);
+
+/// What a thing touches.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Against {
+    Terrain,
+    Robot,
+    /// Another one, by its number.
+    Thing(usize),
+}
 
 /// A robot's step with the things that it touches.
 struct TouchedStep {
     robot: ContactStep,
     solver: (usize, bool),
     on_robot: Vec<ThingTouch>,
+    /// The things that were stepped with it.
+    held: Vec<usize>,
 }
 
 /// How much a robot's and a thing's surfaces give where they touch
@@ -476,9 +487,9 @@ impl QuadrupedTerrainSim {
     ///
     /// It moves by gravity and by its contacts with the terrain and with the robot's feet, body
     /// spheres and [`Self::set_grip_points`], which are solved together with the robot's own: what
-    /// the robot holds, it holds by friction, and carries. Things do not touch each other. One that
-    /// lies still away from the robot costs next to nothing. A robot that touches none steps
-    /// exactly as if there were none.
+    /// the robot holds, it holds by friction, and carries. Things touch each other where points on
+    /// the one's surface meet the other's. One that lies still away from the robot costs next to
+    /// nothing. A robot that touches none steps exactly as if there were none.
     ///
     /// # Errors
     ///
@@ -499,6 +510,23 @@ impl QuadrupedTerrainSim {
         self.things
             .get(index)
             .map(|loose| (loose.thing, loose.state()))
+    }
+
+    /// Puts thing `index` with its middle at `position_m` in the locomotion frame, turned by `rotation`, at rest.
+    ///
+    /// # Errors
+    ///
+    /// [`LocomotionError::InvalidInput`] if there is no such thing, or for a place that makes no sense.
+    pub fn place_thing(
+        &mut self,
+        index: usize,
+        position_m: Vec3,
+        rotation: Quat,
+    ) -> Result<(), LocomotionError> {
+        self.things
+            .get_mut(index)
+            .ok_or(LocomotionError::InvalidInput("number of a thing"))?
+            .place(position_m, rotation)
     }
 
     /// Number of things added.
@@ -624,6 +652,7 @@ impl QuadrupedTerrainSim {
         });
         let robot_contacts = limited.as_ref().unwrap_or(&contacts);
         let near = self.things_near(&kinematics);
+        let together = self.things_together();
         let touched = if near.is_empty() {
             let robot = contact_step_with_kinematics(
                 model,
@@ -641,11 +670,12 @@ impl QuadrupedTerrainSim {
                 solver: (robot.solver_iterations, robot.solver_converged),
                 robot,
                 on_robot: Vec::new(),
+                held: Vec::new(),
             }
         } else {
-            self.step_touching(near, robot_contacts, warm, &tau, &pd, &config)?
+            self.step_touching(near, &together, robot_contacts, warm, (&tau, &pd), &config)?
         };
-        self.step_untouched(&touched.on_robot, &config)?;
+        self.step_untouched(&touched.held, together, &config)?;
         let step = touched.robot;
         self.warm = Some(
             step.contacts
@@ -707,35 +737,68 @@ impl QuadrupedTerrainSim {
                 // Its number among the step's bodies follows once all are known.
                 if let Some(contact) = loose.against(state, index, center, sphere.radius_m, anchor)
                 {
-                    near.push(((index, true, i), contact));
+                    near.push(((index, Against::Robot, i), contact));
                 }
             }
         }
         outermost(near, kinematics)
     }
 
-    /// Steps the robot together with the things that `near` touches.
+    /// The contacts of the things with each other, where not both rest; the bodies are their numbers.
+    fn things_together(&self) -> Vec<(ThingContactKey, CoupledContact)> {
+        let mut contacts = Vec::new();
+        for (i, one) in self.things.iter().enumerate() {
+            for (k, other) in self.things.iter().enumerate() {
+                if i != k && !(one.rests() && other.rests()) {
+                    let on_other = one.on_thing([i, k], other).into_iter();
+                    contacts.extend(
+                        on_other.map(|(point, contact)| ((i, Against::Thing(k), point), contact)),
+                    );
+                }
+            }
+        }
+        contacts
+    }
+
+    /// Steps the robot together with the things that `near` touches, and those that touch them.
+    /// Its motors get the torques and the joint control of the pair.
     fn step_touching(
         &mut self,
         mut near: Vec<(ThingContactKey, CoupledContact)>,
+        together: &[(ThingContactKey, CoupledContact)],
         robot_contacts: &[ContactPoint],
         warm: Option<Vec<[f64; 3]>>,
-        tau: &[f64],
-        pd: &JointPdControl,
+        (tau, pd): (&[f64], &JointPdControl),
         config: &ContactStepConfig,
     ) -> Result<TouchedStep, LocomotionError> {
         let mut held: Vec<usize> = near.iter().map(|((index, ..), _)| *index).collect();
         held.sort_unstable();
         held.dedup();
+        while let Some(also) = together.iter().find_map(|((one, other, _), _)| {
+            let Against::Thing(other) = *other else {
+                return None;
+            };
+            match [one, &other].map(|index| held.contains(index)) {
+                [true, false] => Some(other),
+                [false, true] => Some(*one),
+                _ => None,
+            }
+        }) {
+            held.push(also);
+        }
         for (body, &index) in held.iter().enumerate() {
             let own = near.iter_mut().filter(|((thing, ..), _)| *thing == index);
             for anchor in own.filter_map(|(_, contact)| contact.b.as_mut()) {
                 anchor.body = body + 1;
             }
             for (corner, contact) in self.things[index].on_terrain(&self.terrain)? {
-                near.push(((index, false, corner), on_world(body + 1, &contact)));
+                near.push((
+                    (index, Against::Terrain, corner),
+                    on_world(body + 1, &contact),
+                ));
             }
         }
+        near.extend(among(&held, together, 1));
         let mut contacts: Vec<_> = robot_contacts.iter().map(|c| on_world(0, c)).collect();
         contacts.extend(near.iter().map(|(_, contact)| *contact));
         let mut seed = warm.unwrap_or_else(|| vec![[0.0; 3]; robot_contacts.len()]);
@@ -743,7 +806,6 @@ impl QuadrupedTerrainSim {
             let before = self.thing_warm.iter().find(|(warm, _)| warm == key);
             before.map_or([0.0; 3], |(_, impulse)| *impulse)
         }));
-        let no_force = [0.0; 6];
         let mut bodies = vec![CoupledBody {
             model: self.quadruped.model(),
             q: &self.q,
@@ -751,21 +813,8 @@ impl QuadrupedTerrainSim {
             tau,
             pd: Some(pd),
         }];
-        bodies.extend(held.iter().map(|&index| {
-            let loose = &self.things[index];
-            CoupledBody {
-                model: &loose.model,
-                q: &loose.q,
-                qd: &loose.qd,
-                tau: &no_force,
-                pd: None,
-            }
-        }));
-        let mut config = *config;
-        config.solver.regularization = SOFTNESS;
-        config.solver.velocity_tolerance_m_s = TOUCH_TOLERANCE_M_S;
-        config.solver.max_iterations = TOUCH_SWEEPS;
-        let config = &config;
+        bodies.extend(held.iter().map(|&index| self.things[index].body()));
+        let config = &soft(config);
         let step = contact_step_coupled(&bodies, &contacts, config, Some(&seed))?;
         let (on_robots, on_things) = step.contacts.split_at(robot_contacts.len());
         self.thing_warm = near
@@ -779,7 +828,7 @@ impl QuadrupedTerrainSim {
         let on_robot = near
             .iter()
             .zip(on_things)
-            .filter(|(((_, robot, _), _), _)| *robot)
+            .filter(|(((_, against, _), _), _)| *against == Against::Robot)
             .map(|(((thing, ..), contact), outcome)| ThingTouch {
                 thing: *thing,
                 link: contact.a.link,
@@ -791,24 +840,54 @@ impl QuadrupedTerrainSim {
             .next()
             .ok_or(LocomotionError::InvalidInput("coupled step"))?;
         robot.contacts = on_robots.to_vec();
-        for (index, body) in held.into_iter().zip(moved) {
+        for (&index, body) in held.iter().zip(moved) {
             self.things[index].moved(body.q, body.qd, true, config.step_time_s);
         }
         Ok(TouchedStep {
             robot,
             solver: (step.solver_iterations, step.solver_converged),
             on_robot,
+            held,
         })
     }
 
-    /// Steps the things that are not `touched` and do not rest.
+    /// Steps the things that are not `held` and do not rest: those that touch each other together.
     fn step_untouched(
         &mut self,
-        touched: &[ThingTouch],
+        held: &[usize],
+        mut together: Vec<(ThingContactKey, CoupledContact)>,
         config: &ContactStepConfig,
     ) -> Result<(), LocomotionError> {
+        together.retain(|((one, ..), _)| !held.contains(one));
+        let mut group: Vec<usize> = Vec::new();
+        for ((one, other, _), _) in &together {
+            let other = match other {
+                Against::Thing(other) => Some(*other),
+                _ => None,
+            };
+            group.extend(other.into_iter().chain([*one]));
+        }
+        group.sort_unstable();
+        group.dedup();
+        if !group.is_empty() {
+            let mut contacts = among(&group, &together, 0);
+            for (body, &index) in group.iter().enumerate() {
+                for (corner, contact) in self.things[index].on_terrain(&self.terrain)? {
+                    let key = (index, Against::Terrain, corner);
+                    contacts.push((key, on_world(body, &contact)));
+                }
+            }
+            let contacts: Vec<_> = contacts.into_iter().map(|(_, contact)| contact).collect();
+            let bodies: Vec<_> = (group.iter())
+                .map(|&index| self.things[index].body())
+                .collect();
+            let step = contact_step_coupled(&bodies, &contacts, &soft(config), None)?;
+            for (&index, body) in group.iter().zip(step.bodies) {
+                self.things[index].moved(body.q, body.qd, false, config.step_time_s);
+            }
+        }
         for (index, loose) in self.things.iter_mut().enumerate() {
-            if loose.rests() || touched.iter().any(|touch| touch.thing == index) {
+            if loose.rests() || held.contains(&index) || group.contains(&index) {
                 continue;
             }
             let contacts: Vec<_> = loose.on_terrain(&self.terrain)?;
@@ -912,7 +991,32 @@ impl QuadrupedTerrainSim {
     }
 }
 
-/// A contact of body `body` of a coupled step with the terrain.
+/// The settings for a step with things: see [`SOFTNESS`].
+fn soft(config: &ContactStepConfig) -> ContactStepConfig {
+    let mut config = *config;
+    config.solver.regularization = SOFTNESS;
+    config.solver.velocity_tolerance_m_s = TOUCH_TOLERANCE_M_S;
+    config.solver.max_iterations = TOUCH_SWEEPS;
+    config
+}
+
+/// Of the contacts between things those among `group`, whose bodies are numbered in its order from `first` on.
+fn among(
+    group: &[usize],
+    together: &[(ThingContactKey, CoupledContact)],
+    first: usize,
+) -> Vec<(ThingContactKey, CoupledContact)> {
+    let body = |index: usize| Some(first + group.iter().position(|&one| one == index)?);
+    let numbered = |(key, contact): &(ThingContactKey, CoupledContact)| {
+        let mut contact = *contact;
+        contact.a.body = body(contact.a.body)?;
+        let other = contact.b.as_mut()?;
+        other.body = body(other.body)?;
+        Some((*key, contact))
+    };
+    together.iter().filter_map(numbered).collect()
+}
+
 /// Of each link's contacts with each thing the outermost ones on its face: up to four hold as much
 /// as all of them.
 fn outermost(
@@ -976,6 +1080,7 @@ fn outermost(
         .collect()
 }
 
+/// A contact of body `body` of a coupled step with the terrain.
 fn on_world(body: usize, contact: &ContactPoint) -> CoupledContact {
     CoupledContact {
         a: ContactAnchor {
@@ -1059,11 +1164,70 @@ mod tests {
             assert!((state.rotation * Vec3::Z).z > 0.9999);
             assert_eq!(state.linear_velocity_m_s, Vec3::ZERO);
         }
+        // Put down on its side it stays so.
+        let lies = Quat::from_rotation_z(0.7) * Quat::from_rotation_x(std::f64::consts::FRAC_PI_2);
+        sim.place_thing(0, Vec3::new(1.0, -0.5, 0.041), lies)
+            .expect("place");
+        for _ in 0..200 {
+            sim.step(&command, Vec3::ZERO).expect("step");
+        }
+        let (_, state) = sim.thing(0).expect("thing");
+        assert!(
+            state.rotation.angle_between(lies) < 0.01,
+            "{}",
+            state.rotation
+        );
+        assert!(sim.place_thing(7, Vec3::ZERO, lies).is_err());
+        assert!(sim.place_thing(0, Vec3::ZERO, lies * 2.0).is_err());
         let nothing = Thing {
             mass_kg: 0.0,
             ..BLOCK
         };
         assert!(sim.add_thing(nothing, Vec3::ZERO, 0.0).is_err());
+    }
+
+    #[test]
+    fn things_touch_each_other() {
+        let (go2, mut sim) = standing();
+        let can = Thing {
+            shape: crate::ThingShape::Cylinder {
+                radius_m: 0.03,
+                half_height_m: 0.06,
+            },
+            ..BLOCK
+        };
+        // One falls onto another, and two that stand in each other part.
+        let at = |x: f64, y: f64, z: f64| Vec3::new(x, y, z);
+        for (thing, at) in [
+            (BLOCK, at(1.0, 0.5, 0.051)),
+            (BLOCK, at(1.0, 0.5, 0.17)),
+            (can, at(1.0, -0.5, 0.061)),
+            (can, at(1.055, -0.5, 0.061)),
+        ] {
+            sim.add_thing(thing, at, 0.0).expect("thing");
+        }
+        let command = JointCommand::positions(go2.stand_pose_rad().to_vec());
+        for _ in 0..1000 {
+            let step = sim.step(&command, Vec3::ZERO).expect("step");
+            assert!(step.touches.is_empty());
+        }
+        let states: Vec<_> = (0..4).map(|i| sim.thing(i).expect("thing").1).collect();
+        assert!(
+            (states[0].position_m.z - 0.05).abs() < 2.0e-3,
+            "{:?}",
+            states[0]
+        );
+        assert!(
+            (states[1].position_m.z - 0.15).abs() < 4.0e-3,
+            "{:?}",
+            states[1]
+        );
+        let apart_m = (states[3].position_m - states[2].position_m).length();
+        assert!((0.058..0.070).contains(&apart_m), "{apart_m}");
+        for state in states {
+            assert!((state.rotation * Vec3::Z).z > 0.999, "{state:?}");
+            assert_eq!(state.linear_velocity_m_s, Vec3::ZERO);
+        }
     }
 
     #[test]

@@ -1,0 +1,1 @@
+- `rne_locomotion`: loose things touch each other in `QuadrupedTerrainSim`, solved together with the robot if it touches one of them. `place_thing` puts one somewhere else, turned in any way.

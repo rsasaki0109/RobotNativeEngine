@@ -266,6 +266,11 @@ It touched nobody in any of these runs. In the two that failed it fell. People a
 5. It carries the thing upright before its chest, above what the LiDAR has to see, back to where it stood, or to any place (`fetchTo`).
 6. There it lowers the thing until the arm feels the floor under it, opens the fingers and takes the hand away.
 
+What lies against a box or another thing it takes too. Seen from above, a thing that leans on a box hangs together with it. So where it finds nothing else,
+it leaves out what is higher than 17 cm, and 3 cm around that for the box's sloping side, and looks at the rest. If the map has something high there too, it goes to the open side and faces the box, so
+that neither the body nor the arm comes against it. Then it looks for a place where the fingers have room on both sides and the hand has room too: the two ends of a jar that lies along
+the box, or the one of two things that it can get hold of. What is thinner than about 4 cm it may not see beside a box.
+
 After a fall it gets up. If it still holds the thing it goes on, and if not it looks for it there. Where people block the way it waits
 four seconds and tries again. On its last steps to a thing it stands still, for up to 20 s, while going on would take it into someone. If they
 have stood there for 4 s, and may not get past it either, it steps back from them where it has room. Someone who stands close by a wall looks like a part of it, so for 10 s after something has moved near it, it stops for walls right before it too. It says so when it finds nothing, when the thing is wider than 7 cm, when it finds no way, and when it gives up.
@@ -574,13 +579,31 @@ RNE in more runs, with seeds 1 to 80, 480 in all:
 | tidy | 80/80 | 320/320 |
 | tidy-12 | 80/80 | 320/320 |
 | people-tidy | 79/80 | 318/320 |
-| pushed-tidy | 76/80 | 315/320 |
+| pushed-tidy | 78/80 | 317/320 |
 | table-tidy | 80/80 | 320/320 |
 | people-table-tidy | 80/80 | 320/320 |
-| **All** | 475/480 | 1913/1920 |
+| **All** | 477/480 | 1915/1920 |
 
-It walked into nobody. In 3 of the 5 that failed, all after it was pushed over, it could not take a thing it had dropped: the jar lay
-against a box and looked like a part of it, or the can and the jar lay against each other. In 2 a thing fell over in the row or stood too far off.
+It walked into nobody. In 2 of the 3 that failed a thing fell over in the row or stood too far off. In the third, after it was pushed over, it brought all four,
+but the can and the jar to each other's places.
+
+Things that lie against the side of a box, 16 seeds for each way of laying them, without people or pushes:
+
+| Thing | Fetched |
+| --- | --- |
+| can, upright | 16/16 |
+| can, lying towards the box | 15/16 |
+| can, lying along the box | 3/16 |
+| carton, upright | 13/16 |
+| carton, lying along the box | 7/16 |
+| block | 11/16 |
+| jar, upright | 15/16 |
+| jar, lying towards the box | 14/16 |
+| jar, lying along the box | 15/16 |
+| **All** | 109/144 |
+
+It fell in one of these runs. Of the 35 that failed, it lost its hold on the thing or did not get one in 22, nearly all
+of them cans and cartons that lay along the box. In 12 it did not find the thing. In one it put the thing down wrongly.
 
 ## Limits
 
@@ -590,7 +613,8 @@ against a box and looked like a part of it, or the can and the jar lay against e
 - A foot feels a riser only once its centre is over it, a limit of
   `rne_locomotion`'s sphere contacts.
 - The body touches the ground at points and spheres on its collision shapes.
-- The arm does not touch the robot, walls or people, only the ground and the things. The things do not touch each other.
+- The arm does not touch the robot, walls or people, only the ground and the things. The things touch each other at points about 3 cm apart on their
+  surfaces.
 - The robot does not touch itself. While it falls, and as it folds its legs after that, they may pass through each other.
 - After a fall it looks for itself within 2 m of where it fell, or 3 m where there are no walls. Moved further, it would not find itself.
 - Navigation expects walls above everything it walks on, or ground that is not flat: on a flat field without anything on it only the odometry is left. People walk in the house only. It takes someone who has not moved since it
