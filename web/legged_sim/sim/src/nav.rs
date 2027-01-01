@@ -144,6 +144,10 @@ const UPRIGHT_M: [f64; 2] = [0.7, 1.3];
 const BODY_HALF_M: [f64; 2] = [0.36, 0.17];
 const BESIDE_M: f64 = 0.05;
 const SOON_S: f64 = 0.5;
+/// What came this near at so many m/s may still stand there for so long, close by a wall it cannot be told from.
+const MET_M: f64 = 2.0;
+const MET_M_S: f64 = 0.1;
+const MET_S: f64 = 10.0;
 /// It needs room so far behind it to step back from someone, in metres.
 const STEP_BACK_M: f64 = 0.25;
 /// Rather than so much further around something that moves, it waits for it to go, in metres.
@@ -552,6 +556,8 @@ pub struct Nav {
     shown: Vec<Vec3>,
     /// Points of the last frame as high as legs and bodies, and higher than any thing on a low table.
     upright: Vec<Vec3>,
+    /// When something last moved near it.
+    met_s: f64,
 }
 
 impl Nav {
@@ -600,6 +606,7 @@ impl Nav {
             looks_elsewhere: 0,
             shown: Vec::new(),
             upright: Vec::new(),
+            met_s: f64::NEG_INFINITY,
         }
     }
 
@@ -1361,6 +1368,15 @@ impl Nav {
                 .is_some_and(|on| (Vec3::new(on.x, on.y, 0.0) - at).length() < MOVER_ROOM_M)
         };
         let moves = self.movers.see(&upright, in_way, self.time_s, FRAME_S);
+        let here = Vec3::new(here.x_m, here.y_m, 0.0);
+        if self
+            .movers
+            .around()
+            .iter()
+            .any(|mover| (mover.at - here).length() < MET_M && mover.velocity.length() > MET_M_S)
+        {
+            self.met_s = self.time_s;
+        }
         let mut moving = Vec::new();
         let mut keep = vec![true; points.len()];
         for (((at, _), i), moves) in upright.into_iter().zip(of).zip(moves) {
@@ -1983,9 +1999,12 @@ impl Nav {
             })
     }
 
-    /// Whether the body, walking ahead, would soon come against something upright before it, be it someone by a wall who
-    /// cannot be told from it. Its small steps back and to the side, as at a table, are close by walls.
+    /// Whether the body, walking ahead, would soon come against something upright before it or its sides: someone it has
+    /// just met may stand there by a wall and not be told from it. With nobody met, it walks close by walls.
     pub fn comes_against(&self, command_m_s: [f64; 2]) -> bool {
+        if self.time_s - self.met_s > MET_S {
+            return false;
+        }
         let from_body = self.pose().inverse();
         self.upright.iter().any(|point| {
             let at = from_body.transform_point(Vec3::new(point.x, point.y, 0.0));
@@ -2419,7 +2438,10 @@ mod tests {
             &go2,
             std::array::from_fn(|joint| [0.0, 0.8, -1.6][joint % 3]),
         );
+        // Where it met nobody, that is a wall.
         nav.upright = vec![Vec3::new(0.55, -0.15, 0.9)];
+        assert!(!nav.walks_into([0.35, 0.0]));
+        nav.met_s = nav.time_s - 5.0;
         assert!(nav.movers().is_empty() && nav.walks_into([0.35, 0.0]));
         // As slow as at the end of the way it gets nearer, and away it goes at any time.
         assert!(!nav.walks_into([0.1, 0.0]) && !nav.walks_into([-0.35, 0.0]));
