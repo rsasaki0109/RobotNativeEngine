@@ -8,13 +8,12 @@ use crate::arm::{self, Arm, Pose};
 use crate::camera::PIXEL_RAD;
 use crate::nav::{self, Nav, Stand};
 use crate::sim::{wrap, DT_S};
-use rne_locomotion::go2_learning::SplitMix64;
 use rne_locomotion::BaseState;
 use rne_math::{Quat, Vec3};
 use rne_nav::Pose2d;
 use serde::Serialize;
 use std::cmp::Ordering;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 /// It looks for the thing this far around the place, in metres.
@@ -85,14 +84,6 @@ const FEEL_M: f64 = 0.005;
 const BESIDE_M: f64 = 0.01;
 const BESIDE_CELLS: i32 = 3;
 const LOWER_M: f64 = 0.03;
-/// But its side is flat: what stands out from that so far is of something else, in metres, and how much more for the
-/// square of each metre away. A side leans no more than this, and has so many points or more over such a width
-/// and height.
-const OUT_M: [f64; 2] = [0.012, 0.004];
-const SIDE_LEAN: f64 = 0.35;
-const SIDE_POINTS: usize = 40;
-const SIDE_M: [f64; 2] = [0.12, 0.03];
-const MOST_SIDES: usize = 4;
 /// It faces what the map has so near to a thing on the floor, in metres, so as not to walk into it.
 const NEXT_TO_M: f64 = 0.20;
 const AGAINST_M: f64 = 0.10;
@@ -1619,28 +1610,10 @@ fn find(
     if beside {
         let cell = |at: &Vec3| [at.x, at.y].map(|along| (along / BESIDE_M).floor() as i32);
         let cells: BTreeSet<[i32; 2]> = tall.iter().map(cell).collect();
-        let is_by = |cells: &BTreeSet<[i32; 2]>, at: &Vec3| {
+        (out, left) = left.into_iter().partition(|at| {
             let [x, y] = cell(at);
             let around = |at: i32| at - BESIDE_CELLS..=at + BESIDE_CELLS;
             around(x).any(|x| around(y).any(|y| cells.contains(&[x, y])))
-        };
-        let sides: Vec<(Side, BTreeSet<[i32; 2]>)> = (sides_of(&tall, eye).into_iter())
-            .map(|(side, of_it)| (side, of_it.iter().map(cell).collect()))
-            .collect();
-        (out, left) = left.into_iter().partition(|at| {
-            if !is_by(&cells, at) {
-                return false;
-            }
-            let least_m = OUT_M[0] + OUT_M[1] * away(*at).powi(2);
-            let mut stands_out = false;
-            for (side, _) in sides.iter().filter(|(_, cells)| is_by(cells, at)) {
-                let out_m = side.out_m(*at);
-                if out_m.abs() < least_m {
-                    return true;
-                }
-                stands_out |= out_m > 0.0;
-            }
-            !stands_out || height(*at) > MOST_M
         });
     }
     let mut best: Option<Found> = None;
@@ -1705,115 +1678,6 @@ fn find(
     })
 }
 
-/// A flat side of something high.
-#[derive(Clone, Copy, Debug)]
-struct Side {
-    /// Towards where it is seen from.
-    normal: Vec3,
-    at: Vec3,
-}
-
-impl Side {
-    /// How far something stands out from it.
-    fn out_m(&self, at: Vec3) -> f64 {
-        (at - self.at).dot(self.normal)
-    }
-
-    /// Through three points, if it is steep.
-    fn through([a, b, c]: [Vec3; 3], eye: Vec3) -> Option<Self> {
-        let normal = (b - a).cross(c - a);
-        if normal.length() < 1.0e-4 {
-            return None;
-        }
-        let normal = normal.normalize();
-        let normal = normal * (eye - a).dot(normal).signum();
-        (normal.z.abs() < SIDE_LEAN).then_some(Self { normal, at: a })
-    }
-
-    /// The one that fits `points` best, which are near this one.
-    fn fitted(&self, points: &[Vec3]) -> Option<Self> {
-        let middle = points.iter().copied().sum::<Vec3>() / points.len() as f64;
-        let along = Vec3::Z.cross(self.normal).normalize();
-        let up = self.normal.cross(along);
-        // Out over along and up.
-        let (mut aa, mut au, mut uu, mut ao, mut uo) = (1.0e-6, 0.0, 1.0e-6, 0.0, 0.0);
-        for at in points {
-            let off = *at - middle;
-            let (a, u, o) = (off.dot(along), off.dot(up), off.dot(self.normal));
-            aa += a * a;
-            au += a * u;
-            uu += u * u;
-            ao += a * o;
-            uo += u * o;
-        }
-        let of = aa * uu - au * au;
-        let (by_a, by_u) = ((ao * uu - uo * au) / of, (uo * aa - ao * au) / of);
-        let normal = (self.normal - along * by_a - up * by_u).normalize();
-        (normal.z.abs() < SIDE_LEAN).then_some(Self { normal, at: middle })
-    }
-}
-
-/// The flat sides among the points of what is high, seen from near `eye`, each with its points: first that with most.
-fn sides_of(tall: &[Vec3], eye: Vec3) -> Vec<(Side, Vec<Vec3>)> {
-    const TRIES: u64 = 80;
-    const SAMPLE: usize = 300;
-    const UP_M: f64 = 0.02;
-    let is_on = |side: &Side, at: &Vec3| {
-        side.out_m(*at).abs() < 0.5 * (OUT_M[0] + OUT_M[1] * (*at - eye).length_squared())
-    };
-    let mut picks = SplitMix64(1);
-    // Not its top, of which there may be far more to see: close by a side goes on higher up.
-    let cell = |at: &Vec3| [at.x, at.y].map(|along| (along / UP_M).floor() as i32);
-    let mut highest = BTreeMap::new();
-    for at in tall {
-        let high = highest.entry(cell(at)).or_insert(at.z);
-        *high = at.z.max(*high);
-    }
-    let goes_on = |at: &Vec3| {
-        let [x, y] = cell(at);
-        let higher = |x, y| (highest.get(&[x, y])).is_some_and(|high| *high > at.z + UP_M);
-        (x - 1..=x + 1).any(|x| (y - 1..=y + 1).any(|y| higher(x, y)))
-    };
-    let mut left: Vec<Vec3> = tall.iter().copied().filter(goes_on).collect();
-    let mut sides = Vec::new();
-    while sides.len() < MOST_SIDES && left.len() >= SIDE_POINTS {
-        let some: Vec<Vec3> = (left.iter().copied())
-            .step_by(left.len().div_ceil(SAMPLE))
-            .collect();
-        let count = |side: &Side| some.iter().filter(|at| is_on(side, at)).count();
-        let best = (0..TRIES)
-            .filter_map(|_| {
-                let pick = [(); 3].map(|()| left[(picks.uniform() * left.len() as f64) as usize]);
-                let side = Side::through(pick, eye)?;
-                Some((count(&side), side))
-            })
-            .max_by_key(|(count, _)| *count);
-        let Some((_, side)) = best else {
-            break;
-        };
-        let near: Vec<Vec3> = (left.iter().copied())
-            .filter(|at| is_on(&side, at))
-            .collect();
-        let side = side.fitted(&near).unwrap_or(side);
-        let (of_it, others): (Vec<Vec3>, Vec<Vec3>) =
-            left.into_iter().partition(|at| is_on(&side, at));
-        left = others;
-        if of_it.len() < SIDE_POINTS {
-            break;
-        }
-        let along = Vec3::Z.cross(side.normal).normalize();
-        let range_m = |over: Vec3| {
-            let along = || of_it.iter().map(|at| at.dot(over));
-            along().fold(f64::NEG_INFINITY, f64::max) - along().fold(f64::INFINITY, f64::min)
-        };
-        // Through the edge of a top go planes that lean in every way.
-        if range_m(along) > SIDE_M[0] && range_m(Vec3::Z) > SIDE_M[1] {
-            sides.push((side, of_it));
-        }
-    }
-    sides
-}
-
 /// How near another thing has to be to where something is seen to be that; what stands in the row lies against nothing.
 fn other_m(beside: bool) -> f64 {
     if beside {
@@ -1839,7 +1703,7 @@ fn way_to(tall: &[Vec3], middle: Vec3) -> Option<Vec3> {
 fn floor_of(points: &[Vec3], around: Vec3) -> Option<[f64; 3]> {
     const BAND_M: f64 = 0.02;
     // The height that most points have.
-    let mut bands = BTreeMap::new();
+    let mut bands = std::collections::BTreeMap::new();
     for at in points {
         *bands.entry((at.z / BAND_M).round() as i64).or_insert(0) += 1;
     }
@@ -2137,32 +2001,6 @@ mod tests {
         // The box alone is nothing to take.
         let alone = seen(|x, _| side(x));
         assert!(find(&alone, false).is_none() && find(&alone, true).is_none());
-    }
-
-    #[test]
-    fn a_narrow_thing_stands_out_from_the_side_of_a_box() {
-        // Nearly all of it is as near to the box's top as the side itself.
-        let side = |x: f64| ((x - 0.03) * 6.0).clamp(0.0, 0.25);
-        let stands = |x: f64, y: f64| -> f64 {
-            let on = (0.0..0.03).contains(&x) && y.abs() < 0.03;
-            if on {
-                0.05
-            } else {
-                0.0
-            }
-        };
-        let points = seen(|x, y| stands(x, y).max(side(x)));
-        let eye = Vec3::new(-0.2, 0.0, 0.5);
-        let found = find(&points, Vec3::ZERO, 0.2, eye, &[], None, true).unwrap();
-        let top = top_of(&found);
-        assert!((top.width_m - 0.03).abs() < 0.006, "{}", top.width_m);
-        assert!((top.middle.x - 0.015).abs() < 0.004, "{}", top.middle);
-        // The side goes on below as it is above.
-        let tall: Vec<Vec3> = (points.into_iter()).filter(|at| at.z > MOST_M).collect();
-        let sides = sides_of(&tall, eye);
-        let out_m = sides[0].0.out_m(Vec3::new(0.04, 0.1, side(0.04)));
-        assert!(out_m.abs() < 0.002, "{out_m}");
-        assert!(sides[0].0.normal.x < -0.95, "{:?}", sides[0].0);
     }
 
     #[test]

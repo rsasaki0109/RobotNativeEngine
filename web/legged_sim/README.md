@@ -270,7 +270,8 @@ What lies against a box or another thing it takes too. Seen from above, a thing 
 it leaves out what is higher than 17 cm, and 3 cm around that for the box's sloping side, and looks at the rest. If the map has something high there too, it goes to the open side and faces the box, so
 that neither the body nor the arm comes against it. Then it looks for a place where the fingers have room on both sides and the hand has room too: the two ends of a jar that lies along
 the box, or the one of two things that it can get hold of. A can that lies along the box is too long for that. Then it puts its closed fingers on top, near the box, draws the thing 10 cm
-towards itself, and looks at it again. What is thinner than about 4 cm it may not see beside a box.
+towards itself, and looks at it again. What is much thinner than the carton, which is 4 cm, it may not see beside a box. Told a place so near to a box that it could be
+on top, it looks there first, as on [a table](#from-tables), and then down beside it. What it sees there meanwhile it goes to if there is nothing on top.
 
 After a fall it gets up. If it still holds the thing it goes on, and if not it looks for it there. Where people block the way it waits
 four seconds and tries again. On its last steps to a thing it stands still, for up to 20 s, while going on would take it into someone. If they
@@ -588,22 +589,22 @@ RNE in more runs, with seeds 1 to 80, 480 in all:
 It walked into nobody. In 2 of the 3 that failed a thing fell over in the row or stood too far off. In the third, after it was pushed over, it brought all four,
 but the can and the jar to each other's places.
 
-Things that lie against the side of a box, 16 seeds for each way of laying them, without people or pushes:
+Things that lie against the side of a box, 32 seeds for each way of laying them, without people or pushes:
 
 | Thing | Fetched |
 | --- | --- |
-| can, upright | 16/16 |
-| can, lying towards the box | 15/16 |
-| can, lying along the box | 16/16 |
-| carton, upright | 13/16 |
-| carton, lying along the box | 13/16 |
-| block | 11/16 |
-| jar, upright | 15/16 |
-| jar, lying towards the box | 14/16 |
-| jar, lying along the box | 15/16 |
-| **All** | 128/144 |
+| can, upright | 32/32 |
+| can, lying towards the box | 30/32 |
+| can, lying along the box | 32/32 |
+| carton, upright | 30/32 |
+| carton, lying along the box | 32/32 |
+| block | 31/32 |
+| jar, upright | 32/32 |
+| jar, lying towards the box | 31/32 |
+| jar, lying along the box | 31/32 |
+| **All** | 281/288 |
 
-It fell in one of these runs, but brought the thing. In 13 of the 16 that failed it did not find the thing.
+It did not fall. In 3 of the 7 that failed it did not find the thing, and in 4 it could not get hold of it.
 
 ## Limits
 

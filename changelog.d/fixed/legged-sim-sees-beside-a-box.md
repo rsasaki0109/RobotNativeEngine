@@ -1,0 +1,1 @@
+- `web/legged_sim`: told to fetch something that lies against a box, the quadruped no longer ignores it as a part of the box after looking for it on top. It notes what it sees on the floor there while it looks on top, looks down right beside the box too, and goes straight to it instead of turning round first: 281 of 288 fetched, before 260.
