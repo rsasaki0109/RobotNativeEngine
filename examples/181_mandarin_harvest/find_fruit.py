@@ -111,10 +111,11 @@ def labels(frame: dict) -> dict[str, np.ndarray]:
         boxes.append([left, top, right, low, big and fruit["shows"] >= LEAST_SHOWN])
         cut = fruit["cut"]
         if cut and cut["depth_m"] < CUT_WITHIN_M:
-            cuts.append([*cut["px"], cut["seen"], fruit["number"] == frame["target"]])
+            mm_a_px = 1000 * cut["depth_m"] / frame["camera"]["fx_px"]
+            cuts.append([*cut["px"], cut["seen"], fruit["number"] == frame["target"], mm_a_px])
     return {
         "boxes": np.array(boxes, dtype=np.float32).reshape(-1, 5),
-        "cuts": np.array(cuts, dtype=np.float32).reshape(-1, 4),
+        "cuts": np.array(cuts, dtype=np.float32).reshape(-1, 5),
     }
 
 
@@ -172,7 +173,7 @@ def wanted(marks: dict) -> tuple[np.ndarray, np.ndarray]:
         maps[0] = np.maximum(maps[0], bell)
         maps[1:5, j, i] = [math.log(right - left), math.log(low - top), x - i, y - j]
         counts[:2, j, i] = 1
-    for x, y, seen, _ in marks["cuts"]:
+    for x, y, seen, *_ in marks["cuts"]:
         x, y = x / STEP, y / STEP
         if not (0 <= x < w and 0 <= y < h):
             continue
@@ -329,23 +330,40 @@ def covered(box: np.ndarray, other: np.ndarray) -> bool:
     return w > 0 and h > 0 and w * h > 0.4 * (box[2] - box[0]) * (box[3] - box[1])
 
 
-def cuts_off(net: Finder, takes: Takes) -> dict[str, float]:
-    """How far the cut that it finds nearest above the target is off."""
-    off = []
+def cuts_off(net: Finder, takes: Takes, sure: float = 0.35) -> dict[str, float]:
+    """How many of the cuts in sight it finds, how many of its marks are right,
+    and how far those are off across the view. Each mark fits one cut at most;
+    a mark by a cut that is hidden is neither right nor wrong."""
+    total, right, wrong, targets, of_targets, off_px, off_mm = 0, 0, 0, 0, 0, [], []
     for picture, marks in zip(takes.pictures, takes.labels):
-        for x, y, seen, target in marks["cuts"]:
-            if not (seen and target):
+        true = [cut for cut in marks["cuts"] if 0 <= cut[0] < WIDE and 0 <= cut[1] < HIGH]
+        seen = [cut for cut in true if cut[2]]
+        total += len(seen)
+        targets += sum(bool(cut[3]) for cut in seen)
+        left = list(range(len(seen)))
+        for u, v, mark in find(net, picture)[1]:
+            if mark <= sure:
                 continue
-            _, cuts = find(net, picture)
-            far = [math.hypot(x - u, y - v) for u, v, sure in cuts if sure > 0.3]
-            off.append(min(far, default=1e9))
-    off = np.array(off)
-    near = off[off < 8]
+            far, k = min(
+                ((math.hypot(seen[k][0] - u, seen[k][1] - v), k) for k in left), default=(1e9, -1)
+            )
+            if far < 4:
+                left.remove(k)
+                right += 1
+                of_targets += bool(seen[k][3])
+                off_px.append(far)
+                off_mm.append(far * seen[k][4])
+            elif not any(math.hypot(x - u, y - v) < 8 for x, y, clear, *_ in true if not clear):
+                wrong += 1
     return {
-        "targets": len(off),
-        "within_4_px": float((off < 4).mean()),
-        "within_8_px": float((off < 8).mean()),
-        "median_px_of_those": float(np.median(near)) if len(near) else math.nan,
+        "cuts": total,
+        "found": right / max(total, 1),
+        "right": right / max(right + wrong, 1),
+        "targets": targets,
+        "targets_found": of_targets / max(targets, 1),
+        "median_px": float(np.median(off_px)) if off_px else math.nan,
+        "median_mm": float(np.median(off_mm)) if off_mm else math.nan,
+        "most_mm": float(np.max(off_mm)) if off_mm else math.nan,
     }
 
 

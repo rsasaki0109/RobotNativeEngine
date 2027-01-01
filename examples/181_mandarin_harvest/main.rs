@@ -195,6 +195,7 @@ fn smoke() {
             labels.cut,
         );
         assert_eq!(labels.cut.is_some(), k < cut);
+        assert_eq!(labels.cut, label.cut);
         label.pixels
     });
     assert!(sizes[1] > 10 * sizes[0], "{sizes:?}");
@@ -260,6 +261,21 @@ mod tests {
             struck.iter().filter(|n| **n == 0).count() > 12,
             "{struck:?}"
         );
+    }
+
+    #[test]
+    fn stills_are_the_same_for_the_same_seed_and_mostly_before_the_cut() {
+        let still = || {
+            let mut episode = Episode::act(shown()[1], 1, 4.0);
+            episode.scatter(40);
+            episode.frames
+        };
+        let (frames, again) = (still(), still());
+        assert_eq!(frames.len(), 40);
+        for (a, b) in frames.iter().zip(&again) {
+            assert_eq!(a.moment.stand.at, b.moment.stand.at);
+        }
+        assert!(frames.iter().filter(|frame| !frame.moment.cut).count() > 20);
     }
 
     #[test]
