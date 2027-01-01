@@ -1,0 +1,1 @@
+- `web/legged_sim`: in the house, the quadruped no longer takes a narrow way that it came through for closed when the map blurs a wall by a cell. After 1 s without a way it goes 22 cm instead of 27 cm from walls, at most at 0.25 m/s.
