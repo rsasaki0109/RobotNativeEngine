@@ -15,7 +15,8 @@
 //! shows, and where the stalk is to be cut. The world is y-up and in meters; the
 //! camera looks along its -z with y up, while points given from the camera are
 //! right, down and ahead. `--picks`, `--hz`, `--samples` and
-//! `--width` change how much there is of it. `--film` writes frames of two
+//! `--width` change how much there is of it, and `--stills 12` keeps that many
+//! single frames by chance, with the camera off its path, in place of the take. `--film` writes frames of two
 //! takes, with their labels beside them, to `target/mandarin-harvest`.
 
 mod episode;
@@ -92,9 +93,12 @@ fn dataset(folder: &Path, args: &[String]) {
     let size = [wide, wide * 9 / 16];
     let (first, count) = (option(args, "--seed", 1), option(args, "--episodes", 1));
     let (picks, hz) = (option(args, "--picks", 1), option(args, "--hz", 10.0));
-    let samples = option(args, "--samples", 16);
+    let (samples, stills) = (option(args, "--samples", 16), option(args, "--stills", 0));
     for seed in first..first + count {
-        let episode = Episode::act(Setting::of(seed), picks, hz);
+        let mut episode = Episode::act(Setting::of(seed), picks, hz);
+        if stills > 0 {
+            episode.scatter(stills);
+        }
         let folder = folder.join(format!("episode-{seed:05}"));
         std::fs::create_dir_all(&folder).expect("create a folder");
         let frames = all(episode.frames.len(), |k| {
