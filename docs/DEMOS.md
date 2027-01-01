@@ -447,21 +447,23 @@ footprints are where the robot takes its feet to be.*
 | Ground | Told how it moves | Trusts its feet | Doubts its feet |
 |---|---|---|---|
 | level and firm | 16 of 16 | 16 of 16 | 16 of 16 |
-| friction 0.3 | 16 of 16 | 0 of 16 | 14 of 16 |
-| friction 0.1 | 16 of 16 | 0 of 16 | 13 of 16 |
-| slabs that rock by 2 cm | 16 of 16 | 8 of 16 | 11 of 16 |
-| the same, then friction 0.1 | 16 of 16 | 0 of 16 | 5 of 16 |
-| bumps of 2 cm, ramps of 10 % | 16 of 16 | 9 of 16 | 12 of 16 |
-| bumps of 3 cm, ramps of 15 % | 9 of 16 | 4 of 16 | 10 of 16 |
+| friction 0.3 | 16 of 16 | 1 of 16 | 14 of 16 |
+| friction 0.1 | 16 of 16 | 0 of 16 | 10 of 16 |
+| slabs that rock by 2 cm | 14 of 16 | 8 of 16 | 11 of 16 |
+| the same, then friction 0.1 | 14 of 16 | 0 of 16 | 11 of 16 |
+| bumps of 2 cm, ramps of 10 % | 15 of 16 | 9 of 16 | 11 of 16 |
+| bumps of 3 cm, ramps of 15 % | 9 of 16 | 4 of 16 | 2 of 16 |
 
 *Who gets past 10.6 m, on sixteen grounds each from seeds that nothing was tuned on
 (`--sweep`). All three walk like the robot above that learns its footing. The film
 shows a ground picked from six for the difference to be seen; it is not one of the
-table. As above, the grounds were counted twice, with a change chosen on others in
-between. That change took slips of less than 10 ms for a foot that settles: it helps
-the robot that doubts on bumps, and costs it where ice follows the slabs that rock (11
-of 16 before). The robots that doubted their feet and got over were wrong about their
-tilt by up to 1.6 degrees, and by up to 1 m about where they were in the end: without eyes
+table. A foot that slides for less than 10 ms is taken for one that settles, unless it
+moves faster than 0.3 m/s: on ice a foot shakes to and fro. Without that last rule the
+robot that doubts gets over 6 of the same 16 grounds where ice follows the slabs that
+rock; on the others it makes a difference of two at most. Sixteen grounds are few: on
+sixteen others, without that rule, it got over 10 with bumps of 3 cm, here over 3. The
+robots that doubted their feet and got over were wrong about their tilt by up to 2.1
+degrees, and by up to 1.1 m about where they were in the end: without eyes
 nothing puts that right. The inertial sensor and the joints have noise, biases and
 offsets; the switches always tell the truth, no sensor is late, and the robot knows
 its own masses and begins at rest where it is told.
