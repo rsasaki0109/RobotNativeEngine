@@ -28,8 +28,36 @@ let boxes = output.item_boxes(&person_items); // exact 2D boxes of visible parts
 | Item ids | Index into `RenderScene::items` at each pixel centre, `BACKGROUND_ITEM` where nothing is hit |
 
 It does not render metallic or specular response, normal maps, environment
-maps, transparency or soft shadows. Each texture is decoded once per render,
+maps, transparency or soft shadows; the path tracer below has some of these. Each texture is decoded once per render,
 however many items share it.
+
+## Path tracing: slower, and much more like a photo
+
+`PathTracer` renders the same scenes by following light paths as they bounce.
+
+```rust
+use rne_render_cpu::{PathTracer, PathTracerConfig, PreparedScene};
+
+let mut prepared = PreparedScene::for_paths(&scene);
+prepared.shine_through(|item| if leaves.contains(&item) { 0.4 } else { 0.0 });
+let output = PathTracer::new(PathTracerConfig::default()).render(&camera, &camera_pose, &prepared);
+```
+
+| Feature | How |
+| --- | --- |
+| Light | A sun of any size (soft shadows), a sky from horizon to zenith, emissive surfaces that a path happens to hit, and what surfaces throw at each other |
+| Surfaces | `roughness` and `metallic` of `PbrMaterial` (GGX), normal maps, and light that shines through thin things such as leaves |
+| Camera | Pinhole, or a lens with a radius that is sharp at one distance; exposure and a film curve |
+| Noise | Removed by a filter that keeps the edges of things; `denoise_passes: 0` leaves it in |
+| Depth and item ids | As above, without the blur of the lens |
+
+There is no glass, water, mist, motion blur or light from small lamps, and
+roughness and metallic textures are not read. `PreparedScene::for_paths` builds
+a tree that takes longer to make and then makes each ray faster, and
+`PreparedScene::upon` adds what moves to what stands still, so that the latter is
+prepared once for a whole film. [Example
+181](../examples/181_mandarin_harvest/main.rs) takes about 50 s on one core of a cloud machine, while the other three
+do the same, for 640 × 360 pixels with 8 paths each, in a scene of half a million triangles and more.
 
 ## Determinism and threads
 

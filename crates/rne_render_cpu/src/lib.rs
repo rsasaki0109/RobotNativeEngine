@@ -25,6 +25,7 @@
 //! ```
 
 mod bvh;
+mod path;
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -38,6 +39,7 @@ use rne_render::{
 };
 
 use bvh::{Aabb, Bvh, Key, Tree, Triangle};
+pub use path::{PathTracer, PathTracerConfig};
 
 /// Item id of a pixel that sees no scene item.
 pub const BACKGROUND_ITEM: u32 = u32::MAX;
@@ -351,7 +353,7 @@ impl Frame {
     }
 
     fn shade(&self, scene: &PreparedScene, hit: &Hit, dir: Vec3) -> Vec3 {
-        let item = &scene.items[hit.item as usize];
+        let item = scene.item(hit.item);
         let mut albedo = item.tint;
         if let (Some(texture), Some(uv)) = (&item.texture, hit.uv) {
             albedo *= texture.sample(uv);
@@ -386,6 +388,8 @@ struct Hit {
     item: u32,
     normal: Vec3,
     uv: Option<[f32; 2]>,
+    /// Which triangle of the scene, if it is one.
+    triangle: Option<usize>,
 }
 
 /// An analytic primitive in unit local space (box `[-0.5, 0.5]^3`, sphere of
@@ -510,11 +514,20 @@ struct Texture {
 
 impl Texture {
     fn new(image: &ImageFrame) -> Option<Self> {
+        Self::decode(image, srgb_to_linear)
+    }
+
+    /// Takes the numbers as they are, for maps that are not colors.
+    fn linear(image: &ImageFrame) -> Option<Self> {
+        Self::decode(image, |value| value)
+    }
+
+    fn decode(image: &ImageFrame, curve: impl Fn(f32) -> f32) -> Option<Self> {
         let (width, height) = (image.width as usize, image.height as usize);
         if width == 0 || height == 0 || image.rgba8.len() < width * height * 4 {
             return None;
         }
-        let lut: Vec<f32> = (0..256).map(|v| srgb_to_linear(v as f32 / 255.0)).collect();
+        let lut: Vec<f32> = (0..256).map(|v| curve(v as f32 / 255.0)).collect();
         let texels = image
             .rgba8
             .chunks_exact(4)
@@ -551,11 +564,19 @@ struct ItemShading {
     emissive: Vec3,
     texture: Option<Arc<Texture>>,
     hidden: bool,
+    roughness: f32,
+    metallic: f32,
+    /// Share of the light that falls on it and leaves on the other side.
+    translucency: f32,
+    bumps: Option<Arc<Texture>>,
+    bump_strength: f32,
 }
 
 /// A scene in ray-tracing form, for [`CpuRayTracer::render_prepared`].
 #[derive(Debug)]
 pub struct PreparedScene {
+    /// What this scene is added to. Its items come first.
+    base: Option<Arc<PreparedScene>>,
     bvh: Bvh,
     /// Over the primitives, which `order` lists as the tree has them.
     tree: Tree,
@@ -575,19 +596,69 @@ fn to_quat(q: rne_math::DQuat) -> glam::Quat {
 impl PreparedScene {
     /// Prepares a scene.
     pub fn new(scene: &RenderScene) -> Self {
+        Self::sorted(scene, false)
+    }
+
+    /// Prepares a scene for many rays, as [`PathTracer`] sends: it takes longer
+    /// than [`Self::new`], and then each ray is faster. Where surfaces touch,
+    /// the other one of them may be seen.
+    pub fn for_paths(scene: &RenderScene) -> Self {
+        Self::sorted(scene, true)
+    }
+
+    /// Adds a scene, prepared as by [`Self::for_paths`], to one that stays as it
+    /// is from picture to picture and is prepared only once. In item ids, and
+    /// where items go by their index, those of the base come first. What is
+    /// hidden in the base, and what light shines through there, stays so.
+    pub fn upon(base: Arc<Self>, scene: &RenderScene) -> Self {
+        let mut added = Self::sorted(scene, true);
+        added.base = Some(base);
+        added
+    }
+
+    /// How many items the base has.
+    fn first(&self) -> usize {
+        self.base
+            .as_ref()
+            .map_or(0, |base| base.first() + base.items.len())
+    }
+
+    fn item(&self, item: u32) -> &ItemShading {
+        match (&self.base, (item as usize).checked_sub(self.first())) {
+            (Some(base), None) => base.item(item),
+            (_, own) => &self.items[own.unwrap_or_default()],
+        }
+    }
+
+    /// The triangle of a hit, if it is one.
+    fn triangle(&self, hit: &Hit) -> Option<&Triangle> {
+        match &self.base {
+            Some(base) if (hit.item as usize) < self.first() => base.triangle(hit),
+            _ => hit.triangle.map(|index| &self.bvh.triangles[index]),
+        }
+    }
+
+    fn sorted(scene: &RenderScene, fast: bool) -> Self {
         let mut triangles = Vec::new();
         let mut primitives = Vec::new();
         let mut items = Vec::with_capacity(scene.items.len());
         // Many items share one texture (every copy of a person): decode each once.
         let mut textures: HashMap<*const ImageFrame, Option<Arc<Texture>>> = HashMap::new();
+        let mut normals: HashMap<*const ImageFrame, Option<Arc<Texture>>> = HashMap::new();
         for (index, item) in scene.items.iter().enumerate() {
+            let bumps = item.material.normal_texture.as_ref().and_then(|image| {
+                normals
+                    .entry(Arc::as_ptr(image))
+                    .or_insert_with(|| Texture::linear(image).map(Arc::new))
+                    .clone()
+            });
             let texture = item.base_color_texture.as_ref().and_then(|image| {
                 textures
                     .entry(Arc::as_ptr(image))
                     .or_insert_with(|| Texture::new(image).map(Arc::new))
                     .clone()
             });
-            items.push(shading(item, texture));
+            items.push(shading(item, texture, bumps));
             let index = index as u32;
             let translation = to_f32(item.transform.translation);
             let rotation = to_quat(item.transform.rotation);
@@ -665,7 +736,8 @@ impl PreparedScene {
             .collect();
         let tree = Tree::build(&mut keys);
         Self {
-            bvh: Bvh::build(&triangles),
+            base: None,
+            bvh: Bvh::build(&triangles, fast),
             tree,
             order: keys.iter().map(|key| key.index).collect(),
             primitives,
@@ -676,8 +748,19 @@ impl PreparedScene {
     /// Leaves out the items, by their index in the scene, that `hidden` holds
     /// for, and shows all others. They cast no shadows either.
     pub fn hide(&mut self, hidden: impl Fn(usize) -> bool) {
+        let first = self.first();
         for (index, item) in self.items.iter_mut().enumerate() {
-            item.hidden = hidden(index);
+            item.hidden = hidden(first + index);
+        }
+    }
+
+    /// Sets how much of the light that falls on an item, by its index in the
+    /// scene, shines through: leaves have about a half. Only [`PathTracer`]
+    /// shows it.
+    pub fn shine_through(&mut self, share: impl Fn(usize) -> f32) {
+        let first = self.first();
+        for (index, item) in self.items.iter_mut().enumerate() {
+            item.translucency = share(first + index).clamp(0.0, 1.0);
         }
     }
 
@@ -694,8 +777,12 @@ impl PreparedScene {
         t_max: f32,
         near: &mut Vec<u32>,
     ) -> Option<Hit> {
-        let mut best: Option<Hit> = None;
-        let mut limit = t_max;
+        let mut best = self
+            .base
+            .as_ref()
+            .and_then(|base| base.closest(origin, dir, t_min, t_max, near));
+        let mut limit = best.as_ref().map_or(t_max, |hit| hit.t);
+        let first = self.first() as u32;
         if let Some((t, index, u, v)) = self
             .bvh
             .closest(origin, dir, t_min, limit, |item| self.shows(item))
@@ -711,9 +798,10 @@ impl PreparedScene {
             limit = t;
             best = Some(Hit {
                 t,
-                item: tri.item,
+                item: first + tri.item,
                 normal,
                 uv: Some(uv),
+                triangle: Some(index),
             });
         }
         // Faces that touch are told apart by the order in the scene, so the
@@ -739,9 +827,10 @@ impl PreparedScene {
                 limit = t;
                 best = Some(Hit {
                     t,
-                    item: primitive.item,
+                    item: first + primitive.item,
                     normal,
                     uv: None,
+                    triangle: None,
                 });
             }
         }
@@ -755,10 +844,18 @@ impl PreparedScene {
         }) || self
             .bvh
             .occluded(origin, dir, t_min, t_max, |item| self.shows(item))
+            || self
+                .base
+                .as_ref()
+                .is_some_and(|base| base.occluded(origin, dir, t_min, t_max))
     }
 }
 
-fn shading(item: &RenderSceneItem, texture: Option<Arc<Texture>>) -> ItemShading {
+fn shading(
+    item: &RenderSceneItem,
+    texture: Option<Arc<Texture>>,
+    bumps: Option<Arc<Texture>>,
+) -> ItemShading {
     let c = item.color_rgba;
     let b = item.material.base_color_rgba;
     let e = item.material.emissive_rgb;
@@ -767,6 +864,11 @@ fn shading(item: &RenderSceneItem, texture: Option<Arc<Texture>>) -> ItemShading
         emissive: Vec3::from(e),
         texture,
         hidden: false,
+        roughness: item.material.roughness,
+        metallic: item.material.metallic,
+        translucency: 0.0,
+        bumps,
+        bump_strength: item.material.normal_strength,
     }
 }
 

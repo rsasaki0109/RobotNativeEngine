@@ -472,6 +472,57 @@ offsets; the switches always tell the truth, no sensor is late, and the robot kn
 its own masses and begins at rest where it is told.
 [source](../examples/180_g1_own_senses/main.rs)*
 
+![Seen from a camera on a harvesting hand with two fingers and a pair of blades: it comes up to a mandarin between leaves, grips it, cuts its stalk, draws it back, turns to a yellow crate full of mandarins and lets it go there; beside it the depth, and every fruit in a color of its own](media/showcase-mandarin-harvest.gif)
+
+*Pictures to train a harvesting robot with, for a harvest that lasts a few weeks a
+year. Nothing in them is a photo: the seed of a take grows the trees and throws the
+dice for the sun, the clouds, the ground, the wind and how full the crate is, and the
+CPU follows the light as it bounces and shines through the leaves. What is true in a
+picture comes with it, on the right: depth and a number for each fruit, and in files
+also classes, boxes, how much of each fruit shows, where the stalk is to be cut, and
+the poses and openings of the hand at every instant.*
+
+![Twelve such pictures from four seeds, in sun, under clouds and in the evening, over dry grass, earth and a white sheet](media/mandarin-harvest-takes.jpg)
+
+| What a take holds | |
+|---|---|
+| picks whose hand went through no twig and no other fruit on its way in | 24 of 24, in 12 trees |
+| time for a picture of 640 x 360 with 8 paths a pixel | 8 s, on a cloud machine with four cores |
+| time for the 110 pictures of a take of 11 s at 10 Hz | about 15 minutes |
+
+*The hand moves along a planned path: there is no arm behind it, so nothing says that
+a robot could reach there. Fruits are picked that are easy to come at from the front.
+Once gripped, the fruit is fixed to the hand, without friction or force, and the twig
+does not spring back when its stalk is cut. Leaves make way for the hand by a rule, not
+by a force. In the crate the fruit falls and rolls by the physics engine, and the blue
+crate shows the same pile turned around.
+[source](../examples/181_mandarin_harvest/main.rs)*
+
+![The same kind of take from a tree that the network has not seen: blue boxes around the mandarins on the tree and in the crate, red crosses where their stalks are to be cut](media/showcase-mandarin-finder.gif)
+
+*What such pictures teach. A network of 2.1 million weights learned from 840 single
+pictures of 70 trees, and from nothing else, to box the fruits and to mark where to cut.
+It is asked about 12 trees that it has not seen, and about 57 photos of real oranges, of
+which it has seen none either. Beside it: taking every orange patch for a fruit.*
+
+| | orange patches | 5 trees | 20 trees | 70 trees |
+|---|---|---|---|---|
+| rendered pictures of new trees, 2563 fruits: average precision (boxes that overlap by half) | 0.31 | 0.86 | 0.88 | 0.89 |
+| photos, 274 oranges: average precision | 0.20 | 0.38 | 0.42 | 0.49 |
+| cut points in sight within 1 m, 901: found within 4 pixels | | 65 % | 76 % | 78 % |
+| marks that are right | | 84 % | 81 % | 84 % |
+| cut points of the fruit to be picked, 83: found | | 96 % | 100 % | 100 % |
+
+*With 70 trees a mark that is right is off by 3.4 mm across the view in the middle of
+them and by 18 mm at worst, reckoned with the true depth; the network does not tell
+depth. Pictures are 384 x 216. Each column is one training, so small differences between
+columns may be chance. In photos it finds half of the oranges and four boxes in ten are
+wrong: it splits large fruits into several and overlooks green ones, which it was never
+shown. The photos have no cut points, so those are tested on rendered pictures only. The
+photos are the oranges of the DeepFruits set and are not in this repository. No robot has
+used the network.
+[source](../examples/181_mandarin_harvest/find_fruit.py)*
+
 ![A Unitree G1 on a snowboard: it turns down a slope between trees, jumps over a kicker, turns over backwards once over a second one, lands and rides on](media/showcase-g1-snowboard.gif)
 
 *A G1 with its feet fixed to a snowboard rides 328 m in 36 s: three curves, a
