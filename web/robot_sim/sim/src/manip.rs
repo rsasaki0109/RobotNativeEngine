@@ -107,9 +107,9 @@ const NUDGE_AFTER: u32 = 2;
 const NUDGE_FROM_M: f32 = 0.07;
 const NUDGE_REACH_M: f32 = 0.13;
 const NUDGES_FROM: [NudgeFrom; 3] = [
-    NudgeFrom::new(0.045, 0.012, 9),
-    NudgeFrom::new(0.055, 0.006, 5),
-    NudgeFrom::new(0.065, 0.006, 3),
+    NudgeFrom::new(0.045, 0.012, 9, 0.0),
+    NudgeFrom::new(0.055, 0.006, 5, 0.0),
+    NudgeFrom::new(0.065, 0.006, 3, 30.0),
 ];
 const NUDGE_LEAST_CM: u32 = 2;
 /// One push so far on will probably do for something off by less than the first of these, and so
@@ -1466,28 +1466,31 @@ impl Sim {
         if m.nudges >= NUDGES {
             return false;
         }
-        let (seen, along, early) = (
+        let (seen, along, early, target) = (
             self.perception.memory[item],
             m.long,
             m.attempts < NUDGE_AFTER,
+            m.target.unwrap(),
         );
         let goes_round = seen.is_some_and(|s| {
             let pose = self.side_approach_along(item, s, along, false);
             pose.is_some()
         });
         let side = far_side(long, toward);
+        let off = (sensors::wrap(2.0 * (long - toward) as f64) / 2.0).abs();
         let push = Push {
             toward,
             side,
+            off: off as f32,
             end: front.ends[usize::from(side > 0.0)],
             support: front.support,
             top: front.top,
         };
-        let map = self.autonomy.height_map();
+        // As when this place was chosen.
+        let (map, _) = self.side_map([target[0], target[1]]);
         let Some((on, steps)) = push.steps(from, &map, self.autonomy.estimate) else {
             return false;
         };
-        let off = (sensors::wrap(2.0 * (long - toward) as f64) / 2.0).abs();
         let does = off.to_degrees() < NUDGE_DOES_DEG[0] + NUDGE_DOES_DEG[1] * on as f64;
         if early && goes_round && !does {
             return false;
@@ -2082,6 +2085,8 @@ struct Push {
     /// The way the hand points, and to which side of it the far end is.
     toward: f32,
     side: f32,
+    /// How far its long side points away from there.
+    off: f32,
     /// That end: how far away, and to the left.
     end: [f32; 2],
     support: f32,
@@ -2089,21 +2094,24 @@ struct Push {
 }
 
 /// Where the finger pushes something round: so high above what it stands on, so far in from its end,
-/// and at most so far on. The higher ones are for when a table's edge is in the arm's way: up there a
-/// box falls over rather than turning, unless pushed right at its end and not far.
+/// and at most so far on, if its long side points at least so far away. The higher ones are for when a
+/// table's edge is in the arm's way: up there a box falls over rather than turning, unless pushed
+/// right at its end and not far, and at the top the finger must not get in beside it.
 #[derive(Clone, Copy)]
 struct NudgeFrom {
     up: f32,
     inside: f32,
     most_cm: u32,
+    least_deg: f32,
 }
 
 impl NudgeFrom {
-    const fn new(up: f32, inside: f32, most_cm: u32) -> NudgeFrom {
+    const fn new(up: f32, inside: f32, most_cm: u32, least_deg: f32) -> NudgeFrom {
         NudgeFrom {
             up,
             inside,
             most_cm,
+            least_deg,
         }
     }
 }
@@ -2123,6 +2131,7 @@ impl Push {
         Push {
             toward,
             side,
+            off: turn,
             end,
             support,
             top,
@@ -2131,31 +2140,42 @@ impl Push {
 
     /// As far on as the arm can push it at `pose`, and the way of the hand from `from` and back.
     fn steps(&self, from: [f32; 3], map: &HeightMap, pose: Pose2d) -> Option<(f32, Vec<Step>)> {
-        let push = |NudgeFrom { up, inside, .. }: NudgeFrom, on: f32| {
-            // One of the open fingers meets it, and the other passes beside it.
-            let left = self.end[1] + self.side * (FINGER_OPEN_M - inside);
-            let at = |far: f32, z: f32| polar(self.toward + left.atan2(far), far.hypot(left), z);
-            let low = self.support + up;
-            // Across first, while still back from it: at a slant the hand runs into its near end.
-            let beside = at(from_turret([from[0], from[1]]).0, from[2]);
-            let before = at(self.end[0] - NUDGE_FROM_M, low);
-            let past = at(self.end[0] - TIP_M + on, low);
-            let mut steps = line_out(from, beside)?;
-            steps.extend(line_out(beside, before)?);
-            steps.extend(line_out(before, past)?);
-            steps.extend(line_out(past, before)?);
-            steps.extend(line_out(before, beside)?);
-            steps.extend(line_out(beside, from)?);
+        self.ways().find_map(|(at, on)| {
+            let steps = self.steps_at(at, on, from)?;
             steps_clear(map, pose, &steps, -SIDE_ALLOW_M).then_some((on, steps))
-        };
+        })
+    }
+
+    /// Where the finger may push it, and how far on: the best first.
+    fn ways(&self) -> impl Iterator<Item = (NudgeFrom, f32)> {
         let middle = (self.top - self.support) / 2.0;
+        let off_deg = self.off.to_degrees();
         (NUDGES_FROM.into_iter().enumerate())
-            .filter(|&(i, at)| i == 0 || at.up < middle)
+            .filter(move |&(i, at)| i == 0 || at.up < middle)
+            .filter(move |(_, at)| off_deg >= at.least_deg)
             .flat_map(|(_, at)| {
                 let on = (NUDGE_LEAST_CM..=at.most_cm).rev();
                 on.map(move |cm| (at, cm as f32 / 100.0))
             })
-            .find_map(|(at, on)| push(at, on))
+    }
+
+    /// The way of the hand from `from` to push it there, so far on, and back.
+    fn steps_at(&self, at: NudgeFrom, on: f32, from: [f32; 3]) -> Option<Vec<Step>> {
+        // One of the open fingers meets it, and the other passes beside it.
+        let left = self.end[1] + self.side * (FINGER_OPEN_M - at.inside);
+        let low = self.support + at.up;
+        let at = |far: f32, z: f32| polar(self.toward + left.atan2(far), far.hypot(left), z);
+        // Across first, while still back from it: at a slant the hand runs into its near end.
+        let beside = at(from_turret([from[0], from[1]]).0, from[2]);
+        let before = at(self.end[0] - NUDGE_FROM_M, low);
+        let past = at(self.end[0] - TIP_M + on, low);
+        let mut steps = line_out(from, beside)?;
+        steps.extend(line_out(beside, before)?);
+        steps.extend(line_out(before, past)?);
+        steps.extend(line_out(past, before)?);
+        steps.extend(line_out(before, beside)?);
+        steps.extend(line_out(beside, from)?);
+        Some(steps)
     }
 }
 
@@ -2490,4 +2510,80 @@ fn flat_surface(image: &Depth, at: [f32; 2], radius_m: f32) -> Option<f32> {
         .collect();
     let level = near.iter().filter(|&&v| (v - z).abs() < 0.012).count();
     (near.len() >= 8 && level * 10 >= near.len() * 9).then_some(z)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::sim::Options;
+    use crate::things::Things;
+    use rapier3d::prelude::*;
+
+    /// The robot before a desk with a snack box, whose long side points `off_deg` away from where the
+    /// hand does, pushes it at the highest place that it would try: how high that is, and how
+    /// upright the box stays.
+    fn pushed_high_up(off_deg: f32) -> (f32, Real) {
+        let mut sim = Sim::new(Options {
+            seed: 1,
+            things: Things::Household,
+            start: Some([8.0, 2.8, 0.0]),
+            ..Options::default()
+        });
+        let item = sim.perception.index("snack box").unwrap();
+        let handle = sim.world.items[item].body;
+        let at = *sim.physics.bodies[handle].translation();
+        let at = Vector::new(9.03, 3.45, at.z);
+        let turn = |sim: &mut Sim, turn: f32| {
+            let turned = Isometry::new(at, Vector::z() * turn);
+            sim.physics.bodies[handle].set_position(turned, true);
+        };
+        // Its narrow side is out of reach, so it is about to push it.
+        turn(&mut sim, 150_f32.to_radians());
+        sim.start_job(Job::Pick { item });
+        while sim.manip.as_ref().unwrap().nudges == 0 {
+            assert!(sim.time_s() < 60.0, "it did not push it");
+            sim.step();
+        }
+        let base = sim.truth();
+        let near = base.inverse_transform_point(Vec3::new(at.x as f64, at.y as f64, 0.0));
+        let (r, toward) = from_turret([near.x as f32, near.y as f32]);
+        let long = toward + off_deg.to_radians();
+        turn(&mut sim, long + base.yaw_rad as f32);
+
+        let half = sim.world.items[item].height_m / 2.0;
+        let push = Push {
+            support: at.z - half - BASE_Z,
+            top: at.z + half - BASE_Z,
+            ..Push::of([0.1, 0.05], r, toward, long)
+        };
+        let from = crate::arm::forward(&sim.robot.arm_goal()).grasp;
+        let highest = push.ways().map(|(at, _)| at.up).fold(0.0, f32::max);
+        let mut ways = push.ways().filter(|(at, _)| at.up == highest);
+        let steps = ways.find_map(|(at, on)| push.steps_at(at, on, from));
+        sim.set_stage(Stage::Looking, &steps.expect("within reach"));
+        let mut upright = Real::MAX;
+        while !sim.manip.as_ref().unwrap().queue.is_empty() {
+            sim.step();
+            let up = sim.physics.bodies[handle].rotation() * Vector::z();
+            upright = upright.min(up.z);
+        }
+        (highest, upright)
+    }
+
+    #[test]
+    fn a_push_high_up_leaves_a_box_standing() {
+        // Pushed further in from its end, and 5 cm on, a box that nearly points at the robot falls
+        // over: the finger gets in beside it.
+        std::thread::scope(|scope| {
+            for off in [15.0, 20.0, 25.0, 40.0] {
+                scope.spawn(move || {
+                    for off in [-off, off] {
+                        let (up, upright) = pushed_high_up(off);
+                        assert_eq!(up > 0.06, off.abs() > 30.0, "{off} degrees off: {up} m up");
+                        assert!(upright > 0.9, "{off} degrees off: upright {upright}");
+                    }
+                });
+            }
+        });
+    }
 }
