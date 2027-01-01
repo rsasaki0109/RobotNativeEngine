@@ -3282,6 +3282,25 @@ lean against drag and wind, and the rest the path and what is seen from it. It
 builds up over the whole flight, not at one place. This is one drone in one
 flight; why a leaning camera's tracks pull the height down is not known.
 
+What the cameras see does go wrong in the tracking. visloc-rs finds each point again
+in the image before, 20 times a second and in each camera for itself, and the small
+errors add up: against where the truth puts a track's first pixel, tracks of drone 3
+are 0.16 px off (median) within 0.2 s, 0.48 px after 2 to 4 s and 0.78 px after 4 to
+8 s, on average towards one side. Fitting each track's first patch again to the
+new image, turned and scaled as the view has changed, undoes most of it
+(`config.optical_flow_hold_to_first_patch` in visloc-rs, off by default). The
+second flight's images and IMU through the odometry again:
+
+| Odometry alone, mean error (m) | Drone 1 | Drone 2 | Drone 3 |
+| --- | --- | --- | --- |
+| As flown | 0.14 | 0.16 | 0.35 |
+| First patches held | 0.08 | 0.14 | 0.11 |
+
+Drone 3's height ends 0.01 m off instead of 0.48 m, and the drift over 10 s goes
+from 0.057 to 0.039 m on average. Fitting the position alone, or position and
+turn, helped little; scale is what counts. The limits of the fit were chosen on
+this same flight, so a new one has to confirm the gain.
+
 ## Decisions
 
 - P1 scene: the warehouse of example 127 (2026-11-26).
