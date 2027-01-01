@@ -20,9 +20,11 @@
 //! takes, with their labels beside them, to `target/mandarin-harvest`.
 
 mod episode;
+mod eye;
 mod form;
 mod grove;
 mod hand;
+mod judge;
 mod labels;
 mod paint;
 mod pick;
@@ -95,7 +97,13 @@ fn dataset(folder: &Path, args: &[String]) {
     let (picks, hz) = (option(args, "--picks", 1), option(args, "--hz", 10.0));
     let (samples, stills) = (option(args, "--samples", 16), option(args, "--stills", 0));
     for seed in first..first + count {
-        let mut episode = Episode::act(Setting::of(seed), picks, hz);
+        let replayed: String = option(args, "--replay", String::new());
+        let mut episode = if replayed.is_empty() {
+            Episode::act(Setting::of(seed), picks, hz)
+        } else {
+            let text = std::fs::read_to_string(replayed).expect("read what was done");
+            eye::replay(&text, hz)
+        };
         if stills > 0 {
             episode.scatter(stills);
         }
@@ -207,6 +215,14 @@ fn main() {
     if has("--dataset") {
         let folder: PathBuf = option(&args, "--dataset", PathBuf::from("target/mandarins"));
         dataset(&folder, &args);
+    } else if has("--serve") {
+        let wide: u32 = option(&args, "--width", 384);
+        let setting = Setting::of(option(&args, "--seed", 1));
+        eye::serve(
+            setting,
+            [wide, wide * 9 / 16],
+            option(&args, "--samples", 6),
+        );
     } else if has("--film") {
         film(&args);
     } else {
@@ -261,6 +277,30 @@ mod tests {
             struck.iter().filter(|n| **n == 0).count() > 12,
             "{struck:?}"
         );
+    }
+
+    #[test]
+    fn a_planned_grip_holds_and_a_bad_one_does_not() {
+        let tree = Tree::grow(3);
+        let fruit = &tree.fruits[0];
+        for dip in [0.1, 0.2, 0.32] {
+            let hand = pick::Stand::holding(fruit.at, 0.1, dip);
+            let verdict = judge::Verdict::of(&tree, &[], &hand).expect("a fruit");
+            println!("{verdict:?}");
+            for (along, axis) in [("side", Vec3::X), ("up", Vec3::Y), ("back", Vec3::Z)] {
+                let goes: Vec<i32> = (-24..=24)
+                    .filter(|mm| {
+                        let mut hand = hand;
+                        hand.at += hand.rotation() * axis * (f64::from(*mm) * 0.001);
+                        judge::Verdict::of(&tree, &[], &hand)
+                            .is_some_and(|v| v.outcome().holds && !v.hurts())
+                    })
+                    .collect();
+                println!("  {along}: {:?} to {:?} mm", goes.first(), goes.last());
+                assert!(goes.contains(&0), "{dip} {along}");
+                assert!(goes.len() < 49, "{dip} {along}");
+            }
+        }
     }
 
     #[test]

@@ -642,7 +642,7 @@ impl Grove {
                 let number = match k.checked_sub(frame.before) {
                     None => first + k as u32,
                     Some(_) if first != CRATED => continue,
-                    Some(later) => frame.gone[later] as u32 + 1,
+                    Some(later) => frame.crated[later] as u32 + 1,
                 };
                 let at = crate_at.mul_transform(&fruit.place);
                 let fine = fine(at.translation);

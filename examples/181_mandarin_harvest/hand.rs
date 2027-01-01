@@ -12,8 +12,8 @@ pub(crate) const GRIP: Vec3 = Vec3::new(0.0, -0.045, -0.122);
 pub(crate) const OPEN_M: f64 = 0.046;
 pub(crate) const BLADES_RAD: f64 = 0.27;
 /// Tip of the blades, and the screws that they turn about.
-const TIP: Vec3 = Vec3::new(0.0, -0.0155, -0.140);
-const SCREW: Vec3 = Vec3::new(0.0070, -0.0345, -0.066);
+pub(crate) const TIP: Vec3 = Vec3::new(0.0, -0.0155, -0.140);
+pub(crate) const SCREW: Vec3 = Vec3::new(0.0070, -0.0345, -0.066);
 
 /// The parts of the hand, each of one material.
 #[derive(Clone, Debug)]
@@ -23,6 +23,14 @@ pub(crate) struct Parts {
     pub(crate) pads: TriangleMesh,
     pub(crate) steel: TriangleMesh,
 }
+
+/// Height of the pads' lower edge at this depth, and how high the pads are.
+pub(crate) fn pad_low(z: f64) -> f64 {
+    GRIP.y - 0.010 - 0.75 * (z + 0.122).max(0.0)
+}
+pub(crate) const PAD_HIGH_M: f64 = 0.0215;
+/// From where to where the pads reach.
+pub(crate) const PADS_Z: [f64; 2] = [-0.150, -0.084];
 
 /// Draws the hand with half this gap between its pads, and its blades open by
 /// this angle each.
@@ -111,8 +119,7 @@ fn finger(plastic: &mut Form, pads: &mut Form, side: f64, half_gap_m: f64) {
     let inner = half_gap_m + pad;
     let (root, tip) = (-0.070, -0.152);
     // Where it is at each depth, and how thick from in to out and up.
-    let low = |z: f64| GRIP.y - 0.010 - 0.75 * (z + 0.122).max(0.0);
-    let at = |x: f64, y: f64, z: f64| Vec3::new(side * x, low(z) + y, z);
+    let at = |x: f64, y: f64, z: f64| Vec3::new(side * x, pad_low(z) + y, z);
     let parts = 12;
     let shape = |k: usize| {
         let t = k as f64 / parts as f64;
@@ -144,7 +151,7 @@ fn finger(plastic: &mut Form, pads: &mut Form, side: f64, half_gap_m: f64) {
         }
     }
     // Teeth, each a wedge across the pad.
-    let (first, last, teeth) = (-0.084, -0.150, 18);
+    let ([last, first], teeth) = (PADS_Z, 18);
     let step = (last - first) / f64::from(teeth);
     for k in 0..teeth {
         let z = first + step * f64::from(k);
@@ -156,6 +163,6 @@ fn finger(plastic: &mut Form, pads: &mut Form, side: f64, half_gap_m: f64) {
             [inner, z + step],
         ];
         let wedge: Vec<Vec3> = points.iter().map(|[x, z]| at(*x, 0.0, *z)).collect();
-        pads.plate(&wedge, Vec3::Y * 0.0215);
+        pads.plate(&wedge, Vec3::Y * PAD_HIGH_M);
     }
 }

@@ -14,6 +14,8 @@ const BEFORE_M: f64 = 0.17;
 
 /// One pick from start to end.
 pub(crate) const PICK_S: f64 = 11.0;
+/// When a hand that got nothing is back, and one that turned around before.
+const EMPTY_S: f64 = 7.6;
 const CLOSES_S: f64 = 4.55;
 const CUTS_S: f64 = 5.1;
 const CUT_S: f64 = 5.35;
@@ -31,7 +33,7 @@ pub(crate) struct Stand {
 }
 
 impl Stand {
-    fn rotation(&self) -> Quat {
+    pub(crate) fn rotation(&self) -> Quat {
         Quat::from_rotation_y(self.turn) * Quat::from_rotation_x(-self.dip)
     }
 
@@ -45,7 +47,7 @@ impl Stand {
     }
 
     /// The stand from which a held fruit is here.
-    fn holding(fruit: Vec3, turn: f64, dip: f64) -> Self {
+    pub(crate) fn holding(fruit: Vec3, turn: f64, dip: f64) -> Self {
         let stand = Self {
             at: Vec3::ZERO,
             turn,
@@ -121,6 +123,13 @@ pub(crate) struct Moment {
 pub(crate) struct Pick {
     /// Which fruit of the tree.
     pub(crate) fruit: usize,
+    /// Whether it gets cut off, and whether the hand then holds it.
+    pub(crate) cuts: bool,
+    pub(crate) holds: bool,
+    /// Whether the hand closes at all.
+    grips: bool,
+    /// How long all of it takes.
+    pub(crate) long_s: f64,
     /// Pieces of twig and other fruits that the hand goes through: it and the
     /// wood do not bend.
     pub(crate) struck: usize,
@@ -148,8 +157,12 @@ impl Pick {
             stand.dip += (to.dip - from.dip) * part;
             from = *to;
         }
-        let closed = smooth((time_s - CLOSES_S) / 0.45) - smooth((time_s - OPENS_S) / 0.35);
+        // A hand that feels nothing opens again on its way back.
+        let opened_s = if self.holds { OPENS_S } else { 6.6 };
+        let acts = f64::from(u8::from(self.grips));
+        let closed = smooth((time_s - CLOSES_S) / 0.45) - smooth((time_s - opened_s) / 0.35);
         let opens = smooth((time_s - 2.9) / 0.5) - smooth((time_s - CUTS_S) / 0.25);
+        let (closed, opens) = (closed * acts, opens * acts);
         // The teeth go a little into the peel.
         let held = self.radius_m - 0.0008;
         Moment {
@@ -157,17 +170,88 @@ impl Pick {
             half_gap_m: OPEN_M + (held - OPEN_M) * closed,
             blades_rad: 0.02 + BLADES_RAD * opens,
             phase: Phase::at(time_s),
-            cut: time_s >= CUT_OFF_S,
-            let_go: time_s >= OPENS_S + 0.08,
+            cut: self.cuts && time_s >= CUT_OFF_S,
+            let_go: self.holds && time_s >= OPENS_S + 0.08,
+        }
+    }
+}
+
+/// What comes of a grip: which fruit, whether the stalk is cut, whether the
+/// hand holds it, and how much it went through.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Outcome {
+    pub(crate) fruit: usize,
+    pub(crate) cuts: bool,
+    pub(crate) holds: bool,
+    pub(crate) struck: usize,
+}
+
+impl Pick {
+    /// A hand that stands still at each of `ways`, and grips at the last of
+    /// them, with this outcome, or turns around there. `crated` fruits were put down before.
+    pub(crate) fn along(
+        tree: &Tree,
+        ways: &[Stand],
+        (outcome, grips): (Option<Outcome>, bool),
+        next: Stand,
+        crated: usize,
+    ) -> Self {
+        let mut moves: Vec<(f64, f64, Stand)> = ways[1..]
+            .iter()
+            .enumerate()
+            .map(|(k, way)| (0.4 + 0.8 * k as f64, 0.8, *way))
+            .collect();
+        let last = *ways.last().expect("a hand is somewhere");
+        let back = Stand {
+            at: last.at + last.rotation() * Vec3::Z * 0.26 + Vec3::Y * 0.015,
+            ..last
+        };
+        let came = outcome.unwrap_or(Outcome {
+            fruit: 0,
+            cuts: false,
+            holds: false,
+            struck: 0,
+        });
+        let long_s = if came.holds {
+            let [over, in_it, above] = into_crate(crated);
+            moves.extend([
+                (5.45, 1.0, back),
+                (6.1, 1.9, over),
+                (7.7, 1.0, in_it),
+                (9.1, 0.8, above),
+                (9.5, 1.5, next),
+            ]);
+            PICK_S
+        } else if grips {
+            moves.extend([(5.45, 1.0, back), (6.3, 1.2, next)]);
+            EMPTY_S
+        } else {
+            let end = 0.4 + 0.8 * (ways.len() - 1) as f64;
+            moves.push((end, 1.2, next));
+            end + 1.3
+        };
+        Self {
+            fruit: came.fruit,
+            cuts: came.cuts,
+            holds: came.holds,
+            grips,
+            long_s,
+            struck: came.struck,
+            radius_m: if came.holds {
+                tree.fruits[came.fruit].radius_m
+            } else {
+                0.006
+            },
+            moves,
+            start: ways[0],
         }
     }
 }
 
 /// How much is in the way of a hand that comes to this fruit from there.
-fn hindrance(tree: &Tree, fruit: &Fruit, gone: &[usize], turn: f64, dip: f64) -> (usize, f64) {
-    let hand = Stand::holding(fruit.at, turn, dip);
+pub(crate) fn hindrance(tree: &Tree, fruit: &Fruit, gone: &[usize], hand: &Stand) -> (usize, f64) {
     let back = hand.rotation() * Vec3::Z;
-    let (grip, eye) = (fruit.at + back * 0.03, hand.at);
+    let (grip, eye) = (hand.pose().transform_point(GRIP) + back * 0.03, hand.at);
     let paths = [
         (grip, grip + back * 0.45, 0.052),
         (eye - back * 0.05, eye + back * 0.35, 0.040),
@@ -197,6 +281,19 @@ fn hindrance(tree: &Tree, fruit: &Fruit, gone: &[usize], turn: f64, dip: f64) ->
     (struck, cost)
 }
 
+/// Over the crate, down into it and up again with the `n`th fruit, a little
+/// further along each time.
+fn into_crate(n: usize) -> [Stand; 3] {
+    let spot = Vec3::new(0.10 - 0.09 * (n % 3) as f64, 0.0, 0.03);
+    let over = Quat::from_rotation_y(CRATE_TURN) * spot + CRATE;
+    [
+        (INNER_M.y + 0.10, 1.05),
+        (INNER_M.y * 0.5 + 0.13, 1.12),
+        (INNER_M.y + 0.14, 1.0),
+    ]
+    .map(|(high, dip)| Stand::holding(over + Vec3::Y * high, CRATE_TURN - 0.25, dip))
+}
+
 /// Plans picks of the fruits that are easiest to reach from the front, one
 /// after the other. The hand looks at the next fruit as it comes back.
 pub(crate) fn plan(tree: &Tree, count: usize) -> Vec<Pick> {
@@ -212,7 +309,8 @@ pub(crate) fn plan(tree: &Tree, count: usize) -> Vec<Pick> {
             for turn in [-0.45, -0.2, 0.0, 0.2, 0.45] {
                 for dip in [0.1, 0.2, 0.32] {
                     let straight = (turn - 0.6 * p.x).abs();
-                    let (struck, cost) = hindrance(tree, fruit, &gone, turn, dip);
+                    let hand = Stand::holding(fruit.at, turn, dip);
+                    let (struck, cost) = hindrance(tree, fruit, &gone, &hand);
                     let cost = cost + straight - 0.8 * p.z;
                     if best.is_none_or(|(least, ..)| cost < least) {
                         best = Some((cost, (k, struck), turn, dip));
@@ -243,15 +341,15 @@ pub(crate) fn plan(tree: &Tree, count: usize) -> Vec<Pick> {
             at: grip.at + by,
             ..grip
         };
-        // Into the crate, a little further along each time.
-        let spot = Vec3::new(0.10 - 0.09 * (n % 3) as f64, 0.0, 0.03);
-        let over = Quat::from_rotation_y(CRATE_TURN) * spot + CRATE;
-        let down =
-            |high: f64, dip: f64| Stand::holding(over + Vec3::Y * high, CRATE_TURN - 0.25, dip);
+        let [over, in_it, above] = into_crate(n);
         let next = ways.get(n + 1).map_or(*k, |way| way.0 .0);
         let begin = start.unwrap_or(grip);
         picks.push(Pick {
             fruit: *k,
+            cuts: true,
+            holds: true,
+            grips: true,
+            long_s: PICK_S,
             struck: *struck,
             radius_m: fruit.radius_m,
             start: begin,
@@ -259,9 +357,9 @@ pub(crate) fn plan(tree: &Tree, count: usize) -> Vec<Pick> {
                 (0.4, 2.7, moved(back * BEFORE_M)),
                 (2.9, 1.6, grip),
                 (5.45, 1.0, moved(back * 0.26 + Vec3::Y * 0.015)),
-                (6.1, 1.9, down(INNER_M.y + 0.10, 1.05)),
-                (7.7, 1.0, down(INNER_M.y * 0.5 + 0.13, 1.12)),
-                (9.1, 0.8, down(INNER_M.y + 0.14, 1.0)),
+                (6.1, 1.9, over),
+                (7.7, 1.0, in_it),
+                (9.1, 0.8, above),
                 (9.5, 1.5, look(next)),
             ],
         });

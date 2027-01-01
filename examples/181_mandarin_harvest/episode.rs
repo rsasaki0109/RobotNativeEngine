@@ -4,7 +4,7 @@ use crate::form::Chance;
 use crate::grove::{scene, Grove, Seen, Thing};
 use crate::hand::GRIP;
 use crate::paint::Ground;
-use crate::pick::{plan, Moment, Phase, Pick, CRATE, CRATE_TURN, CUT_OFF_S, PICK_S};
+use crate::pick::{plan, Moment, Phase, Pick, CRATE, CRATE_TURN, CUT_OFF_S};
 use crate::pile::{Lying, Pile};
 use rne_math::{Quat, Transform3, Vec3};
 use rne_render::Camera;
@@ -70,7 +70,7 @@ impl Setting {
     }
 
     /// The light for the renderer.
-    fn light(&self, samples: u32, seed: u64) -> PathTracerConfig {
+    pub(crate) fn light(&self, samples: u32, seed: u64) -> PathTracerConfig {
         let (up, right) = (self.sun_up, self.sun_right);
         let sun = [right.sin() * up.cos(), up.sin(), right.cos() * up.cos()];
         // A camera takes less light where all is white.
@@ -119,9 +119,11 @@ pub(crate) struct Frame {
     pub(crate) moment: Moment,
     /// The fruit that the hand is after.
     pub(crate) target: usize,
-    /// Fruits off the tree, in the order they were picked.
+    /// Fruits off the tree, and those of them that the hand put into the crate,
+    /// in that order.
     pub(crate) gone: Vec<usize>,
-    /// The fruit in the hand, and its pose.
+    pub(crate) crated: Vec<usize>,
+    /// The fruit in the hand, or that falls, and its pose.
     pub(crate) held: Option<(usize, Transform3)>,
     /// Fruits in the crate; the first `before` were there.
     pub(crate) lying: Vec<Lying>,
@@ -161,12 +163,18 @@ impl Episode {
     pub(crate) fn act(setting: Setting, count: usize, frames_hz: f64) -> Self {
         let grove = Grove::new(setting.seed, setting.ground, setting.wind_rad);
         let picks = plan(&grove.tree, count);
+        Self::play(setting, grove, picks, frames_hz)
+    }
+
+    /// Goes through these picks.
+    pub(crate) fn play(setting: Setting, grove: Grove, picks: Vec<Pick>, frames_hz: f64) -> Self {
         let mut pile = Pile::new(setting.seed, setting.crated);
         let before = pile.lying().len();
         let into = crate_pose().inverse();
         let mut frames = Vec::new();
-        let mut gone = Vec::new();
-        for (n, pick) in picks.iter().enumerate() {
+        let (mut gone, mut crated) = (Vec::new(), Vec::new());
+        let mut start_s = 0.0;
+        for pick in &picks {
             let fruit = &grove.tree.fruits[pick.fruit];
             let hung = Transform3 {
                 translation: fruit.at,
@@ -182,12 +190,19 @@ impl Episode {
                 .mul_transform(&hung);
             let held_at = |time_s: f64| pick.at(time_s).stand.pose().mul_transform(&grasp);
             let mut let_go = false;
-            for k in 0..(PICK_S * frames_hz).round() as usize {
+            for k in 0..(pick.long_s * frames_hz).round() as usize {
                 let time_s = k as f64 / frames_hz;
                 let moment = pick.at(time_s);
                 let mut held = None;
-                if moment.cut && !let_go {
-                    if gone.len() == n {
+                if moment.cut && !pick.holds {
+                    if gone.last() != Some(&pick.fruit) {
+                        gone.push(pick.fruit);
+                    }
+                    let mut at = hung;
+                    at.translation.y -= 4.905 * (time_s - CUT_OFF_S).powi(2);
+                    held = (at.translation.y > fruit.radius_m).then_some((pick.fruit, at));
+                } else if moment.cut && !let_go {
+                    if gone.last() != Some(&pick.fruit) {
                         gone.push(pick.fruit);
                     }
                     let at = held_at(time_s);
@@ -202,22 +217,25 @@ impl Episode {
                             inside.rotation,
                             into.rotation * speed,
                         );
+                        crated.push(pick.fruit);
                         let_go = true;
                     } else {
                         held = Some((pick.fruit, at));
                     }
                 }
                 frames.push(Frame {
-                    time_s: n as f64 * PICK_S + time_s,
+                    time_s: start_s + time_s,
                     moment,
                     target: pick.fruit,
                     gone: gone.clone(),
+                    crated: crated.clone(),
                     held,
                     lying: pile.lying(),
                     before,
                 });
                 pile.run(1.0 / frames_hz);
             }
+            start_s += pick.long_s;
         }
         Self {
             setting,
@@ -230,23 +248,9 @@ impl Episode {
     /// Takes a picture of a frame, with this many light paths a pixel, on one
     /// thread.
     pub(crate) fn shoot(&self, frame: usize, size: [u32; 2], samples: u32) -> Shot {
-        let now = &self.frames[frame];
-        let (things, seen) = self.grove.now(now);
-        let mut prepared = PreparedScene::upon(self.grove.prepared.clone(), &scene(&things));
-        let first = self.grove.still.len();
-        prepared.shine_through(|item| things[item - first].through);
-        let mut camera = Camera::new(size[0], size[1], 60.0_f64.to_radians());
-        camera.near_m = 0.01;
-        camera.far_m = 60.0;
         let seed = self.setting.seed ^ (frame as u64) << 20;
-        let tracer = PathTracer::new(self.setting.light(samples, seed));
-        let output = tracer.render(&camera, &now.moment.stand.pose(), &prepared);
-        Shot {
-            camera,
-            output,
-            things,
-            seen,
-        }
+        let light = self.setting.light(samples, seed);
+        shoot(&self.grove, &self.frames[frame], light, size)
     }
 
     /// Keeps this many frames, by chance, most of them from before the cut, and
@@ -279,5 +283,23 @@ impl Episode {
     pub(crate) fn off_grip_m(&self, frame: &Frame) -> f64 {
         let grip = frame.moment.stand.pose().transform_point(GRIP);
         (self.grove.tree.fruits[frame.target].at - grip).length()
+    }
+}
+
+/// Takes a picture of an instant in this light.
+pub(crate) fn shoot(grove: &Grove, now: &Frame, light: PathTracerConfig, size: [u32; 2]) -> Shot {
+    let (things, seen) = grove.now(now);
+    let mut prepared = PreparedScene::upon(grove.prepared.clone(), &scene(&things));
+    let first = grove.still.len();
+    prepared.shine_through(|item| things[item - first].through);
+    let mut camera = Camera::new(size[0], size[1], 60.0_f64.to_radians());
+    camera.near_m = 0.01;
+    camera.far_m = 60.0;
+    let output = PathTracer::new(light).render(&camera, &now.moment.stand.pose(), &prepared);
+    Shot {
+        camera,
+        output,
+        things,
+        seen,
     }
 }
