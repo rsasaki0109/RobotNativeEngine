@@ -538,8 +538,8 @@ along x and y each), and where it starts.
 | people-jar | 6/6 · 68.1 s · 0.02 m · 0.01 m | 6/6 · 64.9 s · 0.05 m · 0.01 m |
 | pushed-can | 6/6 · 71.1 s · 0.02 m · 0.01 m | 6/6 · 70.5 s · 0.07 m · 0.03 m |
 | nothing | 6/6 · – · – · – | 6/6 · – · – · – |
-| table-can | 6/6 · 53.3 s · 0.03 m · 0.01 m | 6/6 · 57.7 s · 0.04 m · 0.01 m |
-| table-carton | 6/6 · 68.0 s · 0.02 m · 0.01 m | 6/6 · 66.9 s · 0.04 m · 0.01 m |
+| table-can | 6/6 · 53.3 s · 0.03 m · 0.01 m | 6/6 · 57.7 s · 0.05 m · 0.01 m |
+| table-carton | 6/6 · 68.0 s · 0.02 m · 0.01 m | 6/6 · 67.1 s · 0.03 m · 0.01 m |
 | table-block-12 | 6/6 · 52.4 s · 0.03 m · 0.01 m | 6/6 · 52.8 s · 0.03 m · 0.01 m |
 | table-jar | 6/6 · 46.0 s · 0.02 m · 0.01 m | 6/6 · 44.6 s · 0.04 m · 0.01 m |
 | people-table-block | 5/6 · 57.6 s · 0.03 m · 0.01 m | 6/6 · 53.3 s · 0.03 m · 0.01 m |
