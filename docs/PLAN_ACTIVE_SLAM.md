@@ -3237,6 +3237,31 @@ its way back; in the end no difference in what is seen shows, and the map is
 truer by little, if at all. The simulated server closes no own loops, so a drone
 hovers the full 6 s at its own view, which counts somewhat against the old rule.
 
+A second full flight with the same drag and wind but other gusts, and with the new
+rule (2027-01-01): the last drone landed 265 s after take-off, 82.6% was seen,
+nothing collided, and the drones came no closer than 12.1 m. They leaned as in the
+first, by 10 degrees on average and 20 at most. All three routine revisits found
+another drone's view in reach, so the new rule did not come into play.
+
+| | Six without air | First with air | Second with air |
+| --- | --- | --- | --- |
+| Odometry alone, mean error (m) | 0.21 (0.18 to 0.23) | 0.26 | 0.22 |
+| Odometry alone, error at the end (m) | 0.30 (0.24 to 0.37) | 0.54 | 0.32 |
+| Odometry alone, drift over 10 s (m) | 0.053 (0.050 to 0.057) | 0.060 | 0.057 |
+| Odometry alone, largest heading error (degrees) | 0.08 (0.07 to 0.09) | 0.11 | 0.06 |
+| Pose steered on, mean error (m) | 0.18 (0.13 to 0.24) | 0.16 | 0.16 |
+| Map error after the joint solve, per drone (m) | | 0.09, 0.21, 0.11 | 0.10, 0.12, 0.11 |
+
+On average over the drones the odometry was no worse than without air, so the
+first flight's larger error was not repeated. But one part of it was: drone 3's
+odometry sank, to 0.61 and 0.48 m too low at the end, most of it by 200 s, where
+in the six flights without air its height was within 0.23 m. The other drones show
+no such thing, and drone 1's height was truer than without air. Every flight draws
+the same IMU noise for the same drone, so this may be how that one noise
+sequence meets the changed flight, not what air does in general; it also means
+that the six flights are not fully independent of each other. Other noise on the
+same images would tell the two apart.
+
 ## Decisions
 
 - P1 scene: the warehouse of example 127 (2026-11-26).
