@@ -266,6 +266,11 @@ It touched nobody in any of these runs. In the two that failed it fell. People a
 5. It carries the thing upright before its chest, above what the LiDAR has to see, back to where it stood, or to any place (`fetchTo`).
 6. There it lowers the thing until the arm feels the floor under it, opens the fingers and takes the hand away.
 
+What lies against a box or another thing it takes too. Seen from above, a thing that leans on a box hangs together with it. So where it finds nothing else,
+it leaves out what is higher than 17 cm, and 3 cm around that for the box's sloping side, and looks at the rest. If the map has something high there too, it goes to the open side and faces the box, so
+that neither the body nor the arm comes against it. Then it looks for a place where the fingers have room on both sides and the hand has room too: the two ends of a jar that lies along
+the box, or the one of two things that it can get hold of. What is thinner than about 4 cm it may not see beside a box.
+
 After a fall it gets up. If it still holds the thing it goes on, and if not it looks for it there. Where people block the way it waits
 four seconds and tries again. On its last steps to a thing it stands still, for up to 20 s, while going on would take it into someone. If they
 have stood there for 4 s, and may not get past it either, it steps back from them where it has room. Someone who stands close by a wall looks like a part of it, so for 10 s after something has moved near it, it stops for walls right before it too. It says so when it finds nothing, when the thing is wider than 7 cm, when it finds no way, and when it gives up.
@@ -590,7 +595,8 @@ against a box and looked like a part of it, or the can and the jar lay against e
 - A foot feels a riser only once its centre is over it, a limit of
   `rne_locomotion`'s sphere contacts.
 - The body touches the ground at points and spheres on its collision shapes.
-- The arm does not touch the robot, walls or people, only the ground and the things. The things do not touch each other.
+- The arm does not touch the robot, walls or people, only the ground and the things. The things touch each other at points about 3 cm apart on their
+  surfaces.
 - The robot does not touch itself. While it falls, and as it folds its legs after that, they may pass through each other.
 - After a fall it looks for itself within 2 m of where it fell, or 3 m where there are no walls. Moved further, it would not find itself.
 - Navigation expects walls above everything it walks on, or ground that is not flat: on a flat field without anything on it only the odometry is left. People walk in the house only. It takes someone who has not moved since it

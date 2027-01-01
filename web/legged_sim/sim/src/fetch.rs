@@ -12,6 +12,8 @@ use rne_locomotion::BaseState;
 use rne_math::{Quat, Vec3};
 use rne_nav::Pose2d;
 use serde::Serialize;
+use std::cmp::Ordering;
+use std::collections::BTreeSet;
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 /// It looks for the thing this far around the place, in metres.
@@ -77,6 +79,20 @@ const EMPTY_M: f64 = 0.006;
 const SET_M_S: f64 = 0.10;
 const DEEPER_M: f64 = 0.05;
 const FEEL_M: f64 = 0.005;
+/// Beside what is too high for a thing nothing is taken for one up to so far off, in metres and in cells of so many, for
+/// its side may slope. What reaches further out is, if it is so much lower and something so near to its middle is so high.
+const BESIDE_M: f64 = 0.01;
+const BESIDE_CELLS: i32 = 3;
+const LOWER_M: f64 = 0.03;
+/// It faces what the map has so near to a thing on the floor, in metres, so as not to walk into it.
+const NEXT_TO_M: f64 = 0.20;
+const AGAINST_M: f64 = 0.10;
+/// The fingers go down beside a thing up to so far from the grip point where they close, and half as wide as the first
+/// across that; the hand over it is half as wide as the second. All in metres.
+const FINGERS_M: f64 = 0.058;
+const HALF_M: [f64; 2] = [0.016, 0.026];
+/// The widest it takes so, and the narrowest, in metres.
+const SPAN_M: [f64; 2] = [0.010, 0.074];
 /// It feels for the floor from so far above where it should be, in metres, and compares with the lag over
 /// this long before, in seconds.
 const FLOOR_M: f64 = 0.025;
@@ -253,8 +269,20 @@ struct Grasp {
 
 /// The nearer to straight down, the better.
 const PITCHES_RAD: [f64; 4] = [FRAC_PI_2, 1.4, 1.25, 1.1];
+/// Beside something high it leans away from that, but not so far that the fingertips come against it.
+const LEANS_RAD: [f64; 2] = [1.4, 1.25];
 /// And to the far side of a table's edge.
 const FLATTER_RAD: [f64; 2] = [0.95, 0.8];
+
+/// Something it saw lying around after it had dropped what it held.
+#[derive(Clone, Copy, Debug)]
+struct Lead {
+    /// In the odometry's frame, as [`Found`] has it.
+    at: Vec3,
+    against: Option<Vec3>,
+    /// How often it saw it.
+    times: usize,
+}
 
 /// One errand.
 pub struct Fetch {
@@ -273,6 +301,10 @@ pub struct Fetch {
     /// It was not on the table where it should be.
     off_table: bool,
     stand: Option<Stand>,
+    /// The way on the map from what it sees to something high that it lies against, if it does; and that by which it has
+    /// chosen where to stand.
+    beside_rad: Option<f64>,
+    faces_rad: Option<f64>,
     /// When it last looked on the map for a table.
     mapped_s: f64,
     /// It fell with the thing in its hand, which lies somewhere around: it has yet to look for it.
@@ -285,7 +317,7 @@ pub struct Fetch {
     stood_s: f64,
     gives_way_until_s: f64,
     /// Where it saw something then in the odometry's frame, and how often: the nearest last once it has looked all around.
-    leads: Vec<(Vec3, usize)>,
+    leads: Vec<Lead>,
     /// Where other things stand on the map, which it leaves there.
     others: Vec<[f64; 2]>,
     stage: Stage,
@@ -333,6 +365,8 @@ impl Fetch {
             on_floor: false,
             off_table: false,
             stand: None,
+            beside_rad: None,
+            faces_rad: None,
             mapped_s: f64::NEG_INFINITY,
             dropped: false,
             let_go: false,
@@ -490,11 +524,29 @@ impl Fetch {
         let ahead = Quat::from_rotation_z(body.heading_rad()) * Vec3::X * DROPPED_AHEAD_M;
         let around = body.position_m + ahead;
         let points = in_odometry(senses, points);
-        if let Some(found) = find(&points, around, DROPPED_M, body.position_m, &[], None) {
-            let is_near = |at: Vec3| (at - found.middle).truncate().length() < TRACK_M;
-            match self.leads.iter_mut().find(|(at, _)| is_near(*at)) {
-                Some((at, times)) => (*at, *times) = (found.middle, *times + 1),
-                None => self.leads.push((found.middle, 1)),
+        let eye = body.position_m;
+        let found =
+            [false, true].map(|beside| find(&points, around, DROPPED_M, eye, &[], None, beside));
+        for Found {
+            middle: at,
+            against,
+            ..
+        } in found.into_iter().flatten()
+        {
+            let is_same = |lead: &&mut Lead| {
+                (lead.at - at).truncate().length() < TRACK_M
+                    && lead.against.is_some() == against.is_some()
+            };
+            let times = 1;
+            match self.leads.iter_mut().find(is_same) {
+                Some(lead) => {
+                    *lead = Lead {
+                        at,
+                        against,
+                        times: lead.times + 1,
+                    }
+                }
+                None => self.leads.push(Lead { at, against, times }),
             }
         }
     }
@@ -502,11 +554,26 @@ impl Fetch {
     /// Now that it knows where it is, leaves out what it has brought, and what it saw only once.
     fn sort_leads(&mut self, senses: &Senses) {
         let others: Vec<Vec3> = self.others.iter().map(|at| senses.off_map(*at)).collect();
-        self.leads.retain(|(at, times)| {
-            let is_near = |other: &Vec3| (*other - *at).truncate().length() < OTHER_M;
-            *times > 1 && !others.iter().any(is_near)
+        let mut leads = std::mem::take(&mut self.leads);
+        leads.retain(|lead| {
+            let near_m = other_m(lead.against.is_some());
+            let is_near = |other: &Vec3| (*other - lead.at).truncate().length() < near_m;
+            let stands =
+                (lead.against).is_none_or(|way| self.stand_before(senses, lead.at, way).is_some());
+            lead.times > 1 && stands && !others.iter().any(is_near)
         });
-        (self.leads).sort_by(|(a, _), (b, _)| senses.away_m(*b).total_cmp(&senses.away_m(*a)));
+        // Seen both ways it lies against something.
+        let beside: Vec<Vec3> = (leads.iter().filter(|lead| lead.against.is_some()))
+            .map(|lead| lead.at)
+            .collect();
+        leads.retain(|lead| {
+            let is_near = |at: &Vec3| (*at - lead.at).truncate().length() < TRACK_M;
+            lead.against.is_some() || !beside.iter().any(is_near)
+        });
+        // What stands by itself first.
+        let after = |lead: &Lead| (lead.against.is_some(), senses.away_m(lead.at));
+        leads.sort_by(|a, b| after(b).partial_cmp(&after(a)).unwrap_or(Ordering::Equal));
+        self.leads = leads;
     }
 
     /// Another attempt from `stage` on, or the end.
@@ -617,9 +684,10 @@ impl Fetch {
                         }
                         self.let_go = false;
                     }
-                } else if let Some((lead, _)) = self.leads.pop() {
-                    self.enter(Stage::Approaching, now_s);
-                    self.at = lead;
+                } else if let Some(lead) = self.leads.pop() {
+                    self.at = lead.at;
+                    self.beside_rad = lead.against.map(|way| to_map_rad(senses, way));
+                    self.go_up(senses);
                 } else if self.sees(senses, place, AROUND_M) {
                     self.go_up(senses);
                 } else if self.table_m.is_some() && for_s > LOOK_S + LOOK_ROUND[0] {
@@ -699,14 +767,27 @@ impl Fetch {
         self.see_table(senses, &points, around);
         let points = self.on_surface(senses, points);
         let others: Vec<Vec3> = self.others.iter().map(|at| senses.off_map(*at)).collect();
+        let eye = senses.body.position_m;
         let found = find(
             &points,
             around,
             radius_m,
-            senses.body.position_m,
+            eye,
             &others,
             self.table_m.map(|_| self.surface_m(senses)),
+            false,
         )
+        .or_else(|| {
+            let looks = self.stage == Stage::Searching || self.faces_rad.is_some();
+            if self.table_m.is_some() || !looks {
+                return None;
+            }
+            // Of someone's shoe before their leg the map has nothing.
+            find(&points, around, radius_m, eye, &others, None, true).filter(|found| {
+                let way = found.against.unwrap_or(Vec3::ZERO);
+                self.stand_before(senses, found.middle, way).is_some()
+            })
+        })
         .filter(|found| {
             // Looking on the floor by a table: not the table.
             let raised = || senses.map.raised_m(senses.on_map(found.middle), 0.1);
@@ -717,6 +798,7 @@ impl Fetch {
         });
         match found {
             Some(found) => {
+                self.beside_rad = found.against.map(|way| to_map_rad(senses, way));
                 self.at = found.middle;
                 self.seen_s = senses.time_s;
                 self.sightings += 1;
@@ -724,6 +806,21 @@ impl Fetch {
             None => self.sightings = 0,
         }
         self.sightings >= 2
+    }
+
+    /// Where to stand before something at `at` that lies against something high, which is `way` from there and on the map.
+    fn stand_before(&self, senses: &Senses, at: Vec3, way: Vec3) -> Option<Stand> {
+        let high = senses.on_map(at + way * AGAINST_M);
+        senses.map.raised_m(high, 0.1)?;
+        (senses.map).stand_facing(senses.on_map(at), to_map_rad(senses, way))
+    }
+
+    /// Where to stand to take what is at `at` on the map, from a table or from beside something high.
+    fn stand_for(&self, senses: &Senses, at: [f64; 2]) -> Option<Stand> {
+        match self.faces_rad {
+            Some(facing_rad) => senses.map.stand_facing(at, facing_rad),
+            None => senses.map.stand_by(at),
+        }
     }
 
     fn only_floor(&mut self) {
@@ -758,10 +855,24 @@ impl Fetch {
     /// It sees the thing: on the floor it walks up to it, to a table it goes from the side where the arm reaches it.
     fn go_up(&mut self, senses: &Senses) {
         self.stand = None;
-        if self.table_m.is_some() {
-            self.stand = senses.map.stand_by(senses.on_map(self.at));
+        if self.table_m.is_none() {
+            let at = senses.on_map(self.at);
+            // From further off there seems to be a gap between it and what it lies against.
+            let has_room = |way: &f64| senses.map.stand_facing(at, *way).is_some();
+            let mapped = || senses.map.way_to_raised_rad(at, NEXT_TO_M);
+            self.faces_rad = self.beside_rad.or_else(|| mapped().filter(has_room));
+        } else {
+            self.faces_rad = None;
+        }
+        if self.table_m.is_some() || self.faces_rad.is_some() {
+            self.stand = self.stand_for(senses, senses.on_map(self.at));
             if self.stand.is_some() {
                 self.enter(Stage::Rounding, senses.time_s);
+                return;
+            }
+            if self.faces_rad.take().is_some() {
+                // No room there: it may see it better, or something else.
+                self.enter(Stage::Searching, senses.time_s);
                 return;
             }
             // Out of the arm's reach from everywhere.
@@ -783,7 +894,7 @@ impl Fetch {
         if !blocked && (at[0] - old.at[0]).hypot(at[1] - old.at[1]) < MOVED_M {
             return false;
         }
-        let Some(new) = senses.map.stand_by(at) else {
+        let Some(new) = self.stand_for(senses, at) else {
             return false;
         };
         self.stand = Some(new);
@@ -799,7 +910,7 @@ impl Fetch {
         };
         if self.maps_again(senses) && !senses.map.has_room(&stand) {
             // By now it has seen more of the table.
-            if let Some(stand) = senses.map.stand_by(stand.at) {
+            if let Some(stand) = self.stand_for(senses, stand.at) {
                 self.stand = Some(stand);
                 self.since_s = now_s;
                 return STAND;
@@ -1007,18 +1118,22 @@ impl Fetch {
     /// From the points gathered: how to take the thing.
     fn measure(&mut self, senses: &Senses) {
         let now_s = senses.time_s;
-        let Some(found) = find(
-            &self.points,
-            self.at,
-            0.12,
-            senses.body.position_m,
-            &[],
-            self.table_m.map(|_| self.surface_m(senses)),
-        ) else {
+        let eye = senses.body.position_m;
+        let table_m = self.table_m.map(|_| self.surface_m(senses));
+        let look = |beside| find(&self.points, self.at, 0.12, eye, &[], table_m, beside);
+        let found = look(false).or_else(|| look(true).filter(|_| self.faces_rad.is_some()));
+        let Some(mut found) = found else {
             self.again(Stage::Approaching, now_s);
             return;
         };
-        let top = top_of(&found);
+        let mut top = top_of(&found);
+        if self.table_m.is_none() && (found.against.is_some() || top.width_m > WIDEST_M) {
+            // Something is beside it: where there is room for the fingers.
+            if let Some(held) = hold_of(&found) {
+                found.top_m = held.middle.z;
+                top = held;
+            }
+        }
         self.size = Some(Size {
             width_m: top.width_m,
             length_m: top.length_m,
@@ -1048,7 +1163,8 @@ impl Fetch {
         // From a table the same all the way up.
         let on_table = self.table_m.is_some();
         let flatter = FLATTER_RAD.into_iter().filter(|_| on_table);
-        let pitch = PITCHES_RAD.into_iter().chain(flatter).find(|pitch_rad| {
+        let leans = LEANS_RAD.into_iter().filter(|_| found.against.is_some());
+        let pitch = (leans.chain(PITCHES_RAD).chain(flatter)).find(|pitch_rad| {
             let grasp = Grasp {
                 pitch_rad: *pitch_rad,
                 ..grasp
@@ -1300,6 +1416,11 @@ fn in_odometry(senses: &Senses, points: &[Vec3]) -> Vec<Vec3> {
         .collect()
 }
 
+/// The direction on the map of one in the odometry's frame.
+fn to_map_rad(senses: &Senses, way: Vec3) -> f64 {
+    way.y.atan2(way.x) - senses.body.heading_rad() + senses.pose.yaw_rad
+}
+
 /// Something standing by itself on the floor.
 #[derive(Clone, Debug)]
 struct Found {
@@ -1308,6 +1429,10 @@ struct Found {
     floor_m: f64,
     top_m: f64,
     points: Vec<Vec3>,
+    /// The way to something high that it lies against.
+    against: Option<Vec3>,
+    /// The points of that, and what is close beside them.
+    beside: Vec<Vec3>,
 }
 
 /// Points this far above the floor are not of it, in metres, and how much more for the square of each
@@ -1323,7 +1448,7 @@ const TOP_M: f64 = 0.010;
 const TABLE_OFF_M: f64 = 0.03;
 
 /// The thing nearest to `around`, at most `radius_m` away, seen from near `eye`; none of `others`. It stands on the
-/// floor, or on a table about `table_m` high.
+/// floor, or on a table about `table_m` high. `beside`: only what lies against something high, which is not a part of it.
 fn find(
     points: &[Vec3],
     around: Vec3,
@@ -1331,6 +1456,7 @@ fn find(
     eye: Vec3,
     others: &[Vec3],
     table_m: Option<f64>,
+    beside: bool,
 ) -> Option<Found> {
     let off = |at: Vec3| (at - around).truncate().length();
     let near: Vec<Vec3> = points
@@ -1354,6 +1480,19 @@ fn find(
         .into_iter()
         .filter(|at| height(*at) > OFF_FLOOR_M[0] + OFF_FLOOR_M[1] * away(*at).powi(2))
         .collect();
+    let tall: Vec<Vec3> = (left.iter().copied())
+        .filter(|at| beside && height(*at) > MOST_M)
+        .collect();
+    let mut out = Vec::new();
+    if beside {
+        let cell = |at: &Vec3| [at.x, at.y].map(|along| (along / BESIDE_M).floor() as i32);
+        let cells: BTreeSet<[i32; 2]> = tall.iter().map(cell).collect();
+        (out, left) = left.into_iter().partition(|at| {
+            let [x, y] = cell(at);
+            let around = |at: i32| at - BESIDE_CELLS..=at + BESIDE_CELLS;
+            around(x).any(|x| around(y).any(|y| cells.contains(&[x, y])))
+        });
+    }
     let mut best: Option<Found> = None;
     while let Some(first) = left.pop() {
         // What hangs together with it.
@@ -1378,16 +1517,20 @@ fn find(
         );
         let middle = (low + high) * 0.5;
         if group.len() < LEAST_POINTS
-            || top > MOST_M
+            || top > if beside { MOST_M - LOWER_M } else { MOST_M }
             || (high - low).truncate().max_element() > MOST_M
             || off(middle) > radius_m
             || others
                 .iter()
-                .any(|at| (*at - middle).truncate().length() < OTHER_M)
+                .any(|at| (*at - middle).truncate().length() < other_m(beside))
             || best
                 .as_ref()
                 .is_some_and(|best| off(best.middle) < off(middle))
         {
+            continue;
+        }
+        let against = way_to(&tall, middle);
+        if beside && against.is_none() {
             continue;
         }
         let floor_m = middle.z - height(middle);
@@ -1402,9 +1545,35 @@ fn find(
             floor_m,
             top_m: floor_m + top,
             points: group,
+            against,
+            beside: Vec::new(),
         });
     }
-    best
+    best.map(|best| Found {
+        beside: out,
+        ..best
+    })
+}
+
+/// How near another thing has to be to where something is seen to be that; what stands in the row lies against nothing.
+fn other_m(beside: bool) -> f64 {
+    if beside {
+        0.5 * OTHER_M
+    } else {
+        OTHER_M
+    }
+}
+
+/// The way from `middle` to the nearest of something high.
+fn way_to(tall: &[Vec3], middle: Vec3) -> Option<Vec3> {
+    let sum: Vec3 = tall
+        .iter()
+        .map(|at| (*at - middle).truncate().extend(0.0))
+        .filter(|off| off.length() < AGAINST_M)
+        // The nearest count most.
+        .map(|off| off / off.length().max(0.01).powi(5))
+        .sum();
+    (sum.length() > 0.0).then(|| sum.normalize())
 }
 
 /// The floor around a place as a plane: its height there, and its rise along x and y.
@@ -1451,6 +1620,7 @@ fn floor_of(points: &[Vec3], around: Vec3) -> Option<[f64; 3]> {
 const ROUND: f64 = 1.1;
 
 /// The upper part of a thing from above.
+#[derive(Clone)]
 struct Top {
     middle: Vec3,
     width_m: f64,
@@ -1515,6 +1685,93 @@ fn top_of(found: &Found) -> Top {
     )
 }
 
+/// Where the fingers have room on both sides of what it found, which may be several things that touch each other, and the
+/// hand beside what is high: in the middle of where that is so furthest.
+fn hold_of(found: &Found) -> Option<Top> {
+    const STEP_M: f64 = 0.005;
+    const GAP_M: f64 = 0.012;
+    let mut best: Option<(usize, Top)> = None;
+    for step in 0..45 {
+        let angle = PI * f64::from(step) / 45.0;
+        let (sin, cos) = angle.sin_cos();
+        // Along the way that the fingers close, across it, and up.
+        let turned = |at: &Vec3| [at.x * cos + at.y * sin, at.y * cos - at.x * sin, at.z];
+        let [points, beside] =
+            [&found.points, &found.beside].map(|all| all.iter().map(turned).collect::<Vec<_>>());
+        let across = points.iter().map(|at| at[1]);
+        let (from, to) = across.fold((f64::INFINITY, f64::NEG_INFINITY), |(low, high), v| {
+            (low.min(v), high.max(v))
+        });
+        let mut run: Vec<([f64; 2], Top)> = Vec::new();
+        for row in 0..=((to - from) / STEP_M) as usize {
+            let v = from + STEP_M * row as f64;
+            let mut strip: Vec<[f64; 3]> = (points.iter().copied())
+                .filter(|at| (at[1] - v).abs() < HALF_M[0])
+                .collect();
+            strip.sort_by(|a, b| a[0].total_cmp(&b[0]));
+            let held = strip
+                .chunk_by(|a, b| b[0] - a[0] < GAP_M)
+                .filter(|part| part.len() > 4 * LEAST_POINTS)
+                .find_map(|part| {
+                    // Without the odd point far out by noise.
+                    let skip = part.len() / 50;
+                    let [a, b] = [part[skip][0], part[part.len() - 1 - skip][0]];
+                    let (u, width_m) = (0.5 * (a + b), b - a);
+                    let mut heights: Vec<f64> = part.iter().map(|at| at[2]).collect();
+                    heights.sort_by(f64::total_cmp);
+                    let top_m = heights[heights.len() - 1 - heights.len() / 50];
+                    let grip_m = (top_m - DEEP_M).max(found.floor_m + LOW_M);
+                    let is_in = |at: &[f64; 3], along_m: f64, half_m: f64| {
+                        (at[0] - u).abs() < along_m && (at[1] - v).abs() < half_m
+                    };
+                    let is_free = (SPAN_M[0]..SPAN_M[1]).contains(&width_m)
+                        && !strip.iter().any(|at| {
+                            is_in(at, FINGERS_M, HALF_M[0])
+                                && !(part[0][0]..=part[part.len() - 1][0]).contains(&at[0])
+                        })
+                        && !beside.iter().any(|at| {
+                            // Some of it is the near side of the thing itself.
+                            let is_out = (at[0] - u).abs() > 0.5 * width_m + 0.004;
+                            let is_tall = at[2] - found.floor_m > MOST_M;
+                            is_out && is_in(at, FINGERS_M, HALF_M[0])
+                                || is_tall && is_in(at, FINGERS_M, HALF_M[1])
+                        })
+                        && !points.iter().any(|at| {
+                            is_in(at, FINGERS_M, HALF_M[1]) && at[2] > grip_m + arm::TIP_M
+                        });
+                    is_free.then(|| {
+                        let middle = Vec3::new(u * cos - v * sin, u * sin + v * cos, top_m);
+                        let top = Top {
+                            middle,
+                            width_m,
+                            length_m: to - from,
+                            across_rad: angle,
+                            round: false,
+                        };
+                        ([u, width_m], top)
+                    })
+                });
+            let goes_on = match (&held, run.last()) {
+                (Some(([u, width_m], _)), Some(([u0, width0_m], _))) => {
+                    (u - u0).abs() < STEP_M && (width_m - width0_m).abs() < 2.0 * STEP_M
+                }
+                _ => false,
+            };
+            if !goes_on {
+                run.clear();
+            }
+            let Some(held) = held else {
+                continue;
+            };
+            run.push(held);
+            if best.as_ref().is_none_or(|(most, _)| run.len() > *most) {
+                best = Some((run.len(), run[run.len() / 2].1.clone()));
+            }
+        }
+    }
+    best.map(|(_, top)| top)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1548,7 +1805,7 @@ mod tests {
         let mut points = scene(0.0, [0.03, 0.03], 0.10, 0.4);
         points.retain(|at| at.truncate().length() < 0.045);
         let eye = Vec3::new(0.0, 0.0, 0.5);
-        let find = |table_m| find(&points, Vec3::ZERO, 0.12, eye, &[], table_m);
+        let find = |table_m| find(&points, Vec3::ZERO, 0.12, eye, &[], table_m, false);
         assert!(find(None).is_none());
         let found = find(Some(0.01)).unwrap();
         assert!(
@@ -1568,11 +1825,76 @@ mod tests {
         assert!(top_of(&round).round);
     }
 
+    /// A floor as seen from above, its height by the place.
+    fn seen(height_m: impl Fn(f64, f64) -> f64) -> Vec<Vec3> {
+        // Closer together along x, where things are steep.
+        (-200..200)
+            .flat_map(|i| (-50..50).map(move |j| [f64::from(i) * 0.0015, f64::from(j) * 0.005]))
+            .map(|[x, y]| Vec3::new(x, y, height_m(x, y)))
+            .collect()
+    }
+
+    /// The top of a round thing that lies along y, its middle at `x_m`.
+    fn lying(x: f64, y: f64, x_m: f64, radius_m: f64, half_m: f64) -> f64 {
+        let off = x - x_m;
+        if off.abs() < radius_m && y.abs() < half_m {
+            radius_m + (radius_m * radius_m - off * off).sqrt()
+        } else {
+            0.0
+        }
+    }
+
+    #[test]
+    fn what_lies_against_a_box_is_not_a_part_of_it() {
+        // The box's side slopes a little, as the map's do.
+        let side = |x: f64| ((x - 0.03) * 6.0).clamp(0.0, 0.25);
+        let eye = Vec3::new(-0.2, 0.0, 0.5);
+        let find = |points: &[Vec3], beside| find(points, Vec3::ZERO, 0.2, eye, &[], None, beside);
+        let jar = seen(|x, y| lying(x, y, 0.0, 0.03, 0.035).max(side(x)));
+        assert!(find(&jar, false).is_none());
+        let found = find(&jar, true).unwrap();
+        assert!(found.middle.length() < 0.02, "{}", found.middle);
+        let way = found.against.unwrap();
+        assert!(way.x > 0.95, "{way}");
+        // The fingers go down at its ends.
+        let held = hold_of(&found).unwrap();
+        assert!(held.across_rad.sin() > 0.95, "{}", held.across_rad);
+        assert!((held.width_m - 0.07).abs() < 0.01, "{}", held.width_m);
+        assert!(held.middle.truncate().length() < 0.02, "{}", held.middle);
+        // The box alone is nothing to take.
+        let alone = seen(|x, _| side(x));
+        assert!(find(&alone, false).is_none() && find(&alone, true).is_none());
+    }
+
+    #[test]
+    fn takes_one_of_two_that_lie_against_each_other() {
+        // A can and a jar.
+        let points =
+            seen(|x, y| lying(x, y, -0.033, 0.033, 0.0575).max(lying(x, y, 0.03, 0.03, 0.035)));
+        let eye = Vec3::new(-0.2, 0.0, 0.5);
+        let found = find(&points, Vec3::ZERO, 0.2, eye, &[], None, false).unwrap();
+        assert!(top_of(&found).width_m > WIDEST_M);
+        let held = hold_of(&found).unwrap();
+        // The jar by its ends: the can is too long for that, and across them there is no room between them.
+        assert!((held.width_m - 0.07).abs() < 0.01, "{}", held.width_m);
+        assert!(held.across_rad.sin() > 0.95, "{}", held.across_rad);
+        assert!((0.015..0.05).contains(&held.middle.x), "{}", held.middle);
+    }
+
     #[test]
     fn finds_and_measures_what_stands_on_a_sloping_floor() {
         let points = scene(0.05, [0.02, 0.035], 0.10, 0.5);
         let eye = Vec3::new(0.0, 0.0, 0.5);
-        let found = find(&points, Vec3::new(0.05, 0.0, 0.0), 0.2, eye, &[], None).unwrap();
+        let found = find(
+            &points,
+            Vec3::new(0.05, 0.0, 0.0),
+            0.2,
+            eye,
+            &[],
+            None,
+            false,
+        )
+        .unwrap();
         assert!(found.middle.length() < 0.01, "{}", found.middle);
         let top = top_of(&found);
         assert!((top.width_m - 0.04).abs() < 0.008, "{}", top.width_m);
@@ -1580,14 +1902,24 @@ mod tests {
         assert!((top.across_rad - 0.5).abs() < 0.08, "{}", top.across_rad);
         assert!((found.top_m - found.floor_m - 0.10).abs() < 0.006);
         // Too far from where it looks, too large, or nothing at all.
-        assert!(find(&points, Vec3::new(0.3, 0.0, 0.0), 0.2, eye, &[], None).is_none());
+        assert!(find(
+            &points,
+            Vec3::new(0.3, 0.0, 0.0),
+            0.2,
+            eye,
+            &[],
+            None,
+            false
+        )
+        .is_none());
         assert!(find(
             &scene(0.0, [0.1, 0.1], 0.1, 0.0),
             Vec3::ZERO,
             0.2,
             eye,
             &[],
-            None
+            None,
+            false
         )
         .is_none());
         assert!(find(
@@ -1596,7 +1928,8 @@ mod tests {
             0.2,
             eye,
             &[],
-            None
+            None,
+            false
         )
         .is_none());
     }
