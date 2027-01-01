@@ -276,11 +276,11 @@ Told a place up to 28 cm from the thing, one thing in each run, 80 runs each. It
 
 | House | Fetched | Mean time there and back |
 | --- | --- | --- |
-| Stairs of 6 cm | 79/80 | 57 s |
-| Stairs of 12 cm | 80/80 | 68 s |
-| Stairs of 6 cm, three people | 79/80 | 67 s |
+| Stairs of 6 cm | 80/80 | 58 s |
+| Stairs of 12 cm | 80/80 | 67 s |
+| Stairs of 6 cm, three people | 79/80 | 66 s |
 
-In the two that failed it brought the thing to the place, but a can stood askew in the hand and fell over, and a block came down on another side.
+In the one that failed it found no way to the can, and someone and it touched twice.
 While it carries something the simulation runs about as fast as while it only walks. Without the arm every run is as it was before there was one.
 
 Your own gait can walk with the arm on its back, which then stays folded. Your own navigation can [fetch things too](#fetching-with-your-own-program).
@@ -341,8 +341,8 @@ robot can walk up to. The robot is told as little as before: the place, up to 28
 - **Away from there** it first walks straight back, and draws the arm in slowly.
 - If the thing is not on the table, it looks for it on the floor around: it may have fallen off.
 
-In the [evaluation](#evaluate-fetching) it brought the thing in 36 of 36 runs with tables, and all 40 when [tidying up](#evaluate-tidying-up) from them.
-Where the thing stood in the end was 4 cm from where it was to go on average, and 11 cm at most.
+In the [evaluation](#evaluate-fetching) it brought the thing in 36 of 36 runs with tables, and 638 of 640 things when [tidying up](#evaluate-tidying-up) from them.
+Where the thing stood in the end was 4 cm from where it was to go on average.
 
 ### Tidying up
 
@@ -519,26 +519,25 @@ along x and y each), and where it starts.
 
 | Task | fetch_nav.py | RNE |
 | --- | --- | --- |
-| can | 6/6 · 62.2 s · 0.02 m · 0.01 m | 6/6 · 62.1 s · 0.06 m · 0.01 m |
-| carton | 6/6 · 57.5 s · 0.03 m · 0.01 m | 6/6 · 57.1 s · 0.04 m · 0.01 m |
-| block | 6/6 · 50.0 s · 0.03 m · 0.01 m | 6/6 · 49.3 s · 0.03 m · 0.01 m |
-| jar | 6/6 · 60.0 s · 0.02 m · 0.01 m | 6/6 · 59.1 s · 0.03 m · 0.01 m |
-| can-12 | 6/6 · 76.6 s · 0.04 m · 0.01 m | 6/6 · 73.9 s · 0.05 m · 0.01 m |
-| block-12 | 6/6 · 56.8 s · 0.02 m · 0.01 m | 6/6 · 55.2 s · 0.04 m · 0.01 m |
-| people-carton | 6/6 · 66.1 s · 0.02 m · 0.01 m | 5/6 · 68.7 s · 0.04 m · 0.01 m |
-| people-jar | 6/6 · 69.3 s · 0.02 m · 0.01 m | 6/6 · 67.7 s · 0.04 m · 0.01 m |
-| pushed-can | 6/6 · 70.9 s · 0.03 m · 0.01 m | 6/6 · 83.6 s · 0.08 m · 0.02 m |
+| can | 6/6 · 62.2 s · 0.03 m · 0.01 m | 6/6 · 62.1 s · 0.06 m · 0.01 m |
+| carton | 6/6 · 57.5 s · 0.03 m · 0.01 m | 6/6 · 57.2 s · 0.04 m · 0.01 m |
+| block | 6/6 · 50.0 s · 0.03 m · 0.01 m | 6/6 · 49.1 s · 0.03 m · 0.01 m |
+| jar | 6/6 · 59.9 s · 0.02 m · 0.01 m | 6/6 · 59.1 s · 0.05 m · 0.01 m |
+| can-12 | 6/6 · 76.6 s · 0.03 m · 0.01 m | 6/6 · 73.7 s · 0.05 m · 0.01 m |
+| block-12 | 6/6 · 56.8 s · 0.02 m · 0.01 m | 6/6 · 54.8 s · 0.03 m · 0.01 m |
+| people-carton | 6/6 · 66.1 s · 0.03 m · 0.01 m | 6/6 · 65.9 s · 0.04 m · 0.01 m |
+| people-jar | 6/6 · 68.1 s · 0.02 m · 0.01 m | 6/6 · 64.9 s · 0.05 m · 0.01 m |
+| pushed-can | 6/6 · 71.1 s · 0.02 m · 0.01 m | 6/6 · 70.5 s · 0.07 m · 0.03 m |
 | nothing | 6/6 · – · – · – | 6/6 · – · – · – |
-| table-can | 6/6 · 53.2 s · 0.03 m · 0.01 m | 6/6 · 55.1 s · 0.08 m · 0.01 m |
-| table-carton | 6/6 · 68.0 s · 0.02 m · 0.01 m | 6/6 · 66.0 s · 0.04 m · 0.01 m |
-| table-block-12 | 6/6 · 52.4 s · 0.03 m · 0.01 m | 6/6 · 50.0 s · 0.03 m · 0.01 m |
-| table-jar | 6/6 · 45.9 s · 0.02 m · 0.01 m | 6/6 · 44.8 s · 0.03 m · 0.01 m |
-| people-table-block | 5/6 · 57.6 s · 0.03 m · 0.01 m | 6/6 · 54.6 s · 0.04 m · 0.01 m |
-| pushed-table-jar | 6/6 · 57.2 s · 0.02 m · 0.01 m | 6/6 · 55.9 s · 0.05 m · 0.03 m |
-| **All** | 95/96 · 60.3 s · 0.03 m · 0.01 m | 95/96 · 60.1 s · 0.04 m · 0.01 m |
+| table-can | 6/6 · 53.3 s · 0.03 m · 0.01 m | 6/6 · 57.5 s · 0.05 m · 0.01 m |
+| table-carton | 6/6 · 68.0 s · 0.02 m · 0.01 m | 6/6 · 66.9 s · 0.04 m · 0.01 m |
+| table-block-12 | 6/6 · 52.4 s · 0.03 m · 0.01 m | 6/6 · 52.8 s · 0.03 m · 0.01 m |
+| table-jar | 6/6 · 46.0 s · 0.02 m · 0.01 m | 6/6 · 44.6 s · 0.04 m · 0.01 m |
+| people-table-block | 5/6 · 57.6 s · 0.03 m · 0.01 m | 6/6 · 53.3 s · 0.03 m · 0.01 m |
+| pushed-table-jar | 6/6 · 57.2 s · 0.02 m · 0.01 m | 6/6 · 55.5 s · 0.05 m · 0.03 m |
+| **All** | 95/96 · 60.2 s · 0.02 m · 0.01 m | 96/96 · 59.2 s · 0.04 m · 0.01 m |
 
-There is little between the two. `fetch_nav.py` failed once: among people it did not find the block on the table. RNE failed once too:
-it walked into someone while it brought the carton.
+There is little between the two. `fetch_nav.py` failed once: among people it did not find the block on the table.
 
 ## Evaluate tidying up
 
@@ -555,16 +554,31 @@ in the row. `--seeds 1,2,3,4,5`:
 
 | Task | fetch_nav.py | RNE |
 | --- | --- | --- |
-| tidy | 5/5 · 254.0 s · 0.03 m · 0.01 m · 20/20 things | 5/5 · 249.4 s · 0.04 m · 0.01 m · 20/20 things |
-| tidy-12 | 5/5 · 277.6 s · 0.02 m · 0.01 m · 20/20 things | 5/5 · 274.3 s · 0.04 m · 0.01 m · 20/20 things |
-| people-tidy | 3/5 · 284.6 s · 0.03 m · 0.01 m · 18/20 things | 4/5 · 303.1 s · 0.04 m · 0.01 m · 19/20 things |
-| pushed-tidy | 5/5 · 280.7 s · 0.03 m · 0.01 m · 20/20 things | 4/5 · 274.1 s · 0.04 m · 0.02 m · 19/20 things |
-| table-tidy | 5/5 · 250.9 s · 0.02 m · 0.01 m · 20/20 things | 5/5 · 236.4 s · 0.04 m · 0.01 m · 20/20 things |
-| people-table-tidy | 5/5 · 277.1 s · 0.03 m · 0.01 m · 20/20 things | 5/5 · 258.7 s · 0.04 m · 0.01 m · 20/20 things |
-| **All** | 28/30 · 269.8 s · 0.03 m · 0.01 m · 118/120 things | 28/30 · 264.4 s · 0.04 m · 0.01 m · 118/120 things |
+| tidy | 5/5 · 252.6 s · 0.03 m · 0.01 m · 20/20 things | 5/5 · 249.0 s · 0.04 m · 0.01 m · 20/20 things |
+| tidy-12 | 5/5 · 277.6 s · 0.03 m · 0.01 m · 20/20 things | 5/5 · 275.5 s · 0.04 m · 0.01 m · 20/20 things |
+| people-tidy | 4/5 · 289.3 s · 0.03 m · 0.01 m · 20/20 things | 5/5 · 289.3 s · 0.04 m · 0.01 m · 20/20 things |
+| pushed-tidy | 5/5 · 284.0 s · 0.03 m · 0.01 m · 20/20 things | 5/5 · 270.8 s · 0.05 m · 0.02 m · 20/20 things |
+| table-tidy | 5/5 · 246.0 s · 0.02 m · 0.01 m · 20/20 things | 5/5 · 235.6 s · 0.04 m · 0.01 m · 20/20 things |
+| people-table-tidy | 5/5 · 264.5 s · 0.03 m · 0.01 m · 20/20 things | 5/5 · 263.2 s · 0.05 m · 0.01 m · 20/20 things |
+| **All** | 29/30 · 268.3 s · 0.03 m · 0.01 m · 120/120 things | 30/30 · 263.9 s · 0.04 m · 0.01 m · 120/120 things |
 
-Successes, time, distance of the things from their places, error of the robot's position, and things in the row. Among people
-the can fell over once for RNE and twice for `fetch_nav.py`. Pushed over, RNE left one thing out once in five runs, and in 4 of 15 with seeds 1 to 15.
+Successes, time, distance of the things from their places, error of the robot's position, and things in the row. `fetch_nav.py` failed once:
+among people it walked into someone.
+
+RNE in more runs, with seeds 1 to 80, 480 in all:
+
+| Task | Succeeded | Things in the row |
+| --- | --- | --- |
+| tidy | 80/80 | 320/320 |
+| tidy-12 | 79/80 | 319/320 |
+| people-tidy | 74/80 | 315/320 |
+| pushed-tidy | 76/80 | 315/320 |
+| table-tidy | 80/80 | 320/320 |
+| people-table-tidy | 78/80 | 318/320 |
+| **All** | 467/480 | 1907/1920 |
+
+In 3 of the 13 that failed it walked into someone, once twelve times, in a corner where the two stood in each other's way. In 6 it did not find a thing or a way to it, or could not take it, once because
+the jar lay against a box and looked like a part of it. In 4 a thing fell over in the row or stood too far off.
 
 ## Limits
 
