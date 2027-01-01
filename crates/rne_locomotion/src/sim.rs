@@ -673,7 +673,7 @@ impl QuadrupedTerrainSim {
                 held: Vec::new(),
             }
         } else {
-            self.step_touching(near, &together, robot_contacts, warm, &tau, &pd, &config)?
+            self.step_touching(near, &together, robot_contacts, warm, (&tau, &pd), &config)?
         };
         self.step_untouched(&touched.held, together, &config)?;
         let step = touched.robot;
@@ -761,14 +761,14 @@ impl QuadrupedTerrainSim {
     }
 
     /// Steps the robot together with the things that `near` touches, and those that touch them.
+    /// Its motors get the torques and the joint control of the pair.
     fn step_touching(
         &mut self,
         mut near: Vec<(ThingContactKey, CoupledContact)>,
         together: &[(ThingContactKey, CoupledContact)],
         robot_contacts: &[ContactPoint],
         warm: Option<Vec<[f64; 3]>>,
-        tau: &[f64],
-        pd: &JointPdControl,
+        (tau, pd): (&[f64], &JointPdControl),
         config: &ContactStepConfig,
     ) -> Result<TouchedStep, LocomotionError> {
         let mut held: Vec<usize> = near.iter().map(|((index, ..), _)| *index).collect();
