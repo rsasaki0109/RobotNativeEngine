@@ -104,6 +104,12 @@ const APPROACH_S: f64 = 25.0;
 const UNSEEN_S: f64 = 3.0;
 /// Someone in its way may keep it from getting on for so long in a stage, in seconds, until it counts.
 const YIELD_S: f64 = 20.0;
+/// Someone who has stood in its way for so long may not get past it. It steps back to so far from them, in metres, at
+/// so many m/s, and stands there for so long.
+const STANDS_OFF_S: f64 = 4.0;
+const GIVES_WAY_M: f64 = 1.6;
+const STEP_BACK_M_S: f64 = 0.2;
+const GIVES_WAY_S: f64 = 2.0;
 /// Pictures put together to measure it.
 const PICTURES: usize = 3;
 
@@ -275,6 +281,9 @@ pub struct Fetch {
     let_go: bool,
     /// How long it has stood for someone in its way in this stage, which does not count, in seconds.
     yielded_s: f64,
+    /// For how long it has stood so since it last walked on, and until when it gives way.
+    stood_s: f64,
+    gives_way_until_s: f64,
     /// Where it saw something then in the odometry's frame, and how often: the nearest last once it has looked all around.
     leads: Vec<(Vec3, usize)>,
     /// Where other things stand on the map, which it leaves there.
@@ -328,6 +337,8 @@ impl Fetch {
             dropped: false,
             let_go: false,
             yielded_s: 0.0,
+            stood_s: 0.0,
+            gives_way_until_s: 0.0,
             leads: Vec::new(),
             others: Vec::new(),
             stage: Stage::Going,
@@ -517,16 +528,31 @@ impl Fetch {
     /// someone is in its way, as navigation does.
     pub fn step(&mut self, senses: &Senses, arm: &mut Arm) -> Go {
         let go = self.act(senses, arm);
+        self.let_pass(go, senses.map, senses.time_s)
+    }
+
+    /// Stands where going on would take it into someone, and steps back if they do not get past it either.
+    pub(crate) fn let_pass(&mut self, go: Go, map: &Nav, now_s: f64) -> Go {
         let Go::Walk([ahead, left, turn]) = go else {
             return go;
         };
-        if [ahead, left] == [0.0; 2] || !senses.map.walks_into([ahead, left]) {
+        let blocked = [ahead, left] != [0.0; 2] && map.walks_into([ahead, left]);
+        if !blocked && now_s >= self.gives_way_until_s {
+            self.stood_s = 0.0;
             return go;
         }
         if self.yielded_s < YIELD_S {
             self.yielded_s += DT_S;
+            self.stood_s += DT_S;
             self.since_s += DT_S;
             self.seen_s += DT_S;
+            if self.stood_s > STANDS_OFF_S
+                && (map.nearest_mover_m() < GIVES_WAY_M || map.comes_against([ahead, left]))
+                && map.may_step_back(STEP_BACK_M_S)
+            {
+                self.gives_way_until_s = now_s + GIVES_WAY_S;
+                return Go::Walk([-STEP_BACK_M_S, 0.0, 0.0]);
+            }
         }
         Go::Walk([0.0, 0.0, turn])
     }

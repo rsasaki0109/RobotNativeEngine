@@ -1,0 +1,1 @@
+- `web/legged_sim`: fetching and tidying up, the quadruped no longer walks into someone who has stood before it for longer than 8 s, or close by a wall, and steps back if neither gets past the other.
