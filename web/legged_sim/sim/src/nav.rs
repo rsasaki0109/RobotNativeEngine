@@ -58,6 +58,11 @@ const UNKNOWN_COST: u8 = 40;
 /// The body's middle keeps this far from what it cannot step on, and further if there is room.
 const CLEAR_M: f64 = 0.27;
 const ROOM_M: f64 = 0.6;
+/// Between walls, if there has been no way for so long, in seconds, it goes this near to them, in metres, and no faster
+/// than so many m/s: the map blurs them by a cell, which may close a narrow way that it came through.
+const TIGHT_AFTER_S: f64 = 1.0;
+const TIGHT_M: f64 = 0.22;
+const TIGHT_M_S: f64 = 0.25;
 /// Over steps higher than this it goes no faster than so many m/s.
 const CAREFUL_STEP_M: f32 = 0.06;
 const CAREFUL_M_S: f64 = 0.4;
@@ -138,6 +143,18 @@ const MOVER_AHEAD_S: f64 = 1.0;
 /// It stops for what would come this near within so many seconds.
 const KEEP_OFF_M: f64 = 0.7;
 const LOOK_AHEAD_S: f64 = 2.0;
+/// What is so high above the floor it stands on is a wall or someone, in metres.
+const UPRIGHT_M: [f64; 2] = [0.7, 1.3];
+/// Half the body's length and width; it keeps so far off anything upright, and looks so far ahead.
+const BODY_HALF_M: [f64; 2] = [0.36, 0.17];
+const BESIDE_M: f64 = 0.05;
+const SOON_S: f64 = 0.5;
+/// What came this near at so many m/s may still stand there for so long, close by a wall it cannot be told from.
+const MET_M: f64 = 2.0;
+const MET_M_S: f64 = 0.1;
+const MET_S: f64 = 10.0;
+/// It needs room so far behind it to step back from someone, in metres.
+const STEP_BACK_M: f64 = 0.25;
 /// Rather than so much further around something that moves, it waits for it to go, in metres.
 const WORTH_M: f64 = 3.0;
 /// On steps higher than this it does not turn round for it either, in metres.
@@ -542,6 +559,10 @@ pub struct Nav {
     looks_elsewhere: u32,
     /// Points of the last whole frame, in the map's frame.
     shown: Vec<Vec3>,
+    /// Points of the last frame as high as legs and bodies, and higher than any thing on a low table.
+    upright: Vec<Vec3>,
+    /// When something last moved near it.
+    met_s: f64,
 }
 
 impl Nav {
@@ -589,6 +610,8 @@ impl Nav {
             started_open: false,
             looks_elsewhere: 0,
             shown: Vec::new(),
+            upright: Vec::new(),
+            met_s: f64::NEG_INFINITY,
         }
     }
 
@@ -1320,11 +1343,15 @@ impl Nav {
         let feet_m = self.odometry.position_m.z + self.lift_m - STANDING_M;
         // What is above the ground, with its place in `points`.
         let (mut upright, mut of) = (Vec::new(), Vec::new());
+        self.upright.clear();
         for (i, point) in points.iter().enumerate() {
             let flat = to_map.transform_point(Vec3::new(point.x, point.y, 0.0));
             let at = Vec3::new(flat.x, flat.y, point.z + self.lift_m);
             if (at.x - here.x_m).hypot(at.y - here.y_m) > MOVER_RANGE_M {
                 continue;
+            }
+            if (UPRIGHT_M[0]..UPRIGHT_M[1]).contains(&(at.z - feet_m)) {
+                self.upright.push(at);
             }
             let Some(index) = index(at) else {
                 continue;
@@ -1346,6 +1373,15 @@ impl Nav {
                 .is_some_and(|on| (Vec3::new(on.x, on.y, 0.0) - at).length() < MOVER_ROOM_M)
         };
         let moves = self.movers.see(&upright, in_way, self.time_s, FRAME_S);
+        let here = Vec3::new(here.x_m, here.y_m, 0.0);
+        if self
+            .movers
+            .around()
+            .iter()
+            .any(|mover| (mover.at - here).length() < MET_M && mover.velocity.length() > MET_M_S)
+        {
+            self.met_s = self.time_s;
+        }
         let mut moving = Vec::new();
         let mut keep = vec![true; points.len()];
         for (((at, _), i), moves) in upright.into_iter().zip(of).zip(moves) {
@@ -1773,8 +1809,12 @@ impl Nav {
 
     /// Plans a way to the goal, around what moves too if `around`.
     fn plan(&mut self, goal: Vec3, around: bool) -> Result<Path2d, PlanError> {
-        let has_none = self.looked_again && self.no_way_s >= LAST_WAY_S;
-        let tries_last = self.open && (self.last_way || has_none);
+        let has_none = if self.open {
+            self.looked_again && self.no_way_s >= LAST_WAY_S
+        } else {
+            self.no_way_s >= TIGHT_AFTER_S
+        };
+        let tries_last = self.last_way || has_none;
         self.last_way = false;
         let found = self.plan_on_map(goal, around);
         if found.is_ok() || !tries_last {
@@ -1807,7 +1847,11 @@ impl Nav {
             }
         }
         let config = CostmapConfig {
-            inscribed_radius_m: CLEAR_M,
+            inscribed_radius_m: if self.last_way && !self.open {
+                TIGHT_M
+            } else {
+                CLEAR_M
+            },
             inflation_radius_m: ROOM_M,
             cost_scaling_factor: 5.0,
             ..CostmapConfig::default()
@@ -1947,13 +1991,14 @@ impl Nav {
     /// Whether going along the path from `along_m` at `speed_m_s` would bring it too near to
     /// something that moves.
     fn meets(&self, path: &Path2d, along_m: f64, speed_m_s: f64) -> bool {
-        self.gets_near_mover(|here, ahead_s| {
+        self.gets_near(self.movers.around().iter(), |here, ahead_s| {
             let at = path.point_at_distance(along_m + speed_m_s * ahead_s);
             at.map_or(here, |at| Vec3::new(at.x, at.y, 0.0))
         })
     }
 
-    /// Whether walking on at so many m/s ahead and to the left would bring it too near to something that moves.
+    /// Whether walking on at so many m/s ahead and to the left would bring it too near to something that moves, or to
+    /// someone who has stopped.
     pub fn walks_into(&self, [ahead_m_s, left_m_s]: [f64; 2]) -> bool {
         let (sin, cos) = self.pose().yaw_rad.sin_cos();
         let speed = Vec3::new(
@@ -1961,14 +2006,66 @@ impl Nav {
             sin * ahead_m_s + cos * left_m_s,
             0.0,
         );
-        self.gets_near_mover(|here, ahead_s| here + speed * ahead_s)
+        self.comes_against([ahead_m_s, left_m_s])
+            || self.gets_near(self.movers.and_standing(), |here, ahead_s| {
+                here + speed * ahead_s
+            })
     }
 
-    /// Whether it gets too near to something that moves, being at `after` in so many seconds.
-    fn gets_near_mover(&self, after: impl Fn(Vec3, f64) -> Vec3) -> bool {
+    /// Whether the body, walking ahead, would soon come against something upright before it or its sides: someone it has
+    /// just met may stand there by a wall and not be told from it. With nobody met, it walks close by walls.
+    pub fn comes_against(&self, command_m_s: [f64; 2]) -> bool {
+        if self.time_s - self.met_s > MET_S {
+            return false;
+        }
+        let from_body = self.pose().inverse();
+        self.upright.iter().any(|point| {
+            let at = from_body.transform_point(Vec3::new(point.x, point.y, 0.0));
+            let at = [at.x, at.y];
+            let within = |moved_s: f64| {
+                (0..2).all(|i| (at[i] - command_m_s[i] * moved_s).abs() < BODY_HALF_M[i] + BESIDE_M)
+            };
+            command_m_s[0] > 0.0 && at[0] > 0.0 && (within(0.5 * SOON_S) || within(SOON_S))
+        })
+    }
+
+    /// How far away the nearest of them is, in metres.
+    pub fn nearest_mover_m(&self) -> f64 {
         let here = self.pose();
         let here = Vec3::new(here.x_m, here.y_m, 0.0);
-        self.movers.around().iter().any(|mover| {
+        let away = |mover: &Mover| (mover.at - here).length();
+        self.movers
+            .and_standing()
+            .map(away)
+            .fold(f64::INFINITY, f64::min)
+    }
+
+    /// Whether it may step back at `speed_m_s`: nobody is there, and as far as the map tells there is room.
+    pub fn may_step_back(&self, speed_m_s: f64) -> bool {
+        let here = self.pose();
+        let (sin, cos) = here.yaw_rad.sin_cos();
+        let ahead_m = REACH_M[0];
+        let stand = Stand {
+            at: [here.x_m + ahead_m * cos, here.y_m + ahead_m * sin],
+            facing_rad: here.yaw_rad,
+            ahead_m,
+            behind_m: STEP_BACK_M,
+            front_m: 0.0,
+        };
+        let floor = self.height_m(Vec3::new(here.x_m, here.y_m, 0.0));
+        floor.is_some_and(|floor| self.room(&stand, floor).is_some())
+            && !self.walks_into([-speed_m_s, 0.0])
+    }
+
+    /// Whether it gets too near to one of `movers`, being at `after` in so many seconds.
+    fn gets_near<'a>(
+        &self,
+        mut movers: impl Iterator<Item = &'a Mover>,
+        after: impl Fn(Vec3, f64) -> Vec3,
+    ) -> bool {
+        let here = self.pose();
+        let here = Vec3::new(here.x_m, here.y_m, 0.0);
+        movers.any(|mover| {
             // One that is too near already must not get nearer.
             let least = KEEP_OFF_M.min((mover.at - here).length() - 0.02);
             (1..=8).any(|part| {
@@ -2069,7 +2166,11 @@ impl Nav {
             f64::INFINITY
         };
         let most = if !self.open {
-            most
+            most.min(if self.last_way {
+                TIGHT_M_S
+            } else {
+                f64::INFINITY
+            })
         } else if self.is_blind(path, closest.arc_length_m) {
             BLIND_M_S
         } else if self.steepest(path, closest.arc_length_m) > GENTLE {
@@ -2348,6 +2449,82 @@ mod tests {
     }
 
     #[test]
+    fn it_does_not_walk_against_someone_by_a_wall_it_cannot_tell_from_it() {
+        let go2 = Quadruped::go2().unwrap();
+        let mut nav = Nav::new(
+            &go2,
+            std::array::from_fn(|joint| [0.0, 0.8, -1.6][joint % 3]),
+        );
+        // Where it met nobody, that is a wall.
+        nav.upright = vec![Vec3::new(0.55, -0.15, 0.9)];
+        assert!(!nav.walks_into([0.35, 0.0]));
+        nav.met_s = nav.time_s - 5.0;
+        assert!(nav.movers().is_empty() && nav.walks_into([0.35, 0.0]));
+        // As slow as at the end of the way it gets nearer, and away it goes at any time.
+        assert!(!nav.walks_into([0.1, 0.0]) && !nav.walks_into([-0.35, 0.0]));
+        // Close by a wall at its side it walks on.
+        nav.upright = vec![Vec3::new(0.3, -0.25, 0.9)];
+        assert!(!nav.walks_into([0.35, 0.0]));
+        // With a wall behind it, it may take its small steps at a table.
+        nav.upright = vec![Vec3::new(-0.4, 0.2, 0.9)];
+        assert!(!nav.walks_into([0.0, 0.12]) && !nav.walks_into([-0.2, 0.0]));
+        assert!(!nav.walks_into([0.35, 0.0]));
+    }
+
+    #[test]
+    fn it_steps_back_from_someone_who_does_not_get_past_it() {
+        let go2 = Quadruped::go2().unwrap();
+        let mut nav = Nav::new(
+            &go2,
+            std::array::from_fn(|joint| [0.0, 0.8, -1.6][joint % 3]),
+        );
+        let box_behind: Vec<usize> = (0..4)
+            .map(|i| index(Vec3::new(-0.55, 0.05 * f64::from(i), 0.0)).unwrap())
+            .collect();
+        for cell in &mut nav.cells {
+            (cell.height_m, cell.count) = (0.0, 9);
+        }
+        let go_on = crate::fetch::Go::Walk([0.3, 0.0, 0.1]);
+        // Someone comes from ahead to 1 m from it and stands there, for longer than it takes to be a part of the house.
+        let walks = |nav: &mut Nav| {
+            let mut errand = crate::fetch::Fetch::new([2.0, 0.0], [0.0, 0.0], 0.0);
+            let mut all = Vec::new();
+            nav.movers = Movers::default();
+            for frame in 0..150 {
+                let time_s = 0.1 * f64::from(frame);
+                let x = (2.2 - 0.6 * time_s).max(1.0);
+                let someone: Vec<_> = (0..30)
+                    .map(|i| {
+                        let (sin, cos) = (f64::from(i) * 0.7).sin_cos();
+                        let up = 0.3 + 0.04 * f64::from(i);
+                        (Vec3::new(x + 0.15 * cos, 0.15 * sin, up), false)
+                    })
+                    .collect();
+                nav.movers.see(&someone, |_| false, time_s, 0.1);
+                let mut go = go_on;
+                for step in 0..50 {
+                    go = errand.let_pass(go_on, nav, time_s + 0.002 * f64::from(step));
+                }
+                let crate::fetch::Go::Walk(speeds) = go else {
+                    panic!("{go:?}");
+                };
+                all.push(speeds);
+            }
+            all
+        };
+        let all = walks(&mut nav);
+        // It stands and waits first, then steps back, and never goes on.
+        assert!(all[10..38].iter().all(|go| *go == [0.0, 0.0, 0.1]));
+        assert!(all[70..].iter().all(|go| go[0] < 0.0), "{all:?}");
+        // With something behind it, it stays.
+        for cell in box_behind {
+            nav.cells[cell].height_m = 0.3;
+        }
+        let all = walks(&mut nav);
+        assert!(all[30..].iter().all(|go| go[0] == 0.0), "{all:?}");
+    }
+
+    #[test]
     fn the_floor_of_a_gully_is_a_drop_only_until_there_is_no_other_way() {
         let go2 = Quadruped::go2().unwrap();
         let mut nav = Nav::new(
@@ -2528,6 +2705,43 @@ mod tests {
         let path = nav.plan_on_map(Vec3::new(2.0, -1.0, 0.0), false).unwrap();
         let start = path.point_at_distance(0.0).unwrap();
         assert!(start.y < 0.1, "{start:?}");
+    }
+
+    #[test]
+    fn a_narrow_way_is_taken_only_if_there_is_no_other() {
+        let go2 = Quadruped::go2().unwrap();
+        // Two long walls with so many cells free between them.
+        let nav = |free: i32| {
+            let mut nav = Nav::new(
+                &go2,
+                std::array::from_fn(|joint| [0.0, 0.8, -1.6][joint % 3]),
+            );
+            let feet_m = (nav.odometry.position_m.z - STANDING_M) as f32;
+            for column in -60_i32..=60 {
+                for row in -60_i32..=60 {
+                    let is_wall = !(-free / 2..free - free / 2).contains(&row);
+                    let at = [column, row].map(|cell| CELL_M * (f64::from(cell) + 0.5));
+                    let cell = &mut nav.cells[index(Vec3::new(at[0], at[1], 0.0)).unwrap()];
+                    let height_m = if is_wall { 1.0 } else { 0.0 };
+                    (cell.height_m, cell.count) = (feet_m + height_m, 9);
+                }
+            }
+            nav
+        };
+        let goal = Vec3::new(2.0, 0.0, 0.0);
+        let finds = |nav: &mut Nav| nav.plan(goal, false).is_ok();
+        assert!(finds(&mut nav(16)));
+        let mut narrow = nav(13);
+        assert!(!finds(&mut narrow));
+        narrow.no_way_s = TIGHT_AFTER_S;
+        assert!(finds(&mut narrow) && narrow.last_way);
+        // It goes on so.
+        narrow.no_way_s = 0.0;
+        assert!(finds(&mut narrow));
+        // The body does not fit through this one.
+        let mut closed = nav(6);
+        closed.no_way_s = TIGHT_AFTER_S;
+        assert!(!finds(&mut closed));
     }
 
     #[test]

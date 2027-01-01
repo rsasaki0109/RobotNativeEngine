@@ -105,12 +105,14 @@ const FLAT: Gait = Gait {
     steadies: 0.0,
 };
 /// On ground not known: shorter steps in time, lower, feet led more softly.
+/// A foot that has to go on down does so as fast as the body does ahead, or the
+/// next step has to be too long.
 const ROUGH: Gait = Gait {
     double_s: 0.10,
     swing_s: 0.38,
     haste: 1.0,
     lift_m: 0.07,
-    sinks_m_s: 0.4,
+    sinks_m_s: 1.0,
     height_m: 0.63,
     foot_weight: 300.0,
     steadies: 20.0,

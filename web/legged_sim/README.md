@@ -127,8 +127,9 @@ far room upstairs or beyond the bank and the gully. Click several places and it 
 - **The ground:** a map of heights in 5 cm cells. Each frame is laid on what was mapped before.
 - **The way:** `rne_nav`'s costmap and planner, once a second. A rise of more than 11 cm
   within 20 cm is an obstacle, and what it has not seen yet is worth a try. Over steps it goes at
-  most 0.4 m/s. If it finds no way it forgets the map further off and looks
-  once more before it gives up.
+  most 0.4 m/s. Its middle keeps 27 cm from walls. In the house, if it has found no way for a second it goes as near as 22 cm,
+  at 0.25 m/s: the map blurs a wall by a cell, which may close a narrow way that it came through. If there is still none it
+  forgets the map further off and looks once more before it gives up.
 
 - **What moves** (`movers.rs`): a group of points that stands apart, is no larger than a person and
   is seen to move. It is kept off the map, which also forgets what is no longer there. What has not moved for a second
@@ -266,7 +267,8 @@ It touched nobody in any of these runs. In the two that failed it fell. People a
 6. There it lowers the thing until the arm feels the floor under it, opens the fingers and takes the hand away.
 
 After a fall it gets up. If it still holds the thing it goes on, and if not it looks for it there. Where people block the way it waits
-four seconds and tries again. On its last steps to a thing it stands still, for up to 20 s, while going on would take it into someone. It says so when it finds nothing, when the thing is wider than 7 cm, when it finds no way, and when it gives up.
+four seconds and tries again. On its last steps to a thing it stands still, for up to 20 s, while going on would take it into someone. If they
+have stood there for 4 s, and may not get past it either, it steps back from them where it has room. Someone who stands close by a wall looks like a part of it, so for 10 s after something has moved near it, it stops for walls right before it too. It says so when it finds nothing, when the thing is wider than 7 cm, when it finds no way, and when it gives up.
 
 The physics is one solve for the robot and what it touches (`rne_locomotion`'s `QuadrupedTerrainSim::add_thing`). The fingers press with 25 N each, and only
 friction holds the thing: it can slip, swing or fall. The weight in the hand acts on the walk. The LiDAR sees the things too, and does not see through the arm.
@@ -278,9 +280,9 @@ Told a place up to 28 cm from the thing, one thing in each run, 80 runs each. It
 | --- | --- | --- |
 | Stairs of 6 cm | 80/80 | 58 s |
 | Stairs of 12 cm | 80/80 | 67 s |
-| Stairs of 6 cm, three people | 79/80 | 66 s |
+| Stairs of 6 cm, three people | 80/80 | 67 s |
 
-In the one that failed it found no way to the can, and someone and it touched twice.
+It touched nobody in any of these runs.
 While it carries something the simulation runs about as fast as while it only walks. Without the arm every run is as it was before there was one.
 
 Your own gait can walk with the arm on its back, which then stays folded. Your own navigation can [fetch things too](#fetching-with-your-own-program).
@@ -341,7 +343,7 @@ robot can walk up to. The robot is told as little as before: the place, up to 28
 - **Away from there** it first walks straight back, and draws the arm in slowly.
 - If the thing is not on the table, it looks for it on the floor around: it may have fallen off.
 
-In the [evaluation](#evaluate-fetching) it brought the thing in 36 of 36 runs with tables, and 638 of 640 things when [tidying up](#evaluate-tidying-up) from them.
+In the [evaluation](#evaluate-fetching) it brought the thing in 36 of 36 runs with tables, and 640 of 640 things when [tidying up](#evaluate-tidying-up) from them.
 Where the thing stood in the end was 4 cm from where it was to go on average.
 
 ### Tidying up
@@ -529,7 +531,7 @@ along x and y each), and where it starts.
 | people-jar | 6/6 · 68.1 s · 0.02 m · 0.01 m | 6/6 · 64.9 s · 0.05 m · 0.01 m |
 | pushed-can | 6/6 · 71.1 s · 0.02 m · 0.01 m | 6/6 · 70.5 s · 0.07 m · 0.03 m |
 | nothing | 6/6 · – · – · – | 6/6 · – · – · – |
-| table-can | 6/6 · 53.3 s · 0.03 m · 0.01 m | 6/6 · 57.5 s · 0.05 m · 0.01 m |
+| table-can | 6/6 · 53.3 s · 0.03 m · 0.01 m | 6/6 · 57.7 s · 0.04 m · 0.01 m |
 | table-carton | 6/6 · 68.0 s · 0.02 m · 0.01 m | 6/6 · 66.9 s · 0.04 m · 0.01 m |
 | table-block-12 | 6/6 · 52.4 s · 0.03 m · 0.01 m | 6/6 · 52.8 s · 0.03 m · 0.01 m |
 | table-jar | 6/6 · 46.0 s · 0.02 m · 0.01 m | 6/6 · 44.6 s · 0.04 m · 0.01 m |
@@ -556,11 +558,11 @@ in the row. `--seeds 1,2,3,4,5`:
 | --- | --- | --- |
 | tidy | 5/5 · 252.6 s · 0.03 m · 0.01 m · 20/20 things | 5/5 · 249.0 s · 0.04 m · 0.01 m · 20/20 things |
 | tidy-12 | 5/5 · 277.6 s · 0.03 m · 0.01 m · 20/20 things | 5/5 · 275.5 s · 0.04 m · 0.01 m · 20/20 things |
-| people-tidy | 4/5 · 289.3 s · 0.03 m · 0.01 m · 20/20 things | 5/5 · 289.3 s · 0.04 m · 0.01 m · 20/20 things |
+| people-tidy | 4/5 · 289.3 s · 0.03 m · 0.01 m · 20/20 things | 5/5 · 291.3 s · 0.04 m · 0.01 m · 20/20 things |
 | pushed-tidy | 5/5 · 284.0 s · 0.03 m · 0.01 m · 20/20 things | 5/5 · 270.8 s · 0.05 m · 0.02 m · 20/20 things |
 | table-tidy | 5/5 · 246.0 s · 0.02 m · 0.01 m · 20/20 things | 5/5 · 235.6 s · 0.04 m · 0.01 m · 20/20 things |
-| people-table-tidy | 5/5 · 264.5 s · 0.03 m · 0.01 m · 20/20 things | 5/5 · 263.2 s · 0.05 m · 0.01 m · 20/20 things |
-| **All** | 29/30 · 268.3 s · 0.03 m · 0.01 m · 120/120 things | 30/30 · 263.9 s · 0.04 m · 0.01 m · 120/120 things |
+| people-table-tidy | 5/5 · 264.5 s · 0.03 m · 0.01 m · 20/20 things | 5/5 · 260.0 s · 0.05 m · 0.01 m · 20/20 things |
+| **All** | 29/30 · 268.3 s · 0.03 m · 0.01 m · 120/120 things | 30/30 · 263.7 s · 0.04 m · 0.01 m · 120/120 things |
 
 Successes, time, distance of the things from their places, error of the robot's position, and things in the row. `fetch_nav.py` failed once:
 among people it walked into someone.
@@ -570,15 +572,15 @@ RNE in more runs, with seeds 1 to 80, 480 in all:
 | Task | Succeeded | Things in the row |
 | --- | --- | --- |
 | tidy | 80/80 | 320/320 |
-| tidy-12 | 79/80 | 319/320 |
-| people-tidy | 74/80 | 315/320 |
+| tidy-12 | 80/80 | 320/320 |
+| people-tidy | 79/80 | 318/320 |
 | pushed-tidy | 76/80 | 315/320 |
 | table-tidy | 80/80 | 320/320 |
-| people-table-tidy | 78/80 | 318/320 |
-| **All** | 467/480 | 1907/1920 |
+| people-table-tidy | 80/80 | 320/320 |
+| **All** | 475/480 | 1913/1920 |
 
-In 3 of the 13 that failed it walked into someone, once twelve times, in a corner where the two stood in each other's way. In 6 it did not find a thing or a way to it, or could not take it, once because
-the jar lay against a box and looked like a part of it. In 4 a thing fell over in the row or stood too far off.
+It walked into nobody. In 3 of the 5 that failed, all after it was pushed over, it could not take a thing it had dropped: the jar lay
+against a box and looked like a part of it, or the can and the jar lay against each other. In 2 a thing fell over in the row or stood too far off.
 
 ## Limits
 
