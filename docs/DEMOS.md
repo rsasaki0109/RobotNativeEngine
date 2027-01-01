@@ -341,12 +341,13 @@ its own state from the simulator, and some motors reach their limits.
 2 cm up or down, a ramp of 10 % up, a flat top and a ramp down. A robot that takes
 it for a floor falls on the ramp. The other one feels the height and the slope with
 the feet that stand, and leads its body and the next foot along them. It pushes only
-on the corners of a sole that have touched, lets a foot sink on when the ground is
-lower than expected, and leaves on its toes when a leg gets nearly straight.*
+on the corners of a sole that have touched, lets a foot go on down, as fast as the
+body goes ahead, when the ground is lower than expected, and leaves on its toes when a
+leg gets nearly straight.*
 
-![A Unitree G1 on rougher ground: the one that only feels it falls on the ramp, the one that sees it with its LiDAR, drawn in colors by height, walks over bumps and both ramps to the end](media/showcase-g1-sees-the-ground.gif)
+![A Unitree G1 on rougher ground: the one that only feels it falls at the top of the ramp, the one that sees it with its LiDAR, drawn in colors by height, walks over bumps and both ramps to the end](media/showcase-g1-sees-the-ground.gif)
 
-*Bumps of 6 cm and ramps of 20 %. Feeling the ground is not enough here. The second
+*Bumps of 6 cm and ramps of 20 %. Feeling the ground is rarely enough here. The second
 robot also sees it with the Mid-360 LiDAR in its head and keeps a map (the colored
 dots, by height). It turns each foot on its way to lie as the ground does where it
 will land, stops the swing at that height, and leads its body along the ground
@@ -356,17 +357,18 @@ ahead. The map is within 1 to 2 mm of the ground under a sole.*
 |---|---|---|---|---|
 | 1 cm | none | 7 of 8 | | |
 | 2 cm | 10 % | 0 of 8 | 8 of 8 | |
-| 3 cm | none | | 4 of 8 | |
-| 4 cm | none | | 4 of 8 | 8 of 8 |
-| 3 cm | 15 % | | 2 of 8 | 8 of 8 |
-| 2 cm | 20 % | | 1 of 8 | 8 of 8 |
-| 6 cm | 20 % | | 0 of 8 | 8 of 8 |
-| 2 cm | 30 % | | | 7 of 8 |
-| 8 cm | 20 % | | | 7 of 8 |
+| 3 cm | none | | 8 of 8 | |
+| 4 cm | none | | 8 of 8 | 8 of 8 |
+| 3 cm | 15 % | | 8 of 8 | 8 of 8 |
+| 2 cm | 20 % | | 8 of 8 | 8 of 8 |
+| 6 cm | 20 % | | 2 of 8 | 8 of 8 |
+| 2 cm | 30 % | | | 8 of 8 |
+| 8 cm | 20 % | | | 6 of 8 |
 | 10 cm | none | | | 6 of 8 |
 
 *Who gets to the end of 11.3 m, on eight grounds from seeds that nothing was tuned
-on (`--sweep`); each film shows the first of them. The bumps are smooth, with no edges or
+on (`--sweep`). The films show the first and the second of them: on the first with
+bumps of 6 cm, feeling is enough. The bumps are smooth, with no edges or
 loose ground, and nothing slips (friction 1), so the robot does not pick better
 places for its feet: it only fits them to where it steps anyway. The LiDAR is
 simulated with its scan pattern and range noise, but it does not see the first
@@ -388,17 +390,17 @@ it is past.*
 
 | Slabs differ by | Stairs | Sunk slabs | Fits its feet to the ground | Picks its places |
 |---|---|---|---|---|
-| 3 cm | 4 cm | none | 5 of 16 | 16 of 16 |
-| 6 cm | none | none | 3 of 16 | 16 of 16 |
-| level | 7 cm | none | 0 of 16 | 14 of 16 |
-| 6 cm | 7 cm | none | 0 of 16 | 14 of 16 |
-| 6 cm | 7 cm | 10 % | 0 of 16 | 9 of 16 |
-| 8 cm | 9 cm | none | 0 of 16 | 5 of 16 |
+| 3 cm | 4 cm | none | 7 of 16 | 16 of 16 |
+| 6 cm | none | none | 2 of 16 | 16 of 16 |
+| level | 7 cm | none | 0 of 16 | 16 of 16 |
+| 6 cm | 7 cm | none | 0 of 16 | 15 of 16 |
+| 6 cm | 7 cm | 10 % | 0 of 16 | 10 of 16 |
+| 8 cm | 9 cm | none | 0 of 16 | 8 of 16 |
 
 *Who gets to the end of 11.3 m, on sixteen grounds from seeds that nothing was tuned
 on (`--sweep`); the film shows the first of the fourth row. Sunk slabs lie 30 cm
-lower. When balance leaves no good place in reach, it still steps on an edge: 95 of
-769 steps in the fourth row, against 108 of 273. All tops are level and nothing slips
+lower. When balance leaves no good place in reach, it still steps on an edge: 109 of
+830 steps in the fourth row, against 106 of 282. All tops are level and nothing slips
 or tips. The robot is told that the first 1 m is flat, and it reads its own position
 and motion from the simulator without noise.
 [source](../examples/178_g1_footholds/main.rs)*
@@ -417,24 +419,24 @@ tells nothing.*
 
 | Rocking slabs | Slick slabs | Feels bumps and ramps | Learns its footing |
 |---|---|---|---|
-| all, by 2 cm | none | 11 of 16 | 16 of 16 |
+| all, by 2 cm | none | 10 of 16 | 16 of 16 |
 | all, by 3 cm | none | 2 of 16 | 11 of 16 |
-| none | all, friction 0.3 | 0 of 16 | 14 of 16 |
+| none | all, friction 0.3 | 0 of 16 | 15 of 16 |
 | none | all, friction 0.1 | 0 of 16 | 16 of 16 |
 | none | half, friction 0.1 | 0 of 16 | 11 of 16 |
 | first half, by 2 cm | second half, friction 0.1 | 0 of 16 | 16 of 16 |
 | half, by 2 cm | half, friction 0.3 | 0 of 16 | 7 of 16 |
-| half, by 2 cm | half, friction 0.1 | 0 of 16 | 0 of 16 |
+| half, by 2 cm | half, friction 0.1 | 0 of 16 | 1 of 16 |
 
 *Who gets to the end of 11.3 m, on sixteen pavings from seeds that nothing was tuned
-on (`--sweep`). They were counted twice: after the first count the way it tells
-sliding was changed, chosen on other seeds. In the last two rows the kinds are mixed,
+on (`--sweep`). They were counted three times: in between, the way it tells
+sliding and how fast a late foot goes down were changed, chosen on other seeds. In the last two rows the kinds are mixed,
 a quarter of the slabs are both, and it mostly falls. The slabs are level at rest. How the feet and the body
 move is read from the simulator without noise; a real robot would have to estimate
 that.
 [source](../examples/179_g1_loose_ground/main.rs)*
 
-![A Unitree G1 that knows its own motion only from its sensors, on slabs that rock, brown, and then on ice, blue: the first robot falls before the ice, the second walks to the end; white footprints beside the colored ones show where it takes its feet to be](media/showcase-g1-own-senses.gif)
+![A Unitree G1 that knows its own motion only from its sensors, on slabs that rock, brown, and then on ice, blue: the first robot steps on the ice, goes backwards and falls, the second walks to the end; white footprints beside the colored ones show where it takes its feet to be](media/showcase-g1-own-senses.gif)
 
 *Nobody tells this robot how it moves. It works that out from an inertial sensor in
 its pelvis, the angles of its joints and switches under its soles, with a Kalman
@@ -447,23 +449,24 @@ footprints are where the robot takes its feet to be.*
 | Ground | Told how it moves | Trusts its feet | Doubts its feet |
 |---|---|---|---|
 | level and firm | 16 of 16 | 16 of 16 | 16 of 16 |
-| friction 0.3 | 16 of 16 | 1 of 16 | 14 of 16 |
-| friction 0.1 | 16 of 16 | 0 of 16 | 10 of 16 |
-| slabs that rock by 2 cm | 14 of 16 | 8 of 16 | 11 of 16 |
-| the same, then friction 0.1 | 14 of 16 | 0 of 16 | 11 of 16 |
-| bumps of 2 cm, ramps of 10 % | 15 of 16 | 9 of 16 | 11 of 16 |
-| bumps of 3 cm, ramps of 15 % | 9 of 16 | 4 of 16 | 2 of 16 |
+| friction 0.3 | 16 of 16 | 0 of 16 | 15 of 16 |
+| friction 0.1 | 16 of 16 | 0 of 16 | 11 of 16 |
+| slabs that rock by 2 cm | 16 of 16 | 3 of 16 | 6 of 16 |
+| the same, then friction 0.1 | 15 of 16 | 0 of 16 | 8 of 16 |
+| bumps of 2 cm, ramps of 10 % | 14 of 16 | 10 of 16 | 13 of 16 |
+| bumps of 3 cm, ramps of 15 % | 15 of 16 | 11 of 16 | 12 of 16 |
 
 *Who gets past 10.6 m, on sixteen grounds each from seeds that nothing was tuned on
 (`--sweep`). All three walk like the robot above that learns its footing. The film
 shows a ground picked from six for the difference to be seen; it is not one of the
 table. A foot that slides for less than 10 ms is taken for one that settles, unless it
-moves faster than 0.3 m/s: on ice a foot shakes to and fro. Without that last rule the
-robot that doubts gets over 6 of the same 16 grounds where ice follows the slabs that
-rock; on the others it makes a difference of two at most. Sixteen grounds are few: on
-sixteen others, without that rule, it got over 10 with bumps of 3 cm, here over 3. The
-robots that doubted their feet and got over were wrong about their tilt by up to 2.1
-degrees, and by up to 1.1 m about where they were in the end: without eyes
+moves faster than 0.3 m/s: on ice a foot shakes to and fro. A foot
+that comes down late goes on down at 1 m/s, as fast as the body goes ahead: at the
+0.4 m/s of before, the robot that doubts gets over 5 of the same 16 grounds with bumps
+of 3 cm, and over 10 where ice follows the slabs that rock. Sixteen grounds are few:
+on sixteen others, with the slower foot, it got over 11 with slabs that rock, here
+over 4. The robots that doubted their feet and got over were wrong about their tilt by
+up to 3.4 degrees, and by up to 1 m about where they were in the end: without eyes
 nothing puts that right. The inertial sensor and the joints have noise, biases and
 offsets; the switches always tell the truth, no sensor is late, and the robot knows
 its own masses and begins at rest where it is told.
