@@ -1579,6 +1579,7 @@ impl Sim {
             floor_m: carrier.floor_m,
             gap_m: carrier.arm.gap_m(joints),
             lag_m: carrier.arm.lag_m(joints),
+            stopped: carrier.arm.stopped(joints),
             picture: picture.as_deref(),
         };
         match fetch.step(&senses, &mut carrier.arm) {

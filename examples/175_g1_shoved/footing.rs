@@ -46,6 +46,9 @@ struct Care {
     /// Sliding that ends sooner than this was only the foot settling, and what it
     /// told of the friction is taken back.
     settles_s: f64,
+    /// A foot that moves faster than this slides, whichever way and for however
+    /// short: on ice it shakes to and fro.
+    fast_m_s: f64,
 }
 
 /// For a robot that knows how it moves.
@@ -55,6 +58,7 @@ const KNOWN: Care = Care {
     span: 5,
     against: -1.0,
     settles_s: 0.02,
+    fast_m_s: f64::INFINITY,
 };
 /// For one that has to tell that from its own sensors.
 const FELT: Care = Care {
@@ -63,6 +67,7 @@ const FELT: Care = Care {
     span: 15,
     against: 0.7,
     settles_s: 0.01,
+    fast_m_s: 0.3,
 };
 
 /// The ground as the feet have found it.
@@ -79,6 +84,8 @@ pub struct Footing {
     /// How long a foot has slid without a break, and the grip before that.
     slid_s: f64,
     before: f64,
+    /// Whether that was fast.
+    fast: bool,
 }
 
 impl Default for Footing {
@@ -91,6 +98,7 @@ impl Default for Footing {
             speeds: VecDeque::new(),
             slid_s: 0.0,
             before: FRICTION,
+            fast: false,
         }
     }
 }
@@ -119,7 +127,7 @@ impl Footing {
         let found = SURE * pull.x.hypot(pull.z) / (GRAVITY_M_S2 + pull.y).max(2.0);
         let trusts = self.grip > ROCKED_GRIP;
         let rocked = if trusts { self.rocked } else { 0.0 };
-        let mut slides = false;
+        let (mut slides, mut fast) = (false, false);
         for (link, pads) in feet {
             let link = &state.motions[*link];
             let turning = link.angular_velocity_world_rad_s;
@@ -136,8 +144,11 @@ impl Footing {
             slides |= flat
                 && slowest.is_some_and(|(size, speed)| {
                     let against = -(pull.x * speed.x + pull.z * speed.z);
+                    let races = size > care.fast_m_s + TURNS_M * tilting;
+                    fast |= races;
                     size > care.slides_m_s + care.loose_m_s * rocked + TURNS_M * tilting
-                        && (care.against <= -1.0
+                        && (races
+                            || care.against <= -1.0
                             || against >= care.against * size * pull.x.hypot(pull.z))
                 });
             let rocks = alone && flat && tilting > ROCKS_RAD_S;
@@ -152,13 +163,15 @@ impl Footing {
                 self.before = self.grip;
             }
             self.slid_s += TICK_S;
+            self.fast |= fast;
             let lower = (found.max(LEAST_GRIP) - self.grip).min(0.0);
             self.grip += lower * TICK_S / TAKES_S;
         } else {
-            if self.slid_s > 0.0 && self.slid_s < care.settles_s {
+            if self.slid_s > 0.0 && self.slid_s < care.settles_s && !self.fast {
                 self.grip = self.before;
             }
             self.slid_s = 0.0;
+            self.fast = false;
             self.grip = (self.grip + TRUSTS * TICK_S).min(FRICTION);
         }
     }

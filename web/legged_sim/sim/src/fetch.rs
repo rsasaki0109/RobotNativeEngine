@@ -60,9 +60,16 @@ const MOST_M: f64 = 0.17;
 const WIDEST_M: f64 = 0.072;
 /// The grip point goes this far below the top, and at least so far above the floor, in metres.
 const DEEP_M: f64 = 0.020;
-const LOW_M: f64 = 0.028;
+const LOW_M: f64 = 0.032;
 /// From so far above it comes straight down, and so far it lifts the thing.
 const ABOVE_M: f64 = 0.10;
+/// On its way down to a thing the open hand has come against something if it is so much higher than it ought to be by
+/// now, in metres, or once it has been sent all the way down. That is the thing itself if it is still so far too high.
+const BUMPS_M: [f64; 2] = [0.012, 0.005];
+/// It is all the way down once it has been sent this near to there for so long, in metres and seconds.
+const DOWN_M: f64 = 0.005;
+const DOWN_S: f64 = 0.15;
+const ON_TOP_M: f64 = 0.015;
 /// Fingers closer together than this hold nothing, in metres.
 const EMPTY_M: f64 = 0.006;
 /// How fast it sets it down, in m/s; how much deeper it tries than the floor should be, and how far the
@@ -95,6 +102,8 @@ const LOOK_S: f64 = 5.0;
 /// It gives up walking up to a thing after so long, and after not seeing it for so long.
 const APPROACH_S: f64 = 25.0;
 const UNSEEN_S: f64 = 3.0;
+/// Someone in its way may keep it from getting on for so long in a stage, in seconds, until it counts.
+const YIELD_S: f64 = 20.0;
 /// Pictures put together to measure it.
 const PICTURES: usize = 3;
 
@@ -183,6 +192,8 @@ pub struct Senses<'a> {
     pub gap_m: f64,
     /// How much higher the hand is than it was sent.
     pub lag_m: f64,
+    /// Where the grip point is from the body, and how much higher than with nothing in its way, in metres.
+    pub stopped: (Vec3, f64),
     /// The camera's points in the body's frame, when there is a new picture.
     pub picture: Option<&'a [Vec3]>,
 }
@@ -260,6 +271,10 @@ pub struct Fetch {
     mapped_s: f64,
     /// It fell with the thing in its hand, which lies somewhere around: it has yet to look for it.
     dropped: bool,
+    /// It fell just as it had let go of the thing, which may well stand where it was to be.
+    let_go: bool,
+    /// How long it has stood for someone in its way in this stage, which does not count, in seconds.
+    yielded_s: f64,
     /// Where it saw something then in the odometry's frame, and how often: the nearest last once it has looked all around.
     leads: Vec<(Vec3, usize)>,
     /// Where other things stand on the map, which it leaves there.
@@ -276,6 +291,10 @@ pub struct Fetch {
     points: Vec<Vec3>,
     pictures: usize,
     grasp: Option<Grasp>,
+    /// Its fingers came down on the thing: it goes up from there and looks at it anew.
+    on_top: bool,
+    /// Since when the hand has been sent all the way down to the thing.
+    down_s: Option<f64>,
     size: Option<Size>,
     /// Height of the grip above the floor while it holds the thing.
     held_m: f64,
@@ -307,6 +326,8 @@ impl Fetch {
             stand: None,
             mapped_s: f64::NEG_INFINITY,
             dropped: false,
+            let_go: false,
+            yielded_s: 0.0,
             leads: Vec::new(),
             others: Vec::new(),
             stage: Stage::Going,
@@ -318,6 +339,8 @@ impl Fetch {
             points: Vec::new(),
             pictures: 0,
             grasp: None,
+            on_top: false,
+            down_s: None,
             size: None,
             held_m: 0.0,
             held_rad: FRAC_PI_2,
@@ -393,6 +416,7 @@ impl Fetch {
                 self.near = at;
                 self.only_floor();
                 self.dropped = true;
+                self.let_go = lets_go;
                 self.leads.clear();
             }
             self.enter(
@@ -422,6 +446,8 @@ impl Fetch {
         self.in_line = false;
         self.since_s = time_s;
         self.there_s = None;
+        self.down_s = None;
+        self.yielded_s = 0.0;
         self.seen_s = time_s;
         self.sightings = 0;
         self.points.clear();
@@ -487,8 +513,25 @@ impl Fetch {
         }
     }
 
-    /// Takes in the sensors, sends the arm, and says where the body goes.
+    /// Takes in the sensors, sends the arm, and says where the body goes. Where it steers by itself it stands while
+    /// someone is in its way, as navigation does.
     pub fn step(&mut self, senses: &Senses, arm: &mut Arm) -> Go {
+        let go = self.act(senses, arm);
+        let Go::Walk([ahead, left, turn]) = go else {
+            return go;
+        };
+        if [ahead, left] == [0.0; 2] || !senses.map.walks_into([ahead, left]) {
+            return go;
+        }
+        if self.yielded_s < YIELD_S {
+            self.yielded_s += DT_S;
+            self.since_s += DT_S;
+            self.seen_s += DT_S;
+        }
+        Go::Walk([0.0, 0.0, turn])
+    }
+
+    fn act(&mut self, senses: &Senses, arm: &mut Arm) -> Go {
         let now_s = senses.time_s;
         let for_s = now_s - self.since_s;
         if arm.is_there() {
@@ -542,6 +585,11 @@ impl Fetch {
                         self.near = [senses.pose.x_m, senses.pose.y_m];
                         self.sort_leads(senses);
                         self.enter(Stage::Searching, now_s);
+                        if self.leads.is_empty() && self.let_go {
+                            self.near = self.home;
+                            self.enter(Stage::Going, now_s);
+                        }
+                        self.let_go = false;
                     }
                 } else if let Some((lead, _)) = self.leads.pop() {
                     self.enter(Stage::Approaching, now_s);
@@ -987,6 +1035,7 @@ impl Fetch {
         });
         if let Some(pitch_rad) = pitch {
             self.grasp = Some(Grasp { pitch_rad, ..grasp });
+            self.on_top = false;
             self.enter(Stage::Reaching, now_s);
         } else {
             self.again(Stage::Approaching, now_s);
@@ -1010,12 +1059,36 @@ impl Fetch {
         });
         // The body sways, the thing does not.
         if let Some(pose) = over(senses, &grasp, up) {
+            if (arm.sent() - arm::grip(&pose)).length() < DOWN_M {
+                self.down_s.get_or_insert(now_s);
+            }
             arm.go(pose);
         }
         let done = there_s > 0.3 || now_s - self.since_s > 4.0;
+        let is_down = self.down_s.is_some_and(|down_s| now_s - down_s > DOWN_S);
+        let (grip, stopped_m) = senses.stopped;
+        let bumps = stopped_m > BUMPS_M[usize::from(is_down)];
         match self.stage {
+            Stage::Reaching if self.on_top && there_s > 0.0 => {
+                self.on_top = false;
+                self.again(Stage::Approaching, now_s);
+            }
             Stage::Reaching if done && now_s - self.since_s > 0.6 => {
                 self.enter(Stage::Lowering, now_s)
+            }
+            Stage::Lowering if bumps => {
+                let is_at = senses.body.position_m + senses.body.rotation * grip;
+                if is_at.z - grasp.at.z > ON_TOP_M {
+                    self.on_top = true;
+                    self.enter(Stage::Reaching, now_s);
+                } else {
+                    // The floor: it takes it from there, and does not push itself away.
+                    self.grasp = Some(Grasp {
+                        at: Vec3::new(grasp.at.x, grasp.at.y, is_at.z),
+                        ..grasp
+                    });
+                    self.enter(Stage::Closing, now_s);
+                }
             }
             Stage::Lowering if done => self.enter(Stage::Closing, now_s),
             Stage::Closing if now_s - self.since_s > 0.8 => {
