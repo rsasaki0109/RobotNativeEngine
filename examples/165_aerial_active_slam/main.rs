@@ -305,6 +305,13 @@ fn pick_anchor(
         })
 }
 
+/// How much of the stretch of `after_m` to the next routine revisit counts as
+/// flown already (m) when a drone finds no other's view in reach: all but
+/// the quarter of `meet_after_m` it flies between asking for a meeting.
+fn flown_before_asking_again_m(after_m: f64, meet_after_m: f64) -> f64 {
+    (after_m - 0.25 * meet_after_m).max(0.0)
+}
+
 /// Whether a revisit along `path` gets there before the exploring ends at
 /// `end_s`. One that does not would only put the landing off: a match that
 /// late hardly makes the map truer.
@@ -1051,15 +1058,23 @@ impl Drone {
                 // Far enough on dead reckoning: go back to an earlier view
                 // for visloc-rs to recognise, or (none reachable) wait for
                 // another stretch before asking again.
-                // With `--meet`, another drone's view first: matching to it
-                // ties the two estimates together (`meet`).
-                self.fix_at_m = self.flown_est_m;
+                // With `--meet`, to another drone's view: matching to it
+                // ties the two estimates together (`meet`). A loop to an own
+                // one hardly makes the estimate truer, so with none of
+                // theirs in reach, explore on and ask again soon.
                 let reach_m = (0.7 * m.revisit_after_m).min(scale().revisit_reach_m);
                 let theirs = pick_anchor(&m.map, &m.shared, others, at, time_s, reach_m);
                 let peer = theirs.is_some();
                 let whose = if peer { "another drone's" } else { "the" };
+                self.fix_at_m = self.flown_est_m;
+                if m.meet && !peer {
+                    self.fix_at_m -= flown_before_asking_again_m(m.revisit_after_m, m.meet_after_m);
+                }
                 match theirs
                     .or_else(|| {
+                        if m.meet {
+                            return None;
+                        }
                         let own = worth_going_back_to(&self.anchors, &self.failed);
                         pick_anchor(&m.map, &own, others, at, time_s, reach_m)
                     })
@@ -2009,6 +2024,15 @@ mod tests {
         assert!(!taken(goal, &[]));
         assert!(!taken(goal, &[at(1.1), at(-2.0)]));
         assert!(taken(goal, &[at(-2.0), at(0.9)]));
+    }
+
+    #[test]
+    fn with_no_other_view_in_reach_a_drone_asks_again_soon() {
+        let (after_m, meet_after_m) = (330.0, 112.0);
+        let left_m = after_m - flown_before_asking_again_m(after_m, meet_after_m);
+        assert!((left_m - 28.0).abs() < 1e-9);
+        // Never later than a whole stretch.
+        assert!(flown_before_asking_again_m(20.0, meet_after_m).abs() < 1e-9);
     }
 
     #[test]

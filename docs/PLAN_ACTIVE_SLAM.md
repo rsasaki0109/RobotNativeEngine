@@ -3188,6 +3188,55 @@ flights would miss an effect of a few points. Nothing collided. What the simulat
 flights cannot show is the visual-inertial odometry's part: the leaning camera
 and the gusts in the IMU.
 
+A full flight with the same drag, wind and gusts (2027-01-01): the last drone
+landed 253 s after take-off, 84.2% was seen, nothing collided, and the drones came
+no closer than 7.0 m. They leaned by 11 degrees on average and 20 at most; the
+flight before, without air, by 7 and 15. Against the six full flights at 330 m
+without air (mean of the three drones, and the lowest and highest flight):
+
+| | Six without air | With air |
+| --- | --- | --- |
+| Odometry alone, mean error (m) | 0.21 (0.18 to 0.23) | 0.26 |
+| Odometry alone, error at the end (m) | 0.30 (0.24 to 0.37) | 0.54 |
+| Odometry alone, drift over 10 s (m) | 0.053 (0.050 to 0.057) | 0.060 |
+| Odometry alone, largest heading error (degrees) | 0.08 (0.07 to 0.09) | 0.11 |
+| Pose steered on, mean error (m) | 0.18 (0.13 to 0.24) | 0.16 |
+
+The odometry was worse than in any of the six on all four counts, by little over
+10 s and by more at the end, where drones 2 and 3 were 0.62 and 0.67 m off. That
+points to an effect of the air, but it is one flight, and it took other paths.
+
+The rules for a drone's own loops did what they were made for: no set of own
+loops turned the steered pose by more than 0.01 degrees, though some loops were
+up to 5.3 degrees off. Its heading was never more than 0.14 degrees off, against
+0.57 in the flight before.
+
+The joint solve left 0.09, 0.21 and 0.11 m. Drone 2's 0.21 m is the largest of all
+seven flights. It met no other drone itself, only drone 1 once matched a frame
+from its first seconds, so nothing corrected what its odometry gained later. Its
+one revisit went to a view of its own, and own loops hardly help.
+
+It went there because no other drone's view was in reach. At 137 s it was at the
+edge of the city, 77 m or more from any of them, but some 260 m by the ways known
+to be free, and a revisit goes 240 m at most. Going back to its own took 29 s, and
+the next revisit was due only 330 m later. Now it explores on instead and asks
+again every 28 m. That was the only such case in the seven flights, and in 267
+routine revisits of the simulated flights at 330 m there was none. So to compare
+the two rules the reach was cut to 100 m (seeds 120 to 127, with the same air),
+which makes the case come up in every flight:
+
+| | Back to its own view | Explore on, ask again | Difference |
+| --- | --- | --- | --- |
+| Seen at 150 s (%) | 65.1 | 70.0 | +4.9 ± 0.9 |
+| Seen in the end (%) | 81.0 | 81.9 | +0.8 ± 1.1 |
+| Meetings | 5.6 | 6.6 | +1.0 ± 1.3 |
+| Map error after the joint solve (m) | 0.14 | 0.12 | -0.02 ± 0.01 |
+
+Nothing collided. At 150 s the one drone is still exploring while the other is on
+its way back; in the end no difference in what is seen shows, and the map is
+truer by little, if at all. The simulated server closes no own loops, so a drone
+hovers the full 6 s at its own view, which counts somewhat against the old rule.
+
 ## Decisions
 
 - P1 scene: the warehouse of example 127 (2026-11-26).
