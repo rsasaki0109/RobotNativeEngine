@@ -127,8 +127,9 @@ far room upstairs or beyond the bank and the gully. Click several places and it 
 - **The ground:** a map of heights in 5 cm cells. Each frame is laid on what was mapped before.
 - **The way:** `rne_nav`'s costmap and planner, once a second. A rise of more than 11 cm
   within 20 cm is an obstacle, and what it has not seen yet is worth a try. Over steps it goes at
-  most 0.4 m/s. If it finds no way it forgets the map further off and looks
-  once more before it gives up.
+  most 0.4 m/s. Its middle keeps 27 cm from walls. In the house, if it has found no way for a second it goes as near as 22 cm,
+  at 0.25 m/s: the map blurs a wall by a cell, which may close a narrow way that it came through. If there is still none it
+  forgets the map further off and looks once more before it gives up.
 
 - **What moves** (`movers.rs`): a group of points that stands apart, is no larger than a person and
   is seen to move. It is kept off the map, which also forgets what is no longer there. What has not moved for a second
