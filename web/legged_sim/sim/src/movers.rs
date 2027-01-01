@@ -27,6 +27,8 @@ const MEMORY_S: f64 = 1.5;
 /// many seconds is a part of the house.
 const MOVED_M: f64 = 0.3;
 const PROVE_S: f64 = 1.0;
+/// Someone who stops right after coming into view has come at least this far, in metres.
+const SHIFTED_M: f64 = 0.15;
 /// So is what has moved, or stands in the robot's way, once it has stood for so long: someone may
 /// have stopped there to let the robot pass.
 const REST_S: f64 = 8.0;
@@ -44,6 +46,8 @@ pub struct Mover {
     from: Vec3,
     since_s: f64,
     moved: bool,
+    /// Whether it has come any way at all.
+    shifted: bool,
     /// Whether it is in the robot's way, or was: the way soon leads past it.
     in_way: bool,
 }
@@ -69,6 +73,7 @@ impl Mover {
         self.at += PLACE_GAIN * off;
         self.velocity = (self.velocity + off * (SPEED_GAIN / dt_s)).clamp_length_max(MOST_M_S);
         self.seen_s = time_s;
+        self.shifted |= (self.at - self.from).length() > SHIFTED_M;
         if (self.at - self.from).length() > MOVED_M {
             self.moved = true;
             (self.from, self.since_s) = (self.at, time_s);
@@ -88,6 +93,12 @@ impl Movers {
     /// Those around now.
     pub fn around(&self) -> &[Mover] {
         &self.around
+    }
+
+    /// Those and whoever has stopped, however long ago: still someone, and not to be walked into.
+    pub fn and_standing(&self) -> impl Iterator<Item = &Mover> {
+        let stopped = |mover: &&Mover| mover.shifted && !self.around.contains(mover);
+        self.around.iter().chain(self.all.iter().filter(stopped))
     }
 
     /// Takes in the points of a frame that are above the ground, each with whether the map has
@@ -165,6 +176,7 @@ impl Movers {
                 // What the map has already has stood long enough.
                 since_s: if mapped { f64::NEG_INFINITY } else { time_s },
                 moved: false,
+                shifted: false,
                 in_way: false,
             });
             return !mapped;
@@ -265,6 +277,7 @@ mod tests {
                     panic!("{:?}", movers.around());
                 };
                 assert!((mover.at - walker).length() < 0.15, "{mover:?}");
+                assert_eq!(movers.and_standing().count(), 1);
                 assert!((mover.velocity.x - 0.6).abs() < 0.1, "{mover:?}");
             }
         }
@@ -291,6 +304,8 @@ mod tests {
             assert!(time_s > 9.0 || last[0], "at {time_s}");
         }
         assert!(!last[0] && movers.around().is_empty());
+        // But it is still someone.
+        assert_eq!(movers.and_standing().count(), 1);
     }
 
     #[test]

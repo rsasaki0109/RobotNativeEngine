@@ -266,7 +266,8 @@ It touched nobody in any of these runs. In the two that failed it fell. People a
 6. There it lowers the thing until the arm feels the floor under it, opens the fingers and takes the hand away.
 
 After a fall it gets up. If it still holds the thing it goes on, and if not it looks for it there. Where people block the way it waits
-four seconds and tries again. On its last steps to a thing it stands still, for up to 20 s, while going on would take it into someone. It says so when it finds nothing, when the thing is wider than 7 cm, when it finds no way, and when it gives up.
+four seconds and tries again. On its last steps to a thing it stands still, for up to 20 s, while going on would take it into someone. If they
+have stood there for 4 s, and may not get past it either, it steps back from them where it has room. Someone who stands close by a wall looks like a part of it, so for 10 s after something has moved near it, it stops for walls right before it too. It says so when it finds nothing, when the thing is wider than 7 cm, when it finds no way, and when it gives up.
 
 The physics is one solve for the robot and what it touches (`rne_locomotion`'s `QuadrupedTerrainSim::add_thing`). The fingers press with 25 N each, and only
 friction holds the thing: it can slip, swing or fall. The weight in the hand acts on the walk. The LiDAR sees the things too, and does not see through the arm.
@@ -278,9 +279,9 @@ Told a place up to 28 cm from the thing, one thing in each run, 80 runs each. It
 | --- | --- | --- |
 | Stairs of 6 cm | 80/80 | 58 s |
 | Stairs of 12 cm | 80/80 | 67 s |
-| Stairs of 6 cm, three people | 79/80 | 66 s |
+| Stairs of 6 cm, three people | 80/80 | 67 s |
 
-In the one that failed it found no way to the can, and someone and it touched twice.
+It touched nobody in any of these runs.
 While it carries something the simulation runs about as fast as while it only walks. Without the arm every run is as it was before there was one.
 
 Your own gait can walk with the arm on its back, which then stays folded. Your own navigation can [fetch things too](#fetching-with-your-own-program).
@@ -556,11 +557,11 @@ in the row. `--seeds 1,2,3,4,5`:
 | --- | --- | --- |
 | tidy | 5/5 · 252.6 s · 0.03 m · 0.01 m · 20/20 things | 5/5 · 249.0 s · 0.04 m · 0.01 m · 20/20 things |
 | tidy-12 | 5/5 · 277.6 s · 0.03 m · 0.01 m · 20/20 things | 5/5 · 275.5 s · 0.04 m · 0.01 m · 20/20 things |
-| people-tidy | 4/5 · 289.3 s · 0.03 m · 0.01 m · 20/20 things | 5/5 · 289.3 s · 0.04 m · 0.01 m · 20/20 things |
+| people-tidy | 4/5 · 289.3 s · 0.03 m · 0.01 m · 20/20 things | 5/5 · 291.3 s · 0.04 m · 0.01 m · 20/20 things |
 | pushed-tidy | 5/5 · 284.0 s · 0.03 m · 0.01 m · 20/20 things | 5/5 · 270.8 s · 0.05 m · 0.02 m · 20/20 things |
 | table-tidy | 5/5 · 246.0 s · 0.02 m · 0.01 m · 20/20 things | 5/5 · 235.6 s · 0.04 m · 0.01 m · 20/20 things |
 | people-table-tidy | 5/5 · 264.5 s · 0.03 m · 0.01 m · 20/20 things | 5/5 · 263.2 s · 0.05 m · 0.01 m · 20/20 things |
-| **All** | 29/30 · 268.3 s · 0.03 m · 0.01 m · 120/120 things | 30/30 · 263.9 s · 0.04 m · 0.01 m · 120/120 things |
+| **All** | 29/30 · 268.3 s · 0.03 m · 0.01 m · 120/120 things | 30/30 · 264.2 s · 0.04 m · 0.01 m · 120/120 things |
 
 Successes, time, distance of the things from their places, error of the robot's position, and things in the row. `fetch_nav.py` failed once:
 among people it walked into someone.
@@ -571,13 +572,13 @@ RNE in more runs, with seeds 1 to 80, 480 in all:
 | --- | --- | --- |
 | tidy | 80/80 | 320/320 |
 | tidy-12 | 79/80 | 319/320 |
-| people-tidy | 74/80 | 315/320 |
+| people-tidy | 77/80 | 315/320 |
 | pushed-tidy | 76/80 | 315/320 |
 | table-tidy | 80/80 | 320/320 |
 | people-table-tidy | 78/80 | 318/320 |
-| **All** | 467/480 | 1907/1920 |
+| **All** | 470/480 | 1907/1920 |
 
-In 3 of the 13 that failed it walked into someone, once twelve times, in a corner where the two stood in each other's way. In 6 it did not find a thing or a way to it, or could not take it, once because
+It walked into nobody. In 6 of the 10 that failed it did not find a thing or a way to it, or could not take it, once because
 the jar lay against a box and looked like a part of it. In 4 a thing fell over in the row or stood too far off.
 
 ## Limits
