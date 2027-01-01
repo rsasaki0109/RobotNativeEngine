@@ -3301,6 +3301,28 @@ from 0.057 to 0.039 m on average. Fitting the position alone, or position and
 turn, helped little; scale is what counts. The limits of the fit were chosen on
 this same flight, so a new one has to confirm the gain.
 
+A third full flight with the same drag and wind, again with other gusts, flew on
+held tracks (2027-01-01): the last drone landed 262 s after take-off, 85.9% was
+seen, nothing collided, and the drones came no closer than 6.8 m. Its images and
+IMU through the odometry again without the holding show what it gave on one and
+the same flight:
+
+| Third flight, drones 1, 2, 3 | Tracks not held | First patches held |
+| --- | --- | --- |
+| Odometry alone, mean error (m) | 0.23, 0.24, 0.24 | 0.10, 0.17, 0.16 |
+| Odometry alone, error at the end (m) | 0.39, 0.48, 0.48 | 0.22, 0.36, 0.34 |
+| Odometry alone, drift over 10 s (m) | 0.061, 0.053, 0.055 | 0.041, 0.050, 0.041 |
+| Odometry alone, height at the end (m) | -0.25, -0.44, -0.14 | -0.06, -0.22, -0.27 |
+| Map error after the joint solve (m) | 0.18, 0.07, 0.10 | 0.10, 0.06, 0.07 |
+
+So the gain holds on a flight the limits were not chosen on, though it is smaller:
+the mean error falls by 40%, where it was half on the second flight. The map after
+the joint solve is truer too, 0.08 m for 0.12 m on average; both columns use the
+meetings found in the flight, which was steered on held tracks. The sinking is not
+cured: with held tracks drones 2 and 3 still end 0.22 and 0.27 m too low, and drone
+3 lower than without. The pose steered on was 0.10 m off on average, against 0.16 m
+in the two flights before. What the holding does to real images is not tested.
+
 ## Decisions
 
 - P1 scene: the warehouse of example 127 (2026-11-26).
