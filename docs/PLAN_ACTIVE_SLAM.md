@@ -3237,6 +3237,92 @@ its way back; in the end no difference in what is seen shows, and the map is
 truer by little, if at all. The simulated server closes no own loops, so a drone
 hovers the full 6 s at its own view, which counts somewhat against the old rule.
 
+A second full flight with the same drag and wind but other gusts, and with the new
+rule (2027-01-01): the last drone landed 265 s after take-off, 82.6% was seen,
+nothing collided, and the drones came no closer than 12.1 m. They leaned as in the
+first, by 10 degrees on average and 20 at most. All three routine revisits found
+another drone's view in reach, so the new rule did not come into play.
+
+| | Six without air | First with air | Second with air |
+| --- | --- | --- | --- |
+| Odometry alone, mean error (m) | 0.21 (0.18 to 0.23) | 0.26 | 0.22 |
+| Odometry alone, error at the end (m) | 0.30 (0.24 to 0.37) | 0.54 | 0.32 |
+| Odometry alone, drift over 10 s (m) | 0.053 (0.050 to 0.057) | 0.060 | 0.057 |
+| Odometry alone, largest heading error (degrees) | 0.08 (0.07 to 0.09) | 0.11 | 0.06 |
+| Pose steered on, mean error (m) | 0.18 (0.13 to 0.24) | 0.16 | 0.16 |
+| Map error after the joint solve, per drone (m) | | 0.09, 0.21, 0.11 | 0.10, 0.12, 0.11 |
+
+On average over the drones the odometry was no worse than without air, so the
+first flight's larger error was not repeated. But one part of it was: drone 3's
+odometry sank, to 0.61 and 0.48 m too low at the end, most of it by 200 s, where
+in the six flights without air its height was within 0.23 m. The other drones show
+no such thing, and drone 1's height was truer than without air. (Every flight draws
+the same IMU noise for the same drone, so the six flights are not fully
+independent of each other.)
+
+Replays of drone 3's second flight through the odometry show where the sinking
+comes from. The simulator's noise can be drawn again and taken out of the IMU's
+record, and the stored poses can be rendered again:
+
+| Replay | Runs | Height off at the end (m) |
+| --- | --- | --- |
+| As flown (repeats the flight exactly) | 1 | -0.48 |
+| IMU noise of two other seeds | 2 | -0.47, -0.49 |
+| No IMU noise | 1 | -0.52 |
+| No IMU noise, feature grid of 40, 45, 55 or 60 px for 50 | 4 | -0.40, -0.34, -0.38, -0.48 |
+| The same without the lean against the air, grid of 40, 45, 50 or 55 px | 4 | -0.28, -0.21, -0.24, -0.08 |
+
+So it is not the noise, and not which features are tracked. Nor is it the IMU's
+record: integrated without its noise, it ends 4 mm from the truth. What is left is
+what the cameras see. In the last row the drone flies the same path with the same
+headings, but leans only as its acceleration asks (7.6 degrees on average for
+10.5), with pictures and IMU to match. At the same four grids the drone sinks by
+0.41 m with the lean and by 0.20 m without. About half of the sinking is thus the
+lean against drag and wind, and the rest the path and what is seen from it. It
+builds up over the whole flight, not at one place. This is one drone in one
+flight; why a leaning camera's tracks pull the height down is not known.
+
+What the cameras see does go wrong in the tracking. visloc-rs finds each point again
+in the image before, 20 times a second and in each camera for itself, and the small
+errors add up: against where the truth puts a track's first pixel, tracks of drone 3
+are 0.16 px off (median) within 0.2 s, 0.48 px after 2 to 4 s and 0.78 px after 4 to
+8 s, on average towards one side. Fitting each track's first patch again to the
+new image, turned and scaled as the view has changed, undoes most of it
+(`config.optical_flow_hold_to_first_patch` in visloc-rs, off by default). The
+second flight's images and IMU through the odometry again:
+
+| Odometry alone, mean error (m) | Drone 1 | Drone 2 | Drone 3 |
+| --- | --- | --- | --- |
+| As flown | 0.14 | 0.16 | 0.35 |
+| First patches held | 0.08 | 0.14 | 0.11 |
+
+Drone 3's height ends 0.01 m off instead of 0.48 m, and the drift over 10 s goes
+from 0.057 to 0.039 m on average. Fitting the position alone, or position and
+turn, helped little; scale is what counts. The limits of the fit were chosen on
+this same flight, so a new one has to confirm the gain.
+
+A third full flight with the same drag and wind, again with other gusts, flew on
+held tracks (2027-01-01): the last drone landed 262 s after take-off, 85.9% was
+seen, nothing collided, and the drones came no closer than 6.8 m. Its images and
+IMU through the odometry again without the holding show what it gave on one and
+the same flight:
+
+| Third flight, drones 1, 2, 3 | Tracks not held | First patches held |
+| --- | --- | --- |
+| Odometry alone, mean error (m) | 0.23, 0.24, 0.24 | 0.10, 0.17, 0.16 |
+| Odometry alone, error at the end (m) | 0.39, 0.48, 0.48 | 0.22, 0.36, 0.34 |
+| Odometry alone, drift over 10 s (m) | 0.061, 0.053, 0.055 | 0.041, 0.050, 0.041 |
+| Odometry alone, height at the end (m) | -0.25, -0.44, -0.14 | -0.06, -0.22, -0.27 |
+| Map error after the joint solve (m) | 0.18, 0.07, 0.10 | 0.10, 0.06, 0.07 |
+
+So the gain holds on a flight the limits were not chosen on, though it is smaller:
+the mean error falls by 40%, where it was half on the second flight. The map after
+the joint solve is truer too, 0.08 m for 0.12 m on average; both columns use the
+meetings found in the flight, which was steered on held tracks. The sinking is not
+cured: with held tracks drones 2 and 3 still end 0.22 and 0.27 m too low, and drone
+3 lower than without. The pose steered on was 0.10 m off on average, against 0.16 m
+in the two flights before. What the holding does to real images is not tested.
+
 ## Decisions
 
 - P1 scene: the warehouse of example 127 (2026-11-26).
