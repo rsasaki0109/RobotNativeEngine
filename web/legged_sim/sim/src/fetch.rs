@@ -125,6 +125,8 @@ pub const MOST_FALLS: u32 = 3;
 const LOOK_ROUND: [f64; 2] = [11.0, 0.65];
 /// Before that it looks at the place on a table for so long, in seconds.
 const LOOK_S: f64 = 5.0;
+/// Seen so often on the floor against the table meanwhile, it is the thing if there is none on the table.
+const BELOW_TIMES: usize = 5;
 /// It gives up walking up to a thing after so long, and after not seeing it for so long.
 const APPROACH_S: f64 = 25.0;
 const UNSEEN_S: f64 = 3.0;
@@ -331,6 +333,8 @@ pub struct Fetch {
     gives_way_until_s: f64,
     /// Where it saw something then in the odometry's frame, and how often: the nearest last once it has looked all around.
     leads: Vec<Lead>,
+    /// The same of what lies on the floor against the table on which it looks for the thing.
+    below: Vec<Lead>,
     /// Where other things stand on the map, which it leaves there.
     others: Vec<[f64; 2]>,
     stage: Stage,
@@ -390,6 +394,7 @@ impl Fetch {
             stood_s: 0.0,
             gives_way_until_s: 0.0,
             leads: Vec::new(),
+            below: Vec::new(),
             others: Vec::new(),
             stage: Stage::Going,
             since_s: time_s,
@@ -481,6 +486,7 @@ impl Fetch {
                 self.dropped = true;
                 self.let_go = lets_go;
                 self.leads.clear();
+                self.below.clear();
             }
             self.enter(
                 if self.dropped {
@@ -551,21 +557,7 @@ impl Fetch {
             ..
         } in found.into_iter().flatten()
         {
-            let is_same = |lead: &&mut Lead| {
-                (lead.at - at).truncate().length() < TRACK_M
-                    && lead.against.is_some() == against.is_some()
-            };
-            let times = 1;
-            match self.leads.iter_mut().find(is_same) {
-                Some(lead) => {
-                    *lead = Lead {
-                        at,
-                        against,
-                        times: lead.times + 1,
-                    }
-                }
-                None => self.leads.push(Lead { at, against, times }),
-            }
+            take_in(&mut self.leads, at, against);
         }
     }
 
@@ -688,7 +680,14 @@ impl Fetch {
             Stage::Searching => {
                 let place = senses.off_map(self.near);
                 self.look_for_table(senses);
-                arm.go(self.looking(0.9));
+                arm.go(
+                    if self.table_m.is_some() && (0.5 * LOOK_S..LOOK_S).contains(&for_s) {
+                        // Not on the table: it may lie right below.
+                        looking(senses.to_level(place).x)
+                    } else {
+                        self.looking(0.9)
+                    },
+                );
                 if self.dropped {
                     self.look_for_dropped(senses);
                     if for_s > LOOK_ROUND[0] {
@@ -708,6 +707,11 @@ impl Fetch {
                     self.go_up(senses);
                 } else if self.sees(senses, place, AROUND_M) {
                     self.go_up(senses);
+                } else if let Some(lead) = self.lead_below(senses, place, for_s) {
+                    // Nothing on the table, but that.
+                    self.only_floor();
+                    self.off_table = true;
+                    self.leads.push(lead);
                 } else if self.table_m.is_some() && for_s > LOOK_S + LOOK_ROUND[0] {
                     // It may have fallen off.
                     self.only_floor();
@@ -799,21 +803,15 @@ impl Fetch {
             self.table_m.map(|_| self.surface_m(senses)),
             false,
         )
-        .or_else(|| {
-            let looks = self.stage == Stage::Searching || self.faces_rad.is_some();
-            if self.table_m.is_some() || !looks {
-                return None;
-            }
-            // Of someone's shoe before their leg the map has nothing.
-            find(&points, around, radius_m, eye, &others, None, true).filter(|found| {
-                let way = found.against.unwrap_or(Vec3::ZERO);
-                self.stand_before(senses, found.middle, way).is_some()
-            })
-        })
         .filter(|found| {
             // Looking on the floor by a table: not the table.
             let raised = || senses.map.raised_m(senses.on_map(found.middle), 0.1);
             !self.off_table || raised().is_none()
+        })
+        .or_else(|| {
+            let looks = self.stage == Stage::Searching || self.faces_rad.is_some();
+            (self.table_m.is_none() && looks)
+                .then(|| self.find_beside(senses, &points, around, radius_m, &others))?
         })
         .filter(|found| {
             self.sightings == 0 || (found.middle - self.at).truncate().length() < TRACK_M
@@ -830,10 +828,54 @@ impl Fetch {
         self.sightings >= 2
     }
 
+    /// What lies there against something high.
+    fn find_beside(
+        &self,
+        senses: &Senses,
+        points: &[Vec3],
+        around: Vec3,
+        radius_m: f64,
+        others: &[Vec3],
+    ) -> Option<Found> {
+        let eye = senses.body.position_m;
+        // Of someone's shoe before their leg the map has nothing.
+        find(points, around, radius_m, eye, others, None, true).filter(|found| {
+            let way = found.against.unwrap_or(Vec3::ZERO);
+            self.stand_before(senses, found.middle, way).is_some()
+        })
+    }
+
+    /// While it looks for the thing on a table: what lies on the floor against that.
+    fn look_beside(&mut self, senses: &Senses, place: Vec3) {
+        let Some(points) = senses.picture else {
+            return;
+        };
+        let points = in_odometry(senses, points);
+        let others: Vec<Vec3> = self.others.iter().map(|at| senses.off_map(*at)).collect();
+        if let Some(found) = self.find_beside(senses, &points, place, AROUND_M, &others) {
+            take_in(&mut self.below, found.middle, found.against);
+        }
+    }
+
+    /// Once it has looked at the table for a while: what it has seen most often on the floor against that.
+    fn lead_below(&mut self, senses: &Senses, place: Vec3, for_s: f64) -> Option<Lead> {
+        self.table_m?;
+        self.look_beside(senses, place);
+        if for_s < LOOK_S {
+            return None;
+        }
+        let most = (self.below.iter().enumerate()).max_by_key(|(_, lead)| lead.times)?;
+        let (index, times) = (most.0, most.1.times);
+        (times >= BELOW_TIMES).then(|| self.below.swap_remove(index))
+    }
+
     /// Where to stand before something at `at` that lies against something high, which is `way` from there and on the map.
     fn stand_before(&self, senses: &Senses, at: Vec3, way: Vec3) -> Option<Stand> {
-        let high = senses.on_map(at + way * AGAINST_M);
-        senses.map.raised_m(high, 0.1)?;
+        // The map may not have all of it yet.
+        let is_high = |m: f64| (senses.map.raised_m(senses.on_map(at + way * m), 0.1)).is_some();
+        if !is_high(AGAINST_M) && !is_high(1.5 * AGAINST_M) {
+            return None;
+        }
         (senses.map).stand_facing(senses.on_map(at), to_map_rad(senses, way))
     }
 
@@ -1469,6 +1511,24 @@ fn over(senses: &Senses, grasp: &Grasp, up_m: f64) -> Option<Pose> {
 
 fn hand_down_rad(pose: Pose) -> f64 {
     pose[1] + pose[2] + pose[3]
+}
+
+/// Something has been seen at `at`, once more or for the first time.
+fn take_in(leads: &mut Vec<Lead>, at: Vec3, against: Option<Vec3>) {
+    let is_same = |lead: &&mut Lead| {
+        (lead.at - at).truncate().length() < TRACK_M && lead.against.is_some() == against.is_some()
+    };
+    let times = 1;
+    match leads.iter_mut().find(is_same) {
+        Some(lead) => {
+            *lead = Lead {
+                at,
+                against,
+                times: lead.times + 1,
+            }
+        }
+        None => leads.push(Lead { at, against, times }),
+    }
 }
 
 fn in_odometry(senses: &Senses, points: &[Vec3]) -> Vec<Vec3> {
