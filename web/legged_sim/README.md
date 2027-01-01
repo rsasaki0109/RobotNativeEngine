@@ -343,7 +343,7 @@ robot can walk up to. The robot is told as little as before: the place, up to 28
 - **Away from there** it first walks straight back, and draws the arm in slowly.
 - If the thing is not on the table, it looks for it on the floor around: it may have fallen off.
 
-In the [evaluation](#evaluate-fetching) it brought the thing in 36 of 36 runs with tables, and 638 of 640 things when [tidying up](#evaluate-tidying-up) from them.
+In the [evaluation](#evaluate-fetching) it brought the thing in 36 of 36 runs with tables, and 640 of 640 things when [tidying up](#evaluate-tidying-up) from them.
 Where the thing stood in the end was 4 cm from where it was to go on average.
 
 ### Tidying up
@@ -572,15 +572,15 @@ RNE in more runs, with seeds 1 to 80, 480 in all:
 | Task | Succeeded | Things in the row |
 | --- | --- | --- |
 | tidy | 80/80 | 320/320 |
-| tidy-12 | 79/80 | 319/320 |
-| people-tidy | 77/80 | 315/320 |
+| tidy-12 | 80/80 | 320/320 |
+| people-tidy | 79/80 | 318/320 |
 | pushed-tidy | 76/80 | 315/320 |
 | table-tidy | 80/80 | 320/320 |
-| people-table-tidy | 78/80 | 318/320 |
-| **All** | 470/480 | 1907/1920 |
+| people-table-tidy | 80/80 | 320/320 |
+| **All** | 475/480 | 1913/1920 |
 
-It walked into nobody. In 6 of the 10 that failed it did not find a thing or a way to it, or could not take it, once because
-the jar lay against a box and looked like a part of it. In 4 a thing fell over in the row or stood too far off.
+It walked into nobody. In 3 of the 5 that failed, all after it was pushed over, it could not take a thing it had dropped: the jar lay
+against a box and looked like a part of it, or the can and the jar lay against each other. In 2 a thing fell over in the row or stood too far off.
 
 ## Limits
 
