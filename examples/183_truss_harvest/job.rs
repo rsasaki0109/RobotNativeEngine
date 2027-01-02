@@ -447,7 +447,10 @@ impl Job {
             let vine = &mut farm.vines[k];
             (came.truss, came.ripe, came.red) = (Some(k), vine.ripe(), vine.red());
             came.off_m = Some(off_hold(vine, &stand));
-            let cut = crosses(vine, &stand, BLADES_UP_M).filter(|(_, place)| within(*place));
+            // The blades come from both sides, and take along what is between them.
+            let cut = crosses(vine, &stand, BLADES_UP_M).filter(|(_, place)| {
+                place.x.abs() < OPEN_M && (JAWS_Z[0]..-0.10).contains(&place.z)
+            });
             let at = at.min(vine.points() - 4);
             came.cut = cut.is_some_and(|(cut, _)| cut <= at);
             let cut = cut.map_or((at, Vec3::ZERO), |(cut, place)| {

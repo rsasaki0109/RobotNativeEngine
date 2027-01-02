@@ -44,6 +44,8 @@ FROM_Z, TO_Z, STEP_M = 0.45, -3.45, 0.3
 SURE, SURE_CUT, SURE_ON_THE_WAY = 0.35, 0.30, 0.12
 # The jaws are longer toward the camera than beyond the grip: they go in so much deeper.
 DEEPER_M = 0.005
+# And so much lower than the mark, where the stalk hangs down rather than leans away.
+LOWER_M = 0.006
 # After the stem was in the way, or the jaws got nothing, the next try differs by this.
 ANOTHER_M = 0.008
 
@@ -110,7 +112,7 @@ def off(stand: np.ndarray, right: float, up: float, back: float) -> np.ndarray:
 
 
 def gripping(at: np.ndarray, turn: float, dip: float, deeper: float) -> np.ndarray:
-    return off(holding(at, turn, dip), 0.0, 0.0, -DEEPER_M - deeper)
+    return off(holding(at, turn, dip), 0.0, -LOWER_M, -DEEPER_M - deeper)
 
 
 def steps(at: np.ndarray, turn: float, dip: float) -> list[np.ndarray]:
