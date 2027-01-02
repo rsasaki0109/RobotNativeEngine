@@ -209,6 +209,17 @@ impl Equations {
         }
     }
 
+    /// Turns a part of a twig, from this free point to the next, by a pair of forces.
+    fn twist(&mut self, from: Option<usize>, way: Vec3, moment: Vec3) {
+        let force = moment.cross(way) / way.length_squared();
+        let on: Shares = [
+            (from, -1.0),
+            (Some(from.map_or(0, |p| p + 1)), 1.0),
+            (None, 0.0),
+        ];
+        self.push(&on, force, (Vec3::Y, 0.0), 0.0);
+    }
+
     /// Solves them; the matrix is symmetric and mostly zero far from its middle.
     fn solve(mut self) -> Vec<Vec3> {
         let n = self.size;
@@ -724,6 +735,11 @@ impl Swing {
                 (free(p + 1), a),
             ];
             equations.push(&on, -more * stiff, (Vec3::X, 0.0), stiff * (DT + 0.002));
+            // The part before holds against it, as what grew bent turns with it.
+            if let Some(q) = p.checked_sub(1) {
+                let moment = (turn * grown).cross(more) * stiff;
+                equations.twist(free(q), rod.points[p] - rod.points[q], moment);
+            }
         }
         // The twig grew under the weight of its fruit, and has that in its wood.
         if let Some(fruit) = twig.fruit.map(|f| &tree.fruits[f]) {
@@ -738,7 +754,7 @@ impl Swing {
             equations.push(&on, load, (Vec3::Y, 0.0), 0.0);
         }
         let mut most = [0.0_f64; 2];
-        most[0] = self.press_twig(tree, now, k, &mut equations);
+        most[0] = self.press_twig(now, k, &mut equations);
         let mut ball = None;
         if let Some(f) = hangs {
             let (found, press_n) = self.hang(tree, now, (f, &turns, &rod), &mut equations);
@@ -773,7 +789,7 @@ impl Swing {
     }
 
     /// Hand and arm press on a twig. Says how much at most.
-    fn press_twig(&self, tree: &Tree, now: &Now, k: usize, equations: &mut Equations) -> f64 {
+    fn press_twig(&self, now: &Now, k: usize, equations: &mut Equations) -> f64 {
         let rod = &self.rods[&k];
         let mut most: f64 = 0.0;
         for p in 0..rod.points.len() - 1 {
@@ -801,7 +817,6 @@ impl Swing {
                 .put(&on, equations);
             }
         }
-        let _ = tree;
         most
     }
 
@@ -837,6 +852,10 @@ impl Swing {
         let back = (turns[segment] * grown + raised - way) * stiff;
         let back = back - normal * back.dot(normal);
         equations.push(&on, back, (normal, -stiff * DT), stiff * DT);
+        let part = rod.points[segment + 1] - rod.points[segment];
+        // The twig grew under this turn, too.
+        let moment = (grown.cross(raised) * stiff) - way.cross(back);
+        equations.twist(segment.checked_sub(1), part, moment);
         let most = self.press(tree, now, f, &ball, mine, equations);
         // Hand and blades push the stalk aside, but not the one that is being cut.
         if self.between_blades != Some(f) {
@@ -935,6 +954,33 @@ mod tests {
         }
         println!("{} fruits, {most} m", swing.balls.len());
         assert!(swing.balls.len() > 3 && most < 2.0e-4, "{most}");
+    }
+
+    #[test]
+    fn twigs_that_are_knocked_come_to_rest() {
+        let tree = Tree::grow(10);
+        let mut swing = Swing::new();
+        let count = tree.twigs.len().min(120);
+        for k in 0..count {
+            swing.wake(&tree, k);
+            let speeds = &mut swing.rods.get_mut(&k).expect("awake").speeds;
+            for (p, speed) in speeds.iter_mut().enumerate().skip(1) {
+                *speed = Vec3::new(1.0, 0.6, -0.8) * (0.15 * p as f64);
+            }
+        }
+        for _ in 0..3000 {
+            for k in 0..count {
+                swing.advance_twig(&tree, &no_hand(), k);
+            }
+        }
+        let far = |k: &usize, rod: &Rod| {
+            let pairs = rod.points.iter().zip(&tree.twigs[*k].points);
+            pairs.map(|(a, b)| (*a - *b).length()).fold(0.0, f64::max)
+        };
+        let mut off: Vec<f64> = swing.rods.iter().map(|(k, rod)| far(k, rod)).collect();
+        off.sort_by(f64::total_cmp);
+        println!("at most {:?} m", &off[count - 5..]);
+        assert!(off[count - 1] < 0.003);
     }
 
     #[test]
