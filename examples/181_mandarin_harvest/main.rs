@@ -24,6 +24,10 @@
 //! `--serve` lends the hand to another program: it asks on its input, line by line, for
 //! pictures or for a grip, and gets them on its output. `pick_by_eye.py` picks that way
 //! with color pictures alone, and `--dataset DIR --replay REPORT.json` renders what it did.
+//! With `--arm` the hand it lends is on an OpenArm v2.0 of true size, which rides with its
+//! crate on a deck that drives and lifts: the hand only gets where the arm does, and stops
+//! where it, the arm or the deck touch another fruit or wood of 4 mm and more.
+//! `--outside` renders a replay from a stand beside the tree.
 
 mod arm;
 mod episode;
@@ -381,6 +385,21 @@ mod tests {
         println!("{rain} pixels of rain, {snow} of snow");
         assert_eq!(dry, 0);
         assert!(rain > 0 && snow > 50, "{rain} {snow}");
+    }
+
+    #[test]
+    fn a_hand_on_an_arm_stops_at_another_fruit() {
+        let tree = Tree::grow(3);
+        let fruit = &tree.fruits[0];
+        let grip = pick::Stand::holding(fruit.at, 0.0, 0.2);
+        let joints = [0.0; 7];
+        let shoulder = grip.at + Vec3::new(3.0, 0.0, 3.0);
+        let arm = arm::Posed { shoulder, joints };
+        let touches = |gone: &[usize], but| arm.touches((&grip, 0.0), &tree, gone, but);
+        // A closed hand is where the fruit is, and its blades are.
+        assert!(touches(&[], None).is_some());
+        let all: Vec<usize> = (0..tree.fruits.len()).collect();
+        assert_ne!(touches(&all, None), Some(arm::Struck::Fruit));
     }
 
     #[test]
