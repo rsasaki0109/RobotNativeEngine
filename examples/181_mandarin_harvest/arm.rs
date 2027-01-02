@@ -361,15 +361,18 @@ pub(crate) fn follows(shoulder: Vec3, ways: &[Stand]) -> Option<f64> {
 }
 
 /// Where to put the shoulder for a hand that goes along these stands and back, and
-/// brings the `crated`th fruit into the crate. It stays
-/// where it is if that will do. With a `home`, a stand and the shoulder there, the
-/// hand comes from it and goes back to it as the deck drives.
+/// brings the `crated`th fruit into the crate. It stays where it is, or near, if that
+/// will do. With a `home`, a stand and the shoulder there, the hand comes from it and
+/// goes back to it as the deck drives. `rides` has the last word.
 pub(crate) fn station(
     now: Option<Vec3>,
     ways: &[Stand],
     crated: usize,
     home: Option<(Stand, Vec3)>,
+    rides: impl Fn(Vec3) -> bool,
 ) -> Option<Vec3> {
+    /// So many of the places that look good are tried.
+    const TRIED: usize = 60;
     let can = |shoulder: Vec3| {
         if shoulder.y - DECK_M < LOWEST_M {
             return None;
@@ -392,25 +395,34 @@ pub(crate) fn station(
         all.extend(home);
         follows(shoulder, &all)
     };
-    if let Some(now) = now.filter(|now| can(*now).is_some()) {
-        return Some(now);
+    if let Some(now) = now {
+        let steps = [0.0, 0.04, -0.04, 0.08, -0.08];
+        let mut near: Vec<Vec3> = Vec::new();
+        for x in steps {
+            for y in steps {
+                near.extend(steps.map(|z| Vec3::new(x, y, z)));
+            }
+        }
+        near.sort_by(|a, b| a.length().total_cmp(&b.length()));
+        let mut near = near.into_iter().map(|by| now + by);
+        if let Some(found) = near.find(|at| can(*at).is_some() && rides(*at)) {
+            return Some(found);
+        }
     }
     let last = ways.last()?;
     let grip = last.pose().transform_point(GRIP);
-    let (mut best, mut least) = (None, f64::INFINITY);
+    let mut found: Vec<(f64, Vec3)> = Vec::new();
     for x in [-0.32, -0.24, -0.16, -0.08, 0.0, 0.08, 0.16] {
         for y in [-0.16, -0.08, 0.0, 0.08, 0.16, 0.24, 0.32, 0.40] {
             for z in [0.40, 0.45, 0.50, 0.55, 0.60, 0.65] {
                 let shoulder = grip + Vec3::new(x, y, z);
-                let Some(cost) = can(shoulder) else { continue };
-                let cost = cost - 0.6 * z;
-                if cost < least {
-                    (best, least) = (Some(shoulder), cost);
-                }
+                found.extend(can(shoulder).map(|cost| (cost - 0.6 * z, shoulder)));
             }
         }
     }
-    best
+    found.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut found = found.into_iter().map(|(_, at)| at).take(TRIED);
+    found.find(|at| rides(*at))
 }
 
 /// What an arm does in one pick.
@@ -553,7 +565,7 @@ mod tests {
     #[test]
     fn the_arm_picks_from_all_sides_and_gets_into_its_crate() {
         let tree = Tree::grow(3);
-        let (mut cannot, mut stuck, mut most) = (0, 0, [0.0_f64; 7]);
+        let (mut cannot, mut most) = (0, [0.0_f64; 7]);
         let mut count = 0;
         for (n, at) in [[0.0, 1.0, 0.6], [0.4, 0.8, 0.5], [-0.6, 1.45, 0.5]]
             .iter()
@@ -571,35 +583,30 @@ mod tests {
                     let first = Way {
                         stand: look,
                         took_s: 0.8,
-                        shoulder: station(None, &[look], 0, None),
+                        shoulder: station(None, &[look], 0, None, |_| true),
                     };
                     assert!(first.shoulder.is_some());
-                    let Some(shoulder) =
-                        station(None, &ways, n, first.shoulder.map(|at| (look, at)))
-                    else {
-                        println!("cannot: {at:?} {turn} {dip}");
-                        cannot += 1;
-                        continue;
-                    };
-                    let mut all = vec![first];
-                    all.extend(ways.iter().enumerate().map(|(k, stand)| Way {
-                        stand: *stand,
-                        took_s: if k == 0 { 4.5 } else { 0.8 },
-                        shoulder: Some(shoulder),
-                    }));
                     let came = Outcome {
                         fruit: 0,
                         cuts: true,
                         holds: true,
                         struck: 0,
                     };
-                    let pick = Pick::along(&tree, &all, (Some(came), true), first, n);
-                    let Some(ride) = Ride::of(&pick, None, pick.long_s) else {
-                        let until = (0..)
-                            .map(|k| 0.1 * f64::from(k))
-                            .find(|t| Ride::of(&pick, None, *t).is_none());
-                        println!("stuck: {at:?} {turn} {dip} at {until:?} s");
-                        stuck += 1;
+                    let ride = |shoulder: Vec3| {
+                        let mut all = vec![first];
+                        all.extend(ways.iter().enumerate().map(|(k, stand)| Way {
+                            stand: *stand,
+                            took_s: if k == 0 { 4.5 } else { 0.8 },
+                            shoulder: Some(shoulder),
+                        }));
+                        let pick = Pick::along(&tree, &all, (Some(came), true), first, n);
+                        Ride::of(&pick, None, pick.long_s)
+                    };
+                    let home = first.shoulder.map(|at| (look, at));
+                    let found = station(None, &ways, n, home, |at| ride(at).is_some());
+                    let Some(ride) = found.and_then(ride) else {
+                        println!("cannot: {at:?} {turn} {dip}");
+                        cannot += 1;
                         continue;
                     };
                     for pair in ride.steps.windows(2) {
@@ -611,8 +618,8 @@ mod tests {
                 }
             }
         }
-        println!("{cannot} cannot, {stuck} stuck of {count}; fastest {most:.2?} rad/s");
+        println!("{cannot} cannot of {count}; fastest {most:.2?} rad/s");
         // The deck does not get low enough for some at 0.8 m.
-        assert!(cannot + stuck <= 5);
+        assert!(cannot <= 5);
     }
 }

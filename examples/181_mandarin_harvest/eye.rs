@@ -74,7 +74,7 @@ impl Rider {
 
     /// Goes back to look at the tree from here.
     fn begin(&mut self, tree: &Tree, stand: Stand) -> Value {
-        let Some(shoulder) = station(None, &[stand], 0, None) else {
+        let Some(shoulder) = station(None, &[stand], 0, None, |_| true) else {
             return json!({ "reached": false });
         };
         let way = Way {
@@ -90,21 +90,49 @@ impl Rider {
         json!({ "reached": true, "shoulder": shoulder.to_array(), "took_s": STEP_S })
     }
 
-    /// Goes on to this stand, and is to go to these afterwards.
-    fn go(&mut self, tree: &Tree, gone: &[usize], stand: Stand, then: &[Stand]) -> Value {
-        let no = json!({ "reached": false });
+    /// The way to this stand with the shoulder there at the end.
+    fn way_to(&self, stand: Stand, shoulder: Vec3) -> Way {
         let last = self.ways[self.ways.len() - 1];
-        let ahead: Vec<Stand> = std::iter::once(stand).chain(then.iter().copied()).collect();
-        let now = last.shoulder.filter(|_| self.ways.len() > 1);
-        let Some(shoulder) = station(now, &ahead, self.crated, self.home()) else {
-            return no;
-        };
         let far = last.shoulder.map_or(0.0, |at| (at - shoulder).length());
-        let way = Way {
+        Way {
             stand,
             took_s: (1.9 * far / DRIVE_M_S).max(STEP_S),
             shoulder: Some(shoulder),
+        }
+    }
+
+    /// Where the shoulder is to be for these stands, so that the arm can also bring
+    /// a fruit into the crate and come back.
+    fn station(&self, tree: &Tree, ahead: &[Stand]) -> Option<Vec3> {
+        let last = self.ways.last()?;
+        let now = last.shoulder.filter(|_| self.ways.len() > 1);
+        let came = Outcome {
+            fruit: 0,
+            cuts: true,
+            holds: true,
+            struck: 0,
         };
+        station(now, ahead, self.crated, self.home(), |shoulder| {
+            let mut ways = self.ways.clone();
+            ways.push(self.way_to(ahead[0], shoulder));
+            ways.extend(ahead[1..].iter().map(|stand| Way {
+                stand: *stand,
+                took_s: STEP_S,
+                shoulder: Some(shoulder),
+            }));
+            let pick = Pick::along(tree, &ways, (Some(came), true), ways[0], self.crated);
+            Ride::of(&pick, self.from, pick.long_s).is_some()
+        })
+    }
+
+    /// Goes on to this stand, and is to go to these afterwards.
+    fn go(&mut self, tree: &Tree, gone: &[usize], stand: Stand, then: &[Stand]) -> Value {
+        let no = json!({ "reached": false });
+        let ahead: Vec<Stand> = std::iter::once(stand).chain(then.iter().copied()).collect();
+        let Some(shoulder) = self.station(tree, &ahead) else {
+            return no;
+        };
+        let way = self.way_to(stand, shoulder);
         let begins = 0.4 + self.ways[1..].iter().map(|way| way.took_s).sum::<f64>();
         let ends = begins + way.took_s;
         self.ways.push(way);
@@ -247,7 +275,9 @@ impl Lent {
         };
         if asked["can"].is_array() {
             let can = self.rider.as_ref().is_none_or(|rider| {
-                station(None, &all(&asked["can"]), rider.crated, rider.home()).is_some()
+                rider
+                    .station(&self.grove.tree, &all(&asked["can"]))
+                    .is_some()
             });
             return (json!({ "can": can }), Vec::new());
         }
