@@ -364,6 +364,7 @@ impl Farm {
             // Neither right nor wrong: those that are about to be ripe, and far ones.
             let counts = vine.ripe() && deep < COUNTS_M;
             let seen = vine.hangs()
+                && deep < COUNTS_M
                 && (-1..=1).any(|dy| {
                     (-1..=1).any(|dx| {
                         let (x, y) = (u as i64 + dx, v as i64 + dy);

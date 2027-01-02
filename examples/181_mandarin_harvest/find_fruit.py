@@ -92,27 +92,30 @@ class Finder(nn.Module):
 class Takes:
     """Pictures and labels of a folder, read once."""
 
-    def __init__(self, folder: Path, count: int | None = None):
+    def __init__(self, folder: Path, count: int | None = None, skips_far: bool = False):
         self.pictures, self.labels = [], []
         for file in sorted(folder.glob("episode-*/episode.json"))[:count]:
             for k, frame in enumerate(json.loads(file.read_text())["frames"]):
                 picture = Image.open(file.parent / f"rgb-{k:04}.png").convert("RGB")
                 assert picture.size == (WIDE, HIGH), picture.size
                 self.pictures.append(np.asarray(picture))
-                self.labels.append(labels(frame))
+                self.labels.append(labels(frame, skips_far))
 
 
-def labels(frame: dict) -> dict[str, np.ndarray]:
-    """Boxes with whether they count, and cuts with whether they are seen."""
+def labels(frame: dict, skips_far: bool = False) -> dict[str, np.ndarray]:
+    """Boxes with whether they count, and cuts with whether they are seen. A cut that is
+    too far is wrong to mark, or if `skips_far`, like one that is not seen."""
     boxes, cuts = [], []
     for fruit in frame["fruits"]:
         left, top, right, low = fruit["box_px"]
         big = min(right - left, low - top) >= LEAST_PX
         boxes.append([left, top, right, low, big and fruit["shows"] >= LEAST_SHOWN])
         cut = fruit["cut"]
-        if cut and cut["depth_m"] < CUT_WITHIN_M:
+        near = cut and cut["depth_m"] < CUT_WITHIN_M
+        if cut and (near or skips_far):
             mm_a_px = 1000 * cut["depth_m"] / frame["camera"]["fx_px"]
-            cuts.append([*cut["px"], cut["seen"], fruit["number"] == frame["target"], mm_a_px])
+            seen = near and cut["seen"]
+            cuts.append([*cut["px"], seen, fruit["number"] == frame["target"], mm_a_px])
     return {
         "boxes": np.array(boxes, dtype=np.float32).reshape(-1, 5),
         "cuts": np.array(cuts, dtype=np.float32).reshape(-1, 5),
@@ -197,7 +200,7 @@ def spots_loss(guess: torch.Tensor, want: torch.Tensor, counts: torch.Tensor, su
 def train(args: argparse.Namespace) -> None:
     torch.manual_seed(args.seed)
     chance = np.random.default_rng(args.seed)
-    takes = Takes(args.data, args.takes)
+    takes = Takes(args.data, args.takes, args.skip_far)
     net = Finder()
     print(f"{len(takes.pictures)} pictures, {sum(p.numel() for p in net.parameters())} weights")
     learn = torch.optim.AdamW(net.parameters(), lr=args.rate, weight_decay=1e-4)
@@ -436,6 +439,7 @@ def main() -> None:
     part.add_argument("data", type=Path)
     part.add_argument("model", type=Path)
     part.add_argument("--takes", type=int, help="only the first so many takes")
+    part.add_argument("--skip-far", action="store_true", help="no mark is wrong far away")
     part.add_argument("--steps", type=int, default=3000)
     part.add_argument("--batch", type=int, default=8)
     part.add_argument("--rate", type=float, default=2e-3)

@@ -40,7 +40,12 @@ AHEAD = -math.pi / 2
 ROW_M, ROW_OFF_M = 0.64, 0.06
 # The cart looks from here to there, a step at a time.
 FROM_Z, TO_Z, STEP_M = 0.45, -3.45, 0.3
-SURE, SURE_CUT = 0.35, 0.30
+# How sure a mark must be to begin with a truss, and on the way to it.
+SURE, SURE_CUT, SURE_ON_THE_WAY = 0.35, 0.30, 0.12
+# The jaws are longer toward the camera than beyond the grip: they go in so much deeper.
+DEEPER_M = 0.005
+# After the stem was in the way, or the jaws got nothing, the next try differs by this.
+ANOTHER_M = 0.008
 
 
 class Example:
@@ -104,6 +109,10 @@ def off(stand: np.ndarray, right: float, up: float, back: float) -> np.ndarray:
     return moved
 
 
+def gripping(at: np.ndarray, turn: float, dip: float, deeper: float) -> np.ndarray:
+    return off(holding(at, turn, dip), 0.0, 0.0, -DEEPER_M - deeper)
+
+
 def steps(at: np.ndarray, turn: float, dip: float) -> list[np.ndarray]:
     """Where the hand looks from on its way: to both sides first, which tells how far."""
     by = ((0.08, 0.02, 0.26), (-0.07, 0.03, 0.20), (0.0, 0.015, 0.11))
@@ -115,7 +124,7 @@ def meet(sights: list[tuple[np.ndarray, np.ndarray]]) -> np.ndarray:
     a = np.diag([1.0 / ROW_OFF_M**2, 0.0, 0.0])
     b = a @ np.array([ROW_M, 0.0, 0.0])
     at = None
-    for _ in range(4):
+    for _ in range(8):
         left, right = a.copy(), b.copy()
         for stand, mark in sights:
             way = line_of_sight(stand, *mark)
@@ -123,6 +132,10 @@ def meet(sights: list[tuple[np.ndarray, np.ndarray]]) -> np.ndarray:
             deep = 0.4 if at is None else max(to_picture(stand, at)[2], 0.05)
             # A pixel or so, which is the less the nearer.
             weight = 1.0 / (1.2 * deep / FOCAL) ** 2
+            if at is not None and len(sights) > 2:
+                # A mark that is off from where the others say is likely another stalk.
+                miss = np.linalg.norm(to_picture(stand, at)[:2] - mark)
+                weight /= 1.0 + (miss / 2.5) ** 2
             left += weight * flat
             right += weight * flat @ stand[:3]
         at = np.linalg.solve(left, right)
@@ -133,23 +146,26 @@ class Picker:
     def __init__(self, example: Example, find):
         self.example, self.find = example, find
         self.tries: list[dict] = []
-        # Where a stalk was held or something went wrong, not to be tried again.
+        # Where a stalk was held, or nothing came of it twice: not to be tried again.
         self.left: list[np.ndarray] = []
+        self.failed: list[np.ndarray] = []
         self.ran_into: list[tuple[np.ndarray, float]] = []
+        # Where to reach deeper or less deep next time.
+        self.learned: list[tuple[np.ndarray, float]] = []
 
     def look(self, stand: np.ndarray, **more) -> tuple[dict, np.ndarray, np.ndarray]:
         answer, picture = self.example.look(stand, **more)
         if picture is None:
             return answer, np.zeros((0, 5)), np.zeros((0, 3))
         boxes, cuts = self.find(picture)
-        return answer, boxes[boxes[:, 4] > SURE], cuts[cuts[:, 2] > SURE_CUT]
+        return answer, boxes[boxes[:, 4] > SURE], cuts[cuts[:, 2] > SURE_ON_THE_WAY]
 
     def choose(self, stand: np.ndarray, boxes: np.ndarray, cuts: np.ndarray) -> np.ndarray | None:
         """The mark of the ripe truss in the near row that shows best."""
         best = []
         for left, top, right, low, sure in boxes:
             wide, high = right - left, low - top
-            for u, v, mark in cuts:
+            for u, v, mark in cuts[cuts[:, 2] > SURE_CUT]:
                 # Its stalk comes from just above it.
                 if not (left - 0.5 * wide < u < right + 0.5 * wide):
                     continue
@@ -165,14 +181,18 @@ class Picker:
                 best.append((sure + 0.5 * mark - 0.5 * abs(at[2] - stand[2]), u, v))
         return np.array(max(best)[1:]) if best else None
 
+    def deeper(self, at: np.ndarray) -> float:
+        return sum(by for p, by in self.learned if np.linalg.norm(p - at) < 0.06)
+
     def side(self, at: np.ndarray, ahead: int = 0) -> tuple[float, float] | None:
         """A side to come from that the arm can, and where nothing was hit yet."""
         hit = [turn for p, turn in self.ran_into if np.linalg.norm(p - at) < 0.06]
+        deeper = self.deeper(at)
         for turn in (0.0, 0.25, -0.25, 0.45, -0.45):
             if any(abs(turn - t) < 0.2 for t in hit):
                 continue
             for dip in (0.1, 0.25):
-                if self.example.can([*steps(at, turn, dip)[ahead:], holding(at, turn, dip)]):
+                if self.example.can([*steps(at, turn, dip)[ahead:], gripping(at, turn, dip, deeper)]):
                     return turn, dip
         return None
 
@@ -191,9 +211,10 @@ class Picker:
             self.left.append(at)
             return "no way there"
         turn, dip = side
+        deeper = self.deeper(at)
         touched, told = None, {"looks": 1}
         for k in range(3):
-            ahead = [*steps(at, turn, dip)[k:], holding(at, turn, dip)]
+            ahead = [*steps(at, turn, dip)[k:], gripping(at, turn, dip, deeper)]
             went, boxes, cuts = self.look(
                 ahead[0], open=k > 0, then=[way.tolist() for way in ahead[1:]]
             )
@@ -208,10 +229,11 @@ class Picker:
                 sights.append((ahead[0], np.array(min(near)[1:])))
                 at = meet(sights)
             told["looks"] += 1
-        told |= {"marks": len(sights), "at": at.tolist(), "turn": turn, "dip": dip}
+        told |= {"reached": went["reached"], "marks": len(sights), "at": at.tolist(), "turn": turn, "dip": dip}
         answer = {}
-        if touched is None and went["reached"] and len(sights) >= 3:
-            answer = self.example.ask({"grip": holding(at, turn, dip).tolist()})
+        # Two lines of sight will do if the last is from near.
+        if touched is None and went["reached"] and len(sights) >= 2:
+            answer = self.example.ask({"grip": gripping(at, turn, dip, deeper).tolist()})
             touched = answer.get("touched")
         grips = "truth" in answer
         if not grips:
@@ -220,10 +242,18 @@ class Picker:
         told |= {"grips": grips, "holds": answer.get("holds", False), "touched": touched}
         told |= {"truth": answer.get("truth"), "time_s": answer.get("time_s")}
         self.tries.append(told)
+        again = any(np.linalg.norm(at - other) < 0.08 for other in self.failed)
         if touched:
-            self.ran_into.append((at, turn))
+            # A stem is behind the stalk: less deep will do. Else from another side.
+            if touched == "stem":
+                self.learned.append((at, -ANOTHER_M))
+            else:
+                self.ran_into.append((at, turn))
+            (self.left if again else self.failed).append(at)
             return f"ran into {touched}"
-        self.left.append(at)
+        if grips and not told["holds"]:
+            self.learned.append((at, ANOTHER_M))
+        (self.left if told["holds"] or again else self.failed).append(at)
         return "holds" if told["holds"] else "has nothing" if grips else "turned around"
 
 
