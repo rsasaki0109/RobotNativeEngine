@@ -9,7 +9,7 @@ use std::sync::Arc;
 pub(crate) const LEAF_LOOKS: [usize; 2] = [4, 2];
 
 /// Smooth noise about zero, up to about one, that repeats after `period`.
-fn noise(x: f64, y: f64, period: i64, seed: u64) -> f64 {
+pub(crate) fn noise(x: f64, y: f64, period: i64, seed: u64) -> f64 {
     let hash = |i: i64, j: i64| {
         let (i, j) = (i.rem_euclid(period) as u64, j.rem_euclid(period) as u64);
         let mut z =
@@ -28,7 +28,7 @@ fn noise(x: f64, y: f64, period: i64, seed: u64) -> f64 {
 }
 
 /// Noise over noise, each finer; `cells` across the picture to begin with.
-fn rough(u: f64, v: f64, cells: i64, layers: u32, seed: u64) -> f64 {
+pub(crate) fn rough(u: f64, v: f64, cells: i64, layers: u32, seed: u64) -> f64 {
     let (mut sum, mut part, mut n) = (0.0, 0.5, cells);
     for layer in 0..layers {
         sum += part * noise(u * n as f64, v * n as f64, n, seed + u64::from(layer));
@@ -38,17 +38,21 @@ fn rough(u: f64, v: f64, cells: i64, layers: u32, seed: u64) -> f64 {
     sum
 }
 
-fn mix(a: [f64; 3], b: [f64; 3], t: f64) -> [f64; 3] {
+pub(crate) fn mix(a: [f64; 3], b: [f64; 3], t: f64) -> [f64; 3] {
     let t = t.clamp(0.0, 1.0);
     [0, 1, 2].map(|k| a[k] + (b[k] - a[k]) * t)
 }
 
-fn times(a: [f64; 3], f: f64) -> [f64; 3] {
+pub(crate) fn times(a: [f64; 3], f: f64) -> [f64; 3] {
     a.map(|c| c * f)
 }
 
 /// A picture from a color for each `(u, v)`, `v` upward, in sRGB from 0 to 255.
-fn picture(wide: usize, high: usize, color: impl Fn(f64, f64) -> [f64; 3]) -> Arc<ImageFrame> {
+pub(crate) fn picture(
+    wide: usize,
+    high: usize,
+    color: impl Fn(f64, f64) -> [f64; 3],
+) -> Arc<ImageFrame> {
     let mut rgba = Vec::with_capacity(wide * high * 4);
     for row in 0..high {
         for column in 0..wide {
@@ -64,7 +68,7 @@ fn picture(wide: usize, high: usize, color: impl Fn(f64, f64) -> [f64; 3]) -> Ar
 }
 
 /// A map of bumps from a height for each `(u, v)`, in parts of the picture.
-fn bumps(wide: usize, high: usize, height: impl Fn(f64, f64) -> f64) -> Arc<ImageFrame> {
+pub(crate) fn bumps(wide: usize, high: usize, height: impl Fn(f64, f64) -> f64) -> Arc<ImageFrame> {
     let (du, dv) = (0.5 / wide as f64, 0.5 / high as f64);
     picture(wide, high, |u, v| {
         let x = (height(u - du, v) - height(u + du, v)) / (2.0 * du);
@@ -76,7 +80,7 @@ fn bumps(wide: usize, high: usize, height: impl Fn(f64, f64) -> f64) -> Arc<Imag
 
 /// How close to a side vein, from 0 to 1; `across` goes from -1 to 1, `along`
 /// from 0 at the stalk to 1 at the tip.
-fn side_vein(across: f64, along: f64, seed: u64) -> f64 {
+pub(crate) fn side_vein(across: f64, along: f64, seed: u64) -> f64 {
     let bent = along - 0.20 * across.abs() + 0.06 * across * across;
     let shift = if across > 0.0 { 0.5 } else { 0.0 };
     let wobble = 0.12 * noise(along * 6.0 + 3.0, across * 2.0 + 9.0, 64, seed);
@@ -85,7 +89,7 @@ fn side_vein(across: f64, along: f64, seed: u64) -> f64 {
     (1.0 - (1.0 - off) / 0.13).max(0.0) * (1.0 - across.abs()).clamp(0.0, 0.5) * 2.0
 }
 
-fn mid_vein(across: f64, along: f64) -> f64 {
+pub(crate) fn mid_vein(across: f64, along: f64) -> f64 {
     (1.0 - across.abs() / (0.055 * (1.15 - along))).max(0.0)
 }
 
