@@ -1,12 +1,14 @@
 //! One take: a grove, its light, and a hand that picks in it.
 
-use crate::arm::{crate_on, Posed, Ride, RIDE_HZ};
+use crate::arm::Posed;
 use crate::form::Chance;
 use crate::grove::{scene, Grove, Seen, Thing};
 use crate::hand::GRIP;
 use crate::paint::Ground;
 use crate::pick::{crate_pose, plan, Moment, Phase, Pick};
 use crate::pile::{Lying, Pile};
+use crate::swing::Bent;
+use crate::tree::Fruit;
 use crate::weather::Weather;
 use rne_math::{Quat, Transform3, Vec3};
 use rne_render::Camera;
@@ -154,6 +156,8 @@ pub(crate) struct Frame {
     pub(crate) moment: Moment,
     /// The arm behind the hand.
     pub(crate) arm: Option<Posed>,
+    /// What it pushed aside on the tree.
+    pub(crate) bent: Option<Bent>,
     /// The fruit that the hand is after.
     pub(crate) target: usize,
     /// Fruits off the tree, and those of them that the hand put into the crate,
@@ -186,6 +190,8 @@ pub(crate) struct Shot {
     /// What moves; the items of the picture begin with what stands still.
     pub(crate) things: Vec<Thing>,
     pub(crate) seen: Vec<Seen>,
+    /// The fruits of the tree, where they are now.
+    pub(crate) fruits: Vec<Fruit>,
 }
 
 impl Episode {
@@ -196,21 +202,14 @@ impl Episode {
         Self::play(setting, grove, picks, frames_hz)
     }
 
-    /// Goes through these picks.
+    /// Goes through these picks without an arm, past twigs that do not bend.
     pub(crate) fn play(setting: Setting, grove: Grove, picks: Vec<Pick>, frames_hz: f64) -> Self {
         let mut pile = Pile::new(setting.seed, setting.crated);
         let before = pile.lying().len();
         let mut frames = Vec::new();
         let (mut gone, mut crated) = (Vec::new(), Vec::new());
-        let (mut start_s, mut follow) = (0.0, None);
+        let mut start_s = 0.0;
         for pick in &picks {
-            let ride = pick.shoulder(0.0).map(|_| {
-                // An arm that cannot go on as it is begins anew.
-                Ride::of(pick, follow, pick.long_s)
-                    .or_else(|| Ride::of(pick, None, pick.long_s))
-                    .expect("the arm follows")
-            });
-            follow = ride.as_ref().map(|ride| ride.end);
             let cut_off_s = pick.cut_off_s();
             let fruit = &grove.tree.fruits[pick.fruit];
             let hung = Transform3 {
@@ -230,11 +229,7 @@ impl Episode {
             for k in 0..(pick.long_s * frames_hz).round() as usize {
                 let time_s = k as f64 / frames_hz;
                 let moment = pick.at(time_s);
-                let step = (time_s * RIDE_HZ).round() as usize;
-                let arm = ride.as_ref().map(|ride| ride.steps[step]);
-                let into = arm
-                    .map_or_else(crate_pose, |arm| crate_on(arm.shoulder))
-                    .inverse();
+                let into = crate_pose().inverse();
                 let mut held = None;
                 if moment.cut && !pick.holds {
                     if gone.last() != Some(&pick.fruit) {
@@ -268,7 +263,8 @@ impl Episode {
                 frames.push(Frame {
                     time_s: start_s + time_s,
                     moment,
-                    arm,
+                    arm: None,
+                    bent: None,
                     target: pick.fruit,
                     gone: gone.clone(),
                     crated: crated.clone(),
@@ -340,7 +336,9 @@ pub(crate) fn shoot(
     view: Option<Transform3>,
 ) -> Shot {
     let eye = view.unwrap_or_else(|| now.moment.stand.pose());
-    let (things, seen) = grove.now(now, eye.translation);
+    let bent = now.bent.as_ref().map(|bent| bent.tree(&grove.tree));
+    let tree = bent.as_ref().unwrap_or(&grove.tree);
+    let (things, seen) = grove.now(tree, now, eye.translation);
     let mut prepared = PreparedScene::upon(grove.prepared.clone(), &scene(&things));
     let first = grove.still.len();
     prepared.shine_through(|item| things[item - first].through);
@@ -353,5 +351,6 @@ pub(crate) fn shoot(
         output,
         things,
         seen,
+        fruits: tree.fruits.clone(),
     }
 }

@@ -5,7 +5,7 @@
 
 use crate::hand::GRIP;
 use crate::pick::{into_crate, Pick, Stand, ARM_TURN, ROLLS_BACK_M};
-use crate::tree::{distance, Tree};
+use crate::tree::{distance, Tree, STIFF_M};
 use rne_math::{Quat, Transform3, Vec3};
 use std::f64::consts::{FRAC_PI_2, FRAC_PI_4, PI, TAU};
 
@@ -188,25 +188,6 @@ fn gap((a, b): (Vec3, Vec3), (c, d): (Vec3, Vec3)) -> f64 {
     .fold(best, f64::min)
 }
 
-/// What an arm runs into.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Struck {
-    Wood,
-    Fruit,
-}
-
-impl Struck {
-    pub(crate) const fn name(self) -> &'static str {
-        match self {
-            Self::Wood => "wood",
-            Self::Fruit => "fruit",
-        }
-    }
-}
-
-/// Wood as thick as this and more does not give way, by half.
-const STIFF_M: f64 = 0.002;
-
 /// An arm on its deck, at an instant.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Posed {
@@ -215,27 +196,10 @@ pub(crate) struct Posed {
 }
 
 impl Posed {
-    /// The fruit or the stiff wood that it touches, except this fruit.
-    pub(crate) fn touches(
-        &self,
-        hand: (&Stand, f64),
-        tree: &Tree,
-        gone: &[usize],
-        but: Option<usize>,
-    ) -> Option<Struck> {
-        let mut lines = hand_lines(hand.0, hand.1).to_vec();
+    /// Hand, arm, and the edges of deck and crate as thick lines, the fingers first.
+    pub(crate) fn lines(&self, hand: &Stand, half_gap_m: f64) -> Vec<Thick> {
+        let mut lines = hand_lines(hand, half_gap_m).to_vec();
         lines.extend(limbs(self.shoulder, &self.joints));
-        let fruit = tree.fruits.iter().enumerate().any(|(k, fruit)| {
-            Some(k) != but
-                && !gone.contains(&k)
-                && lines
-                    .iter()
-                    .any(|(a, b, r)| distance(fruit.at, *a, *b).0 < r + fruit.radius_m)
-        });
-        if fruit {
-            return Some(Struck::Fruit);
-        }
-        // The edge of the deck, and the upper edge of the crate.
         for (left, right, y, front, r) in [
             (-0.25, 0.59, -DECK_M, -0.20, 0.05),
             (0.25, 0.55, CRATE_AT.y + 0.26, -0.22, 0.03),
@@ -245,14 +209,18 @@ impl Posed {
             lines.push((corner(left, front), corner(left, 0.25), r));
             lines.push((corner(right, front), corner(right, 0.25), r));
         }
+        lines
+    }
+
+    /// Whether any of it touches wood that does not give way.
+    pub(crate) fn touches_wood(&self, hand: &Stand, half_gap_m: f64, tree: &Tree) -> bool {
+        let lines = self.lines(hand, half_gap_m);
         let wood = tree.lines.iter().filter(|(_, _, r)| *r >= STIFF_M);
-        wood.into_iter()
-            .any(|(from, to, thick)| {
-                lines
-                    .iter()
-                    .any(|(a, b, r)| gap((*a, *b), (*from, *to)) < r + thick)
-            })
-            .then_some(Struck::Wood)
+        wood.into_iter().any(|(from, to, thick)| {
+            lines
+                .iter()
+                .any(|(a, b, r)| gap((*a, *b), (*from, *to)) < r + thick)
+        })
     }
 }
 
@@ -461,25 +429,6 @@ impl Ride {
         }
         Some(Self { steps, end: arm })
     }
-
-    /// The first step between these times at which hand, arm or deck touch a fruit,
-    /// except this one, or wood that does not give way.
-    pub(crate) fn bump(
-        &self,
-        pick: &Pick,
-        [from_s, until_s]: [f64; 2],
-        tree: &Tree,
-        gone: &[usize],
-        but: Option<usize>,
-    ) -> Option<(f64, Struck)> {
-        let step = |time_s: f64| (time_s * RIDE_HZ).round() as usize;
-        (step(from_s)..=step(until_s).min(self.steps.len() - 1)).find_map(|k| {
-            let time_s = k as f64 / RIDE_HZ;
-            let hand = pick.at(time_s);
-            let found = self.steps[k].touches((&hand.stand, hand.half_gap_m), tree, gone, but)?;
-            Some((time_s, found))
-        })
-    }
 }
 
 #[cfg(test)]
@@ -584,6 +533,7 @@ mod tests {
                         stand: look,
                         took_s: 0.8,
                         shoulder: station(None, &[look], 0, None, |_| true),
+                        open: false,
                     };
                     assert!(first.shoulder.is_some());
                     let came = Outcome {
@@ -595,6 +545,7 @@ mod tests {
                     let ride = |shoulder: Vec3| {
                         let mut all = vec![first];
                         all.extend(ways.iter().enumerate().map(|(k, stand)| Way {
+                            open: false,
                             stand: *stand,
                             took_s: if k == 0 { 4.5 } else { 0.8 },
                             shoulder: Some(shoulder),

@@ -7,12 +7,16 @@ use crate::weather::{leaf_beads, Weather};
 use rne_math::{Quat, Vec3};
 use rne_render::TriangleMesh;
 use std::f64::consts::{PI, TAU};
+use std::sync::Arc;
 
 /// Half height of the crown, and its middle above the ground.
 const CROWN_M: [f64; 2] = [0.88, 1.18];
 /// Where the trunk ends.
 const FORK_M: f64 = 0.32;
 const TWIGS: usize = 820;
+/// Half as thick as the twigs that bend, and the least that wood is which does not.
+pub(crate) const THIN_M: f64 = 0.0019;
+pub(crate) const STIFF_M: f64 = 0.002;
 /// How wide a fruit is for its height.
 pub(crate) const FLATNESS: f64 = 0.84;
 /// Where a stalk is cut, above the top of the fruit.
@@ -31,6 +35,20 @@ pub(crate) struct Leaf {
     fold: f64,
     wave: f64,
     look: usize,
+    /// On which twig it grows, and so many of its points from the root.
+    pub(crate) twig: usize,
+    pub(crate) along_twig: f64,
+}
+
+/// A twig that bends, from thicker wood to its tip.
+#[derive(Clone, Debug)]
+pub(crate) struct Twig {
+    pub(crate) points: Vec<Vec3>,
+    /// So many of them are old wood without leaves.
+    pub(crate) old: usize,
+    /// Which way the wood goes before it.
+    pub(crate) ahead: Vec3,
+    pub(crate) fruit: Option<usize>,
 }
 
 /// A mandarin.
@@ -46,26 +64,37 @@ pub(crate) struct Fruit {
     pub(crate) tint: [f32; 3],
     /// From the twig to the fruit.
     pub(crate) stalk: Vec<Vec3>,
+    /// How it is turned from how it grew.
+    pub(crate) lean: Quat,
+    /// On which twig it hangs, and so many of its points from the root.
+    pub(crate) twig: usize,
+    pub(crate) along_twig: f64,
+    /// Stiff wood around it.
+    pub(crate) near_wood: Vec<(Vec3, Vec3, f64)>,
 }
 
 impl Fruit {
     /// Top of the fruit, where the stalk begins.
     pub(crate) fn top(&self) -> Vec3 {
-        self.at + Vec3::Y * (self.radius_m * FLATNESS * 0.93)
+        self.at + self.lean * Vec3::Y * (self.radius_m * FLATNESS * 0.93)
     }
 
     /// Where its stalk is to be cut.
     pub(crate) fn cut(&self) -> Vec3 {
-        self.top() + Vec3::Y * CUT_M
+        self.top() + self.lean * Vec3::Y * CUT_M
+    }
+
+    pub(crate) fn rotation(&self) -> Quat {
+        self.lean * Quat::from_rotation_y(self.turn)
     }
 }
 
 /// A tree that stands at the origin.
 #[derive(Clone, Debug)]
 pub(crate) struct Tree {
-    /// Bark of the branches, and green of the twigs.
-    pub(crate) wood: TriangleMesh,
-    pub(crate) green: TriangleMesh,
+    /// Bark of the branches that do not bend.
+    pub(crate) wood: Arc<TriangleMesh>,
+    pub(crate) twigs: Vec<Twig>,
     pub(crate) leaves: Vec<Leaf>,
     pub(crate) fruits: Vec<Fruit>,
     /// Branches as lines: from, to, and how thick.
@@ -81,7 +110,7 @@ struct Node {
 }
 
 /// Branches that reach all these places, each from the nearest wood there is.
-fn branches(ends: &[Vec3], chance: &mut Chance) -> Vec<Node> {
+fn branches(ends: &[Vec3], chance: &mut Chance) -> (Vec<Node>, Vec<usize>) {
     let mut nodes = vec![Node {
         at: Vec3::ZERO,
         parent: 0,
@@ -110,20 +139,22 @@ fn branches(ends: &[Vec3], chance: &mut Chance) -> Vec<Node> {
     };
     let fork = grow(&mut nodes, 0, Vec3::new(0.02, FORK_M, -0.02), 0.05);
     let heart = nodes[fork].at;
-    let mut order: Vec<&Vec3> = ends.iter().collect();
-    order.sort_by(|a, b| (**a - heart).length().total_cmp(&(**b - heart).length()));
-    for end in order {
+    let mut order: Vec<(usize, &Vec3)> = ends.iter().enumerate().collect();
+    order.sort_by(|a, b| (*a.1 - heart).length().total_cmp(&(*b.1 - heart).length()));
+    let mut tips = vec![0; ends.len()];
+    for (k, end) in order {
         let way = |node: &Node| (node.at - *end).length() + 0.45 * node.down_m;
         let nearest = (fork..nodes.len())
             .min_by(|a, b| way(&nodes[*a]).total_cmp(&way(&nodes[*b])))
             .unwrap_or(fork);
         let mut tip = grow(&mut nodes, nearest, *end, 0.10);
+        tips[k] = tip;
         while tip != 0 {
             nodes[tip].bears += 1.0;
             tip = nodes[tip].parent;
         }
     }
-    nodes
+    (nodes, tips)
 }
 
 /// A twig from `from` on: it goes out and bends down under its load.
@@ -174,8 +205,8 @@ impl Tree {
             }
         }
         let ends: Vec<Vec3> = shoots.iter().map(|shoot| shoot.0).collect();
-        let nodes = branches(&ends, &mut chance);
-        let (mut wood, mut green) = (Form::default(), Form::default());
+        let (nodes, tips) = branches(&ends, &mut chance);
+        let mut wood = Form::default();
         let mut lines = Vec::new();
         let thick = |bears: f64| 0.0019 * bears.max(1.0).powf(0.47);
         for node in &nodes[1..] {
@@ -183,22 +214,18 @@ impl Tree {
             let (r, s) = (thick(node.bears), thick(before.bears.min(node.bears * 1.4)));
             lines.push((before.at, node.at, r));
             let sides = if r > 0.01 { 10 } else { 6 };
-            wood.tube(&[(before.at, s), (node.at, r)], sides);
+            if r >= STIFF_M {
+                wood.tube(&[(before.at, s), (node.at, r)], sides);
+            }
         }
         let mut tree = Self {
-            wood: wood.finish(),
-            green: TriangleMesh {
-                positions: Vec::new(),
-                normals: Vec::new(),
-                texcoords: Vec::new(),
-                indices: Vec::new(),
-                skinning: None,
-            },
+            wood: Arc::new(wood.finish()),
+            twigs: Vec::new(),
             leaves: Vec::new(),
             fruits: Vec::new(),
             lines,
         };
-        for (from, way) in shoots {
+        for ((from, way), tip) in shoots.into_iter().zip(tips) {
             let out = (way + chance.direction() * 0.55).normalize();
             let points = twig(
                 from,
@@ -206,20 +233,34 @@ impl Tree {
                 chance.within(0.16, 0.30),
                 chance.within(0.06, 0.2),
             );
-            let drawn: Vec<(Vec3, f64)> = points
-                .iter()
-                .enumerate()
-                .map(|(k, p)| (*p, 0.0019 - 0.00014 * k as f64))
-                .collect();
-            green.tube(&drawn, 6);
             tree.lines
-                .extend(points.windows(2).map(|p| (p[0], p[1], 0.0019)));
+                .extend(points.windows(2).map(|p| (p[0], p[1], THIN_M)));
+            // Back to where thicker wood holds it.
+            let (mut chain, mut node) = (Vec::new(), tip);
+            while thick(nodes[node].bears) < STIFF_M && node != 0 {
+                node = nodes[node].parent;
+                chain.push(nodes[node].at);
+            }
+            chain.reverse();
+            let before = nodes[nodes[node].parent].at;
+            tree.twigs.push(Twig {
+                old: chain.len(),
+                ahead: (nodes[node].at - before).normalize_or(Vec3::Y),
+                points: chain.into_iter().chain(points.iter().copied()).collect(),
+                fruit: None,
+            });
             tree.leaf_out(&points, way, &mut chance);
             if chance.is(0.24) {
                 tree.bear(&points, &mut chance);
             }
         }
-        tree.green = green.finish();
+        let stiff: Vec<_> = tree.lines.iter().filter(|line| line.2 >= STIFF_M).collect();
+        for fruit in &mut tree.fruits {
+            let near = stiff
+                .iter()
+                .filter(|(a, b, _)| distance(fruit.at, *a, *b).0 < 0.2);
+            fruit.near_wood = near.map(|line| **line).collect();
+        }
         // No leaf goes through a fruit.
         let fruits = &tree.fruits;
         tree.leaves.retain(|leaf| {
@@ -238,7 +279,8 @@ impl Tree {
         let mut turn = chance.within(0.0, TAU);
         let old = chance.is(0.05);
         for k in 0..count {
-            let (base, way) = along(points, (k as f64 + 0.6) / count as f64);
+            let part = (k as f64 + 0.6) / count as f64;
+            let (base, way) = along(points, part);
             turn += 2.4 + chance.within(-0.3, 0.3);
             let side = Quat::from_axis_angle(way, turn) * way.any_orthonormal_vector();
             let last = k + 1 == count;
@@ -265,12 +307,39 @@ impl Tree {
                 } else {
                     fresh[chance.one_of(fresh.len())]
                 },
+                twig: self.twigs.len() - 1,
+                along_twig: self.on_twig(part, points),
             });
         }
     }
 
+    /// A share of a new shoot, in points of the twig that it is the end of.
+    fn on_twig(&self, part: f64, points: &[Vec3]) -> f64 {
+        let old = self.twigs[self.twigs.len() - 1].old;
+        old as f64 + part * (points.len() - 1) as f64
+    }
+
+    /// The twigs as they are now: of old wood, and green.
+    pub(crate) fn draw_twigs(&self) -> [TriangleMesh; 2] {
+        let (mut wood, mut green) = (Form::default(), Form::default());
+        for twig in &self.twigs {
+            if twig.old > 0 {
+                let old = twig.points[..=twig.old].iter();
+                let drawn: Vec<(Vec3, f64)> = old.map(|p| (*p, THIN_M)).collect();
+                wood.tube(&drawn, 6);
+            }
+            let new = twig.points[twig.old..].iter().enumerate();
+            let drawn: Vec<(Vec3, f64)> = new
+                .map(|(k, p)| (*p, THIN_M - 0.00014 * k as f64))
+                .collect();
+            green.tube(&drawn, 6);
+        }
+        [wood.finish(), green.finish()]
+    }
+
     fn bear(&mut self, points: &[Vec3], chance: &mut Chance) {
-        let (from, way) = along(points, chance.within(0.35, 1.0));
+        let part = chance.within(0.35, 1.0);
+        let (from, way) = along(points, part);
         let radius_m = chance.within(0.025, 0.032);
         let stalk = stalk(from, way, chance.within(0.035, 0.085));
         let at = stalk[stalk.len() - 1] - Vec3::Y * (radius_m * FLATNESS * 0.93);
@@ -285,6 +354,9 @@ impl Tree {
         if !clear || !free || at.y < 0.25 {
             return;
         }
+        let twig = self.twigs.len() - 1;
+        self.twigs[twig].fruit = Some(self.fruits.len());
+        let along_twig = self.on_twig(part, points);
         let (green, bright) = (chance.within(0.0, 1.0).powi(4), chance.within(0.85, 1.08));
         self.fruits.push(Fruit {
             at,
@@ -296,6 +368,10 @@ impl Tree {
                 bright as f32,
             ],
             stalk,
+            lean: Quat::IDENTITY,
+            twig,
+            along_twig,
+            near_wood: Vec::new(),
         });
     }
 }
@@ -340,6 +416,12 @@ impl Leaf {
             leaf.turn(worst.1);
         }
         leaf
+    }
+
+    /// Moves it with its twig.
+    pub(crate) fn carry(&mut self, to: Vec3, by: Quat) {
+        self.base = to;
+        self.turn(by);
     }
 
     fn turn(&mut self, by: Quat) {

@@ -156,10 +156,13 @@ pub(crate) struct Pick {
     /// Where the shoulder of its arm is, if it has one, and goes in the same way.
     shoulder: Option<Vec3>,
     drives: Vec<(f64, f64, Vec3)>,
+    /// When an arm opens its blades, and when it shuts them if it is not for a cut.
+    opens_s: Option<[f64; 2]>,
     /// So much later than without an arm it grips and does all that follows.
     late_s: f64,
     /// And so much longer it takes to carry the fruit to the crate.
     carries_s: f64,
+    done_s: f64,
 }
 
 /// Where a hand stands still, how long it took there, and the shoulder of its
@@ -169,6 +172,8 @@ pub(crate) struct Way {
     pub(crate) stand: Stand,
     pub(crate) took_s: f64,
     pub(crate) shoulder: Option<Vec3>,
+    /// Whether it goes there with its blades open.
+    pub(crate) open: bool,
 }
 
 /// From one way to the next without an arm.
@@ -192,17 +197,17 @@ impl Pick {
             stand.dip += (to.dip - from.dip) * part;
             from = *to;
         }
-        let time_s = time_s - self.late_s;
-        // A hand that feels nothing opens again on its way back.
-        let opened_s = if self.holds {
-            OPENS_S + self.carries_s
-        } else {
-            6.6
-        };
+        let (now_s, time_s) = (time_s, time_s - self.late_s);
+        let opened_s = self.opened_s();
         let acts = f64::from(u8::from(self.grips));
         let closed = smooth((time_s - CLOSES_S) / 0.45) - smooth((time_s - opened_s) / 0.35);
         let opens = smooth((time_s - 2.9) / 0.5) - smooth((time_s - CUTS_S) / 0.25);
-        let (closed, opens) = (closed * acts, opens * acts);
+        let (closed, mut opens) = (closed * acts, opens * acts);
+        if self.shoulder.is_some() {
+            opens = self.opens_s.map_or(0.0, |[open, shut]| {
+                smooth((now_s - open) / 0.5) - smooth((now_s - shut) / 0.25)
+            });
+        }
         // The teeth go a little into the peel.
         let held = self.radius_m - 0.0008;
         Moment {
@@ -230,14 +235,43 @@ impl Pick {
         Some(at)
     }
 
+    /// When the fingers open, by the clock of a hand without an arm. One that feels
+    /// nothing opens again on its way back.
+    fn opened_s(&self) -> f64 {
+        if self.holds {
+            OPENS_S + self.carries_s
+        } else {
+            6.6
+        }
+    }
+
+    /// Whether the fingers are to close now.
+    pub(crate) fn closes(&self, time_s: f64) -> bool {
+        self.grips && (CLOSES_S..self.opened_s()).contains(&(time_s - self.late_s))
+    }
+
+    pub(crate) const fn grips(&self) -> bool {
+        self.grips
+    }
+
+    /// When the fingers begin to close, when the blades do, and when they are through.
+    pub(crate) fn grip_times_s(&self) -> [f64; 3] {
+        [CLOSES_S, CUTS_S, CUT_OFF_S].map(|at| at + self.late_s)
+    }
+
+    /// When what it has in its hand decides what it does next.
+    pub(crate) fn knows_s(&self) -> f64 {
+        5.44 + self.late_s
+    }
+
+    /// When it is done here and goes on to where it looks for the next.
+    pub(crate) fn done_s(&self) -> f64 {
+        self.done_s
+    }
+
     /// When the blades are through the stalk.
     pub(crate) fn cut_off_s(&self) -> f64 {
         CUT_OFF_S + self.late_s
-    }
-
-    /// When the hand begins to close.
-    pub(crate) fn closes_s(&self) -> f64 {
-        CLOSES_S + self.late_s
     }
 }
 
@@ -262,12 +296,18 @@ impl Pick {
         crated: usize,
     ) -> Self {
         let (mut moves, mut drives, mut end_s) = (Vec::new(), Vec::new(), 0.4);
+        let mut opens_s = None;
         for way in &ways[1..] {
+            if way.open && opens_s.is_none() {
+                opens_s = Some(end_s);
+            }
             moves.push((end_s, way.took_s, way.stand));
             drives.extend(way.shoulder.map(|at| (end_s, way.took_s, at)));
             end_s += way.took_s;
         }
         let late_s = end_s - 0.4 - STEP_S * (ways.len() - 1) as f64;
+        let shuts_s = if grips { CUTS_S + late_s } else { end_s };
+        let opens_s = opens_s.map(|open| [open, shuts_s]);
         let way = ways.last().expect("a hand is somewhere");
         let last = way.stand;
         let back = last.drawn_back();
@@ -340,8 +380,10 @@ impl Pick {
             start: ways[0].stand,
             shoulder: ways[0].shoulder,
             drives,
+            opens_s,
             late_s,
             carries_s,
+            done_s: back_s,
         }
     }
 }
@@ -498,8 +540,10 @@ pub(crate) fn plan(tree: &Tree, count: usize) -> Vec<Pick> {
             ],
             shoulder: None,
             drives: Vec::new(),
+            opens_s: None,
             late_s: 0.0,
             carries_s: 0.0,
+            done_s: 9.5,
         });
         start = Some(look(next));
     }

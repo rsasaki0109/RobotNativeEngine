@@ -2,7 +2,7 @@
 //! goes, gets color pictures back, and feels whether it holds something. What
 //! was true goes into the same answers under `truth`, to keep score with.
 
-use crate::arm::{station, Follow, Ride};
+use crate::arm::{station, Ride};
 use crate::episode::{shoot, Episode, Frame, Setting};
 use crate::grove::Grove;
 use crate::judge::Verdict;
@@ -10,6 +10,7 @@ use crate::pick::{Moment, Outcome, Phase, Pick, Stand, Way, STEP_S};
 use crate::pile::Pile;
 use crate::tree::Tree;
 use crate::weather::Weather;
+use crate::work::{even, Work};
 use rne_math::Vec3;
 use serde_json::{json, Value};
 use std::io::{BufRead, Write};
@@ -47,154 +48,122 @@ fn told(verdict: Option<&Verdict>) -> Value {
 /// A deck drives this fast.
 const DRIVE_M_S: f64 = 0.35;
 
-/// What the hand has done since it began to look for a fruit.
-type Done = (Vec<Way>, Option<Outcome>, bool);
-
-/// The arm between the program and the hand: it goes where it is told if it can,
-/// and stops where it touches something that does not give way.
-struct Rider {
-    ways: Vec<Way>,
-    /// The joints as it began.
-    from: Option<Follow>,
-    crated: usize,
-    /// What it did last, which ends where the next begins.
-    before: Option<(Done, usize)>,
+/// Words for a stand.
+fn words(stand: &Stand) -> Value {
+    json!([stand.at.x, stand.at.y, stand.at.z, stand.turn, stand.dip])
 }
 
+/// The arm between the program and the hand: it goes where it is told if it can,
+/// and stops where something presses on it or does not give way.
+struct Rider(Work);
+
 impl Rider {
-    fn words(stand: &Stand) -> Value {
-        json!([stand.at.x, stand.at.y, stand.at.z, stand.turn, stand.dip])
-    }
-
-    /// Where it began, with the shoulder there.
-    fn home(&self) -> Option<(Stand, Vec3)> {
-        let way = self.ways.first()?;
-        Some((way.stand, way.shoulder?))
-    }
-
     /// Goes back to look at the tree from here.
     fn begin(&mut self, tree: &Tree, stand: Stand) -> Value {
-        let Some(shoulder) = station(None, &[stand], 0, None, |_| true) else {
-            return json!({ "reached": false });
-        };
-        let way = Way {
+        let way = |shoulder: Vec3| Way {
             stand,
             took_s: STEP_S,
             shoulder: Some(shoulder),
+            open: false,
         };
-        if let Some(((ways, outcome, grips), crated)) = self.before.take() {
-            let pick = Pick::along(tree, &ways, (outcome, grips), way, crated);
-            self.from = Ride::of(&pick, self.from, pick.long_s).map(|ride| ride.end);
-        }
-        self.ways = vec![way];
-        json!({ "reached": true, "shoulder": shoulder.to_array(), "took_s": STEP_S })
+        // Where the arm gets to from where it is, or else anywhere.
+        let comes = |shoulder: Vec3| self.0.comes(tree, way(shoulder));
+        let found = station(None, &[stand], 0, None, comes);
+        let found = found.or_else(|| station(None, &[stand], 0, None, |_| true));
+        let Some(shoulder) = found else {
+            return json!({ "reached": false });
+        };
+        let way = way(shoulder);
+        let struck = self.0.begin(tree, way).map(|(_, what)| what);
+        json!({
+            "reached": true, "shoulder": shoulder.to_array(), "took_s": STEP_S,
+            "struck_before": struck,
+        })
     }
 
     /// The way to this stand with the shoulder there at the end.
-    fn way_to(&self, stand: Stand, shoulder: Vec3) -> Way {
-        let last = self.ways[self.ways.len() - 1];
+    fn way_to(&self, stand: Stand, shoulder: Vec3, open: bool) -> Way {
+        let last = self.0.ways[self.0.ways.len() - 1];
         let far = last.shoulder.map_or(0.0, |at| (at - shoulder).length());
         Way {
             stand,
-            took_s: (1.9 * far / DRIVE_M_S).max(STEP_S),
+            took_s: even((1.9 * far / DRIVE_M_S).max(STEP_S)),
             shoulder: Some(shoulder),
+            open,
         }
     }
 
     /// Where the shoulder is to be for these stands, so that the arm can also bring
     /// a fruit into the crate and come back.
     fn station(&self, tree: &Tree, ahead: &[Stand]) -> Option<Vec3> {
-        let last = self.ways.last()?;
-        let now = last.shoulder.filter(|_| self.ways.len() > 1);
+        let done = &self.0.ways;
+        let (first, last) = (done.first()?, done.last()?);
+        let now = last.shoulder.filter(|_| done.len() > 1);
         let came = Outcome {
             fruit: 0,
             cuts: true,
             holds: true,
             struck: 0,
         };
-        station(now, ahead, self.crated, self.home(), |shoulder| {
-            let mut ways = self.ways.clone();
-            ways.push(self.way_to(ahead[0], shoulder));
+        let home = first.shoulder.map(|at| (first.stand, at));
+        let crated = self.0.crated_before();
+        station(now, ahead, crated, home, |shoulder| {
+            let mut ways = done.clone();
+            ways.push(self.way_to(ahead[0], shoulder, false));
             ways.extend(ahead[1..].iter().map(|stand| Way {
                 stand: *stand,
                 took_s: STEP_S,
                 shoulder: Some(shoulder),
+                open: false,
             }));
-            let pick = Pick::along(tree, &ways, (Some(came), true), ways[0], self.crated);
-            Ride::of(&pick, self.from, pick.long_s).is_some()
+            let pick = Pick::along(tree, &ways, (Some(came), true), ways[0], crated);
+            Ride::of(&pick, self.0.from, pick.long_s).is_some()
         })
     }
 
     /// Goes on to this stand, and is to go to these afterwards.
-    fn go(&mut self, tree: &Tree, gone: &[usize], stand: Stand, then: &[Stand]) -> Value {
-        let no = json!({ "reached": false });
+    fn go(&mut self, tree: &Tree, (stand, open): (Stand, bool), then: &[Stand]) -> Value {
         let ahead: Vec<Stand> = std::iter::once(stand).chain(then.iter().copied()).collect();
         let Some(shoulder) = self.station(tree, &ahead) else {
-            return no;
+            return json!({ "reached": false });
         };
-        let way = self.way_to(stand, shoulder);
-        let begins = 0.4 + self.ways[1..].iter().map(|way| way.took_s).sum::<f64>();
-        let ends = begins + way.took_s;
-        self.ways.push(way);
-        let pick = Pick::along(tree, &self.ways, (None, false), self.ways[0], self.crated);
-        let Some(ride) = Ride::of(&pick, self.from, ends) else {
-            self.ways.pop();
-            return no;
-        };
-        // The fruit it is after is where the hand is to grip in the end.
-        let grip = ahead[ahead.len() - 1]
-            .pose()
-            .transform_point(crate::hand::GRIP);
-        let after = (0..tree.fruits.len()).min_by(|a, b| {
-            let far = |k: &usize| (tree.fruits[*k].at - grip).length();
-            far(a).total_cmp(&far(b))
+        let way = self.way_to(stand, shoulder, open);
+        let bump = self.0.go(tree, way, true);
+        let way = self.0.ways[self.0.ways.len() - 1];
+        let mut answer = json!({
+            "reached": true, "took_s": way.took_s, "open": open,
+            "shoulder": way.shoulder.map(|at| at.to_array()),
         });
-        let after = after.filter(|k| (tree.fruits[*k].at - grip).length() < 0.07);
-        let bump = ride.bump(&pick, [begins, ends], tree, gone, after);
-        if let Some((time_s, what)) = bump {
-            let at = pick.at(time_s).stand;
-            let stopped = Way {
-                stand: at,
-                took_s: (time_s - begins).max(0.1),
-                shoulder: pick.shoulder(time_s),
-            };
-            *self.ways.last_mut().expect("it was put there") = stopped;
-            return json!({
-                "reached": true, "touched": what.name(), "stopped": Self::words(&at),
-                "shoulder": stopped.shoulder.map(|at| at.to_array()), "took_s": stopped.took_s,
-            });
+        if let Some((_, what)) = bump {
+            answer["touched"] = json!(what);
+            answer["stopped"] = words(&way.stand);
         }
-        json!({ "reached": true, "shoulder": shoulder.to_array(), "took_s": way.took_s })
+        answer
     }
 
-    /// What it touches as it comes back with what it has, and how long after the grip.
-    fn returns(
-        &self,
-        tree: &Tree,
-        gone: &[usize],
-        (outcome, grips): (Option<Outcome>, bool),
-    ) -> Option<Value> {
-        let next = self.ways[0];
-        let pick = Pick::along(tree, &self.ways, (outcome, grips), next, self.crated);
-        let Some(ride) = Ride::of(&pick, self.from, pick.long_s) else {
-            return Some(json!("the arm is stuck"));
-        };
-        let ended_s = 0.4 + self.ways[1..].iter().map(|way| way.took_s).sum::<f64>();
-        // It stands where it touched something, and gets away from there.
-        let from_s = if grips {
-            pick.closes_s() + 0.5
-        } else {
-            ended_s + 0.2
-        };
-        let after = outcome.map(|came| came.fruit);
-        let (time_s, what) = ride.bump(&pick, [from_s, pick.long_s], tree, gone, after)?;
-        Some(json!([what.name(), time_s - ended_s]))
-    }
-
-    /// This is over: the hand goes back.
-    fn end(&mut self, outcome: Option<Outcome>, grips: bool) {
-        self.before = Some(((self.ways.clone(), outcome, grips), self.crated));
-        self.crated += usize::from(outcome.is_some_and(|came| came.holds));
+    /// Closes the hand, or not, and comes back.
+    fn end(&mut self, tree: &Tree, grips: bool) -> Value {
+        let crated = self.0.crated.len();
+        let struck = self.0.end(tree, grips).map(|(_, what)| what);
+        let (swing, felt) = (&self.0.swing, self.0.swing.felt);
+        let mut truth = told(swing.before_grip.as_ref());
+        if grips && truth.is_object() {
+            let at_cut = swing.at_cut.as_ref();
+            truth["stub_m"] = json!(at_cut.and_then(|v| v.stub_m));
+            truth["blade_in_peel_m"] = json!(at_cut.map(|v| v.peel_m));
+            truth["hurts"] = json!(at_cut.is_some_and(Verdict::hurts));
+            truth["between_fingers"] = json!(at_cut.is_some_and(|v| v.holds));
+            truth["cut_off"] = json!(self.0.has_cut());
+        }
+        json!({
+            "holds": self.0.crated.len() > crated,
+            "struck_back": struck,
+            "truth": truth,
+            "felt": {
+                "other_fruit_n": felt.fruit_n, "twig_n": felt.twig_n, "strain": felt.strain,
+                "grip_n": felt.grip_n, "squeezed_m": felt.squeezed_m,
+            },
+        })
     }
 }
 
@@ -213,6 +182,8 @@ struct Lent {
 impl Lent {
     /// What the camera sees from here.
     fn picture(&mut self, stand: Stand, time_s: f64, blades_rad: f64) -> Vec<u8> {
+        let arm = self.rider.as_ref().map(|rider| &rider.0);
+        let lying = arm.map_or_else(|| self.lying.clone(), |work| work.pile.lying());
         let now = Frame {
             time_s,
             moment: Moment {
@@ -224,12 +195,13 @@ impl Lent {
                 let_go: false,
             },
             arm: None,
+            bent: arm.map(|work| work.swing.bent()),
             target: 0,
-            gone: self.gone.clone(),
-            crated: Vec::new(),
+            gone: arm.map_or_else(|| self.gone.clone(), |work| work.swing.gone.clone()),
+            crated: arm.map_or_else(Vec::new, |work| work.crated.clone()),
             held: None,
-            before: self.lying.len(),
-            lying: self.lying.clone(),
+            before: arm.map_or(lying.len(), |work| work.before),
+            lying,
         };
         let light = self
             .setting
@@ -242,27 +214,27 @@ impl Lent {
 
     /// Closes the hand here.
     fn grip(&mut self, stand: Stand) -> Value {
-        let mut answer = json!({});
         if let Some(rider) = &mut self.rider {
-            answer = rider.go(&self.grove.tree, &self.gone, stand, &[]);
+            let mut answer = rider.go(&self.grove.tree, (stand, true), &[]);
             if answer["reached"] == false || answer["touched"].is_string() {
                 answer["holds"] = json!(false);
                 return answer;
             }
+            let came = rider.end(&self.grove.tree, true);
+            for (name, value) in came.as_object().into_iter().flatten() {
+                answer[name] = value.clone();
+            }
+            return answer;
         }
         let verdict = Verdict::of(&self.grove.tree, &self.gone, &stand);
         let came = verdict.map(|verdict| verdict.outcome());
-        if let Some(rider) = &mut self.rider {
-            answer["struck_back"] =
-                json!(rider.returns(&self.grove.tree, &self.gone, (came, true)));
-            rider.end(came, true);
-        }
         if let Some(came) = came.filter(|came| came.cuts) {
             self.gone.push(came.fruit);
         }
-        answer["holds"] = json!(came.is_some_and(|came| came.holds));
-        answer["truth"] = told(verdict.as_ref());
-        answer
+        json!({
+            "holds": came.is_some_and(|came| came.holds),
+            "truth": told(verdict.as_ref()),
+        })
     }
 
     /// What is to be told, and the picture if one was asked for.
@@ -282,12 +254,10 @@ impl Lent {
             return (json!({ "can": can }), Vec::new());
         }
         if asked["leave"].is_boolean() {
-            let struck = self.rider.as_mut().and_then(|rider| {
-                let struck = rider.returns(&self.grove.tree, &self.gone, (None, false));
-                rider.end(None, false);
-                struck
-            });
-            return (json!({ "struck_back": struck }), Vec::new());
+            let tree = &self.grove.tree;
+            let rider = self.rider.as_mut();
+            let answer = rider.map_or_else(|| json!({}), |rider| rider.end(tree, false));
+            return (answer, Vec::new());
         }
         let Some(at) = stand(&asked["look"]) else {
             let at = stand(&asked["grip"]).expect("a stand to look or to grip from");
@@ -297,7 +267,7 @@ impl Lent {
         let tree = &self.grove.tree;
         let mut answer = match &mut self.rider {
             Some(rider) if then.is_empty() => rider.begin(tree, at),
-            Some(rider) => rider.go(tree, &self.gone, at, &then),
+            Some(rider) => rider.go(tree, (at, number("blades_rad", 0.0) > 0.1), &then),
             None => json!({ "reached": true }),
         };
         if answer["reached"] == false || answer["touched"].is_string() {
@@ -322,12 +292,7 @@ pub(crate) fn serve(setting: Setting, size: [u32; 2], samples: u32) {
         gone: Vec::new(),
         lying: Pile::new(setting.seed, setting.crated).lying(),
         looks: 0,
-        rider: setting.arm.then(|| Rider {
-            ways: Vec::new(),
-            from: None,
-            crated: 0,
-            before: None,
-        }),
+        rider: setting.arm.then(|| Rider(Work::new(&setting, None))),
         setting,
         size,
         samples,
@@ -345,7 +310,8 @@ pub(crate) fn serve(setting: Setting, size: [u32; 2], samples: u32) {
 
 /// Plays again what such a program did: `{"seed": n, "weather": name, "tries": [{"ways":
 /// [stand, ...], "grips": bool}, ...]}`, the last stand being where it grips. With
-/// `"arm": true` each try also has the `shoulders` and `took_s` of its ways.
+/// `"arm": true` each try also has the `shoulders` and `took_s` of its ways, and whether
+/// the blades were `open`.
 pub(crate) fn replay(text: &str, frames_hz: f64) -> Episode {
     let told: Value = serde_json::from_str(text).expect("JSON");
     let weather = told["weather"].as_str().and_then(Weather::named);
@@ -368,14 +334,37 @@ pub(crate) fn replay(text: &str, frames_hz: f64) -> Episode {
             stand,
             took_s: tries[k]["took_s"][n].as_f64().unwrap_or(STEP_S),
             shoulder: shoulder(n),
+            open: tries[k]["open"][n].as_bool() == Some(true),
         })
         .collect()
     };
+    let grips = |k: usize| tries[k]["grips"].as_bool() == Some(true);
+    if setting.arm {
+        let mut work = Work::new(&setting, Some(frames_hz));
+        for k in 0..tries.len() {
+            let along = ways(k);
+            work.begin(&grove.tree, along[0]);
+            for way in &along[1..] {
+                work.go(&grove.tree, *way, false);
+            }
+            work.end(&grove.tree, grips(k));
+        }
+        if let Some(way) = work.ways.first().copied() {
+            work.begin(&grove.tree, way);
+        }
+        return Episode {
+            setting,
+            grove,
+            picks: work.picks,
+            frames: work.frames,
+            view: None,
+        };
+    }
     let (mut gone, mut crated, mut picks) = (Vec::new(), 0, Vec::new());
     for k in 0..tries.len() {
         let along = ways(k);
         let grip = along.last().expect("a stand").stand;
-        let grips = tries[k]["grips"].as_bool() == Some(true);
+        let grips = grips(k);
         let verdict = Verdict::of(&grove.tree, &gone, &grip).filter(|_| grips);
         let came = verdict.map(|verdict| verdict.outcome());
         let next = if k + 1 < tries.len() {

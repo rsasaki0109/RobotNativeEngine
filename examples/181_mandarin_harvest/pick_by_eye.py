@@ -246,6 +246,8 @@ class Picker:
     def attempt(self, start: np.ndarray) -> str:
         """Looks from here and goes for a fruit. Says how that ended."""
         went, sights = self.look(start)
+        if went.get("struck_before") and self.tries:
+            self.tries[-1]["struck_back"] = self.tries[-1]["struck_back"] or went["struck_before"]
         first = self.choose(sights)
         if first is None:
             self.example.ask({"leave": True})
@@ -297,7 +299,8 @@ class Picker:
                 drives.append(answer)
             grips = "truth" in answer
         if not grips:
-            answer["struck_back"] = self.example.ask({"leave": True}).get("struck_back")
+            left = self.example.ask({"leave": True})
+            answer |= {name: left.get(name) for name in ("struck_back", "felt")}
         holds = answer["holds"]
         if hit:
             self.ran_into.append((x[:3].copy(), turn, dip))
@@ -309,6 +312,7 @@ class Picker:
                 "ways": [way.tolist() for way in ways],
                 "took_s": [went.get("took_s", 0.8) for went in drives],
                 "shoulders": [went.get("shoulder") for went in drives],
+                "open": [went.get("open", False) for went in drives],
                 "grips": grips,
                 "holds": holds,
                 "struck_back": answer.get("struck_back"),
@@ -316,6 +320,7 @@ class Picker:
                 "sights": len(found),
                 "cut_marks": cuts,
                 "truth": answer.get("truth"),
+                "felt": answer.get("felt"),
             }
         )
         if hit:
