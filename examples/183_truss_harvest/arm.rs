@@ -98,6 +98,13 @@ fn around() -> impl Iterator<Item = f64> {
 }
 
 impl Follow {
+    pub(crate) fn posed(&self, shoulder: Vec3) -> Posed {
+        Posed {
+            shoulder,
+            joints: self.joints,
+        }
+    }
+
     /// Ways to begin, those that the arm likes best first, one of each kind.
     pub(crate) fn begin(shoulder: Vec3, hand: &Stand) -> Vec<Self> {
         let mut found: Vec<(f64, Self)> = all(shoulder, hand, around()).collect();

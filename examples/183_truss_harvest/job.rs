@@ -67,6 +67,8 @@ pub(crate) struct Job {
     home: Option<(Stand, Vec3)>,
     half_gap_m: f64,
     blades_m: f64,
+    /// How it came from where it looked: the arm, and half the gap of the jaws.
+    came_by: Vec<(Follow, Way, f64)>,
     /// How many trusses lie in each lane of the tray, and which is next.
     lies: [usize; 3],
     lane: usize,
@@ -138,6 +140,7 @@ impl Job {
             home: None,
             half_gap_m: SHUT_M,
             blades_m: OPEN_M,
+            came_by: Vec::new(),
             lies: [0; 3],
             lane: 0,
             time_s: 0.0,
@@ -236,6 +239,7 @@ impl Job {
             let way = Self::along(&from, &[stand], at)[1];
             self.travel(farm, way, SHUT_M);
             self.home = Some((stand, at));
+            self.came_by.clear();
             return true;
         }
         for shoulder in Self::shoulders(stand.at, stand.at + Vec3::Y * 0.1) {
@@ -297,21 +301,11 @@ impl Job {
             if next.go(shoulder, &stand, 1.0 / ARM_HZ).is_none() {
                 return Some("its own limits");
             }
-            let was = self.arm?.1;
-            let before = self.lines(
-                &was.stand,
-                &Posed {
-                    shoulder: was.shoulder,
-                    joints: arm.joints,
-                },
-            );
+            let (was, gap_was) = (self.arm?.1, self.half_gap_m);
+            let before = self.lines(&was.stand, &arm.posed(was.shoulder));
             self.half_gap_m =
                 first_gap + (half_gap_m - first_gap) * gently(k as f64 / steps as f64);
-            let posed = Posed {
-                shoulder,
-                joints: next.joints,
-            };
-            let after = self.lines(&stand, &posed);
+            let after = self.lines(&stand, &next.posed(shoulder));
             let steel = gutter().chain(farm.stems.iter().copied());
             let hit = steel.zip(0..).find(|((a, b, r), _)| {
                 let near = |line: &Thick| gap((line.0, line.1), (*a, *b)) < line.2 + *r;
@@ -333,6 +327,7 @@ impl Job {
                 shoulder,
                 took_s: 0.0,
             };
+            self.came_by.push((arm, was, gap_was));
             arm = next;
             self.arm = Some((arm, now));
             self.swing(farm, &before, &after, &was, &now);
@@ -494,6 +489,7 @@ impl Job {
                         && (0.0..TRAY_M.y + 0.03).contains(&off.y)
                 })
             });
+            self.came_by.clear();
             self.lies[self.lane] += usize::from(came.in_tray);
             came.own_pressed_n = came.truss.map_or(0.0, |k| farm.vines[k].pressed_n);
         } else {
@@ -542,16 +538,18 @@ impl Job {
         all
     }
 
-    /// Gives up, and goes back to where it looked from.
+    /// Gives up, and goes back the way it came, which the arm surely can.
     pub(crate) fn leave(&mut self, farm: &mut Farm) {
         self.doing = "return";
-        let (Some((_, from)), Some((home, at))) = (self.arm, self.home) else {
-            return;
-        };
-        let out = Vec3::new(from.stand.turn.sin(), 0.0, from.stand.turn.cos()) * 0.15;
-        let stands = [from.stand.moved(out), home.moved(from.shoulder - at)];
-        for way in &Self::along(&from, &stands, from.shoulder)[1..] {
-            self.travel(farm, *way, SHUT_M);
+        while let Some((next, now, half_gap_m)) = self.came_by.pop() {
+            let Some((arm, was)) = self.arm else {
+                return;
+            };
+            let before = self.lines(&was.stand, &arm.posed(was.shoulder));
+            self.half_gap_m = half_gap_m;
+            let after = self.lines(&now.stand, &next.posed(now.shoulder));
+            self.arm = Some((next, now));
+            self.swing(farm, &before, &after, &was, &now);
         }
     }
 
