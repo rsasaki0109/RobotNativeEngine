@@ -1,0 +1,1 @@
+- `web/legged_sim`: tidying up, the robot comes to the row from straight before it, and not aslant. And where someone stands in its way for a moment, it waits and still gets in front of the row, instead of walking over what it had set down there. `web/bridge/fetch_nav.py` turns to the row the same way.

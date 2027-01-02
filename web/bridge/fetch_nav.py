@@ -502,7 +502,7 @@ class FetchNavigation(LidarNavigation):
             away = math.dist(place, self.at[:2])
             answer = {}
             if away < (STOP_M if last_bit is None else 1.3):
-                if not chosen:
+                if not chosen and not self.row:
                     chosen = True
                     self.choose_side(place)
                 last_bit = last_bit or self.now
@@ -533,12 +533,18 @@ class FetchNavigation(LidarNavigation):
                 break
             yield {**answer, **self.carry(), "note": "bringing it"}
         began = self.now
+        # On the side for which it turns the least from the way that it is to face: aslant it would stand on the others.
+        at = np.asarray(to) - self.pose[:2]
+        aslant = math.remainder(math.atan2(at[1], at[0]) - facing, 2 * math.pi)
+        self.side = math.copysign(SIDE_M, aslant)
         while not self.empty() and self.now - began < 10:
             ahead, left = self.level(self.off_map(to))
-            bearing = math.atan2(left, ahead)
-            if abs(bearing) < 0.2:
+            # Straight ahead from there it gets to have the place on that side.
+            turn = math.atan2(left, ahead) - math.asin(self.side / max(math.hypot(ahead, left), AHEAD_M))
+            if abs(turn) < 0.1:
                 break
-            yield {"command": [0, 0, min(max(1.5 * bearing, -0.6), 0.6)], **self.carry(), "note": "turning to its place"}
+            speed = math.copysign(min(max(1.5 * abs(turn), 0.2), 0.6), turn)
+            yield {"command": [0, 0, speed], **self.carry(), "note": "turning to its place"}
 
     def put_down(self):
         """Puts it down before its feet; once more if it clings to a finger."""

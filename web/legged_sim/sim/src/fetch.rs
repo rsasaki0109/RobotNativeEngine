@@ -1168,32 +1168,39 @@ impl Fetch {
             if walks && senses.away_m(senses.off_map(behind)) > BEHIND_NEAR_M {
                 return Go::To(behind);
             }
+            if !walks && senses.nav != nav::State::Arrived && self.waits(now_s) {
+                return STAND;
+            }
             // If there is no way there, it goes to the place from where it can.
             self.in_line = true;
             self.since_s = now_s;
             (self.sightings, self.seen_s) = (0, now_s);
         }
         let place = senses.off_map(self.home);
-        if self.in_line && self.sightings == 0 {
-            // It turns to the place first: turning while it walks it would step on the others.
-            let level = senses.to_level(place);
-            let bearing = level.y.atan2(level.x);
-            if bearing.abs() > 0.2 && now_s - self.seen_s < LAST_BIT_S {
-                return Go::Walk([0.0, 0.0, (1.5 * bearing).clamp(-0.6, 0.6)]);
-            }
-        }
         let last_m = if self.sightings > 0 || self.facing_rad.is_some() {
             1.2
         } else {
             STOP_M
         };
         if senses.away_m(place) < last_m {
+            if self.left_m == 0.0 {
+                self.left_m = self.row_side_m(senses, place);
+                self.seen_s = now_s;
+            }
+            if self.in_line && self.sightings == 0 {
+                // It turns first, until straight ahead it gets to have the place on that side: turning while it walks it
+                // would step on the others.
+                let level = senses.to_level(place);
+                let far_m = level.truncate().length().max(FLOOR_AT_M[0]);
+                let turn = level.y.atan2(level.x) - (self.left_m / far_m).asin();
+                if turn.abs() > 0.1 && now_s - self.seen_s < LAST_BIT_S {
+                    let turns = (1.5 * turn).abs().clamp(0.2, 0.6).copysign(turn);
+                    return Go::Walk([0.0, 0.0, turns]);
+                }
+            }
             if self.sightings == 0 {
                 self.sightings = 1;
                 self.seen_s = now_s;
-            }
-            if self.left_m == 0.0 {
-                self.left_m = to_the_side_m(senses, place);
             }
             return walk_up(senses, place, self.left_m)
                 .filter(|_| now_s - self.seen_s < LAST_BIT_S)
@@ -1202,7 +1209,7 @@ impl Fetch {
                     STAND
                 });
         }
-        self.sightings = 0;
+        (self.sightings, self.left_m) = (0, 0.0);
         if now_s - self.since_s > 0.5
             && !matches!(senses.nav, nav::State::Idle | nav::State::Walking)
         {
@@ -1215,6 +1222,17 @@ impl Fetch {
             self.enter(Stage::Placing, now_s);
         }
         Go::To(self.home)
+    }
+
+    /// To which side it is to have the place at `place`: so that it turns the least from the way that it is to face, for
+    /// aslant it would come to stand on the others in the row.
+    fn row_side_m(&self, senses: &Senses, place: Vec3) -> f64 {
+        let Some(facing_rad) = self.facing_rad else {
+            return to_the_side_m(senses, place);
+        };
+        let level = senses.to_level(place);
+        let bearing = senses.pose.yaw_rad + level.y.atan2(level.x);
+        FLOOR_AT_M[1].copysign(wrap(bearing - facing_rad))
     }
 
     /// From the points gathered: how to take the thing.

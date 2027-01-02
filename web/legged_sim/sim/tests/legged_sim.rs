@@ -1532,6 +1532,64 @@ fn it_stands_still_while_it_puts_something_down() {
 }
 
 #[test]
+fn it_comes_to_the_row_from_straight_before_it() {
+    // Here someone stands in its way as it sets out with the last of the things. It used to forget about getting in front
+    // of the row for that, and walked over what stood there already.
+    let mut sim = Sim::new(&Options {
+        course: Kind::House,
+        level: Some(6.0),
+        seed: 153,
+        start: [
+            -0.12480513397604226,
+            0.13077078126370908,
+            0.005803628079593182,
+        ],
+        people: 3,
+        arm: true,
+        ..Options::default()
+    })
+    .unwrap();
+    sim.step(500).unwrap();
+    let told = [
+        [-0.075, 0.181],
+        [0.109, 0.002],
+        [-0.154, -0.108],
+        [0.173, 0.14],
+    ];
+    let near: Vec<[f64; 2]> = (sim.things().zip(told))
+        .map(|((_, thing), off)| [thing.position_m.x + off[0], thing.position_m.y + off[1]])
+        .collect();
+    assert!(sim.tidy(&near, [-7.0, 0.0], 0.5));
+    let (mut stage, mut times) = (None, 0);
+    loop {
+        sim.step(50).unwrap();
+        let status = sim.status().unwrap();
+        assert!(status.time_s < 600.0);
+        let tidy = status.tidy.unwrap();
+        let is = status.arm.and_then(|arm| arm.fetch?.stage);
+        if is != stage && is == Some(fetch::Stage::Placing) {
+            let [first, last] = [tidy.jobs[0].to_m, tidy.jobs[3].to_m];
+            let along_rad = (last[1] - first[1]).atan2(last[0] - first[0]);
+            let aslant = (status.heading_rad - along_rad).cos().abs();
+            assert!(aslant < 0.2, "{aslant}");
+            times += 1;
+        }
+        stage = is;
+        if tidy.took_s.is_some() {
+            break;
+        }
+    }
+    assert!(times >= 4);
+    let jobs = sim.status().unwrap().tidy.unwrap().jobs;
+    for ((item, thing), job) in sim.things().zip(jobs) {
+        let off = [0, 1].map(|i| thing.position_m.to_array()[i] - job.to_m[i]);
+        assert!(off[0].hypot(off[1]) < 0.1, "{} {off:?}", item.name);
+        // All four stand as they stood.
+        assert!((thing.rotation * Vec3::Z).z > 0.95, "{}", item.name);
+    }
+}
+
+#[test]
 fn own_gait_has_the_legs_only_and_the_arm_stays_folded() {
     let mut sim = house_with_arm(1);
     sim.set_own(true, false).unwrap();
