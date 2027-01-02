@@ -519,9 +519,41 @@ depth. Pictures are 384 x 216. Each column is one training, so small differences
 columns may be chance. In photos it finds half of the oranges and four boxes in ten are
 wrong: it splits large fruits into several and overlooks green ones, which it was never
 shown. The photos have no cut points, so those are tested on rendered pictures only. The
-photos are the oranges of the DeepFruits set and are not in this repository. No robot has
-used the network.
+photos are the oranges of the DeepFruits set and are not in this repository.
 [source](../examples/181_mandarin_harvest/find_fruit.py)*
+
+![Seen from the camera on the hand, first in rain, then in light snow: blue boxes around the mandarins and red crosses where to cut; the hand comes closer, grips a mandarin, cuts its stalk and puts it into the crate](media/showcase-mandarin-by-eye.gif)
+
+*The hand picks with its color camera alone, in rain and in light snow. It is not told
+where a fruit is nor how deep a picture is, only where the hand itself is, how large
+mandarins are about, and how far it may reach. It looks at the tree, chooses a fruit,
+looks again from four places on its way, reckons from all of them where the fruit hangs,
+and closes the fingers and blades there. Whether that holds the fruit and cuts the stalk
+without cutting the peel is judged by shapes. Every row below is 12 trees that no training
+and no tuning has seen, up to four grips each.*
+
+| | dry | rain | light snow |
+|---|---|---|---|
+| orange patches in place of a network, trees 4001 to 4012 | 35 of 46 | | |
+| network taught with 70 dry trees, trees 4001 to 4012 | 43 of 47 | 45 of 47 | 37 of 47 |
+| the same network, trees 5001 to 5012 | | | 34 of 48 |
+| network taught with 24 dry, 23 rainy and 23 snowy trees, trees 5001 to 5012 | 47 of 48 | 46 of 48 | 43 of 48 |
+
+*Rain does not trouble a network that has only seen dry trees. Snow lies on the fruits and
+hides where the stalk begins: its marks for the cut are off by 6.0 mm in the middle of
+them instead of 3.4 mm, and the blades miss the stalk. With snow among its lessons that
+becomes 3.1 mm, for as many pictures and as much time to learn, and dry trees are found
+as well as before (average precision 0.89). It is a little worse in photos, 0.48 instead
+of 0.49. These are one training each.*
+
+*What is left out: there is no arm, so nothing says that a robot could reach there, and no
+force between fingers and fruit. Of the 136 fruits that the last network picked, the hand
+came to 52 past everything; to 75 it went through green twigs thinner than 4 mm, which
+would bend but do not here, and to 9 through another fruit or thicker wood, which a real
+hand could not. It turned around 44 times before it closed. Rain and snow fall through
+the leaves, none lands on the lens, and fruit in the crates has no snow on it. Everything
+here is rendered; no real tree has been tried.
+[source](../examples/181_mandarin_harvest/pick_by_eye.py)*
 
 ![A Unitree G1 on a snowboard: it turns down a slope between trees, jumps over a kicker, turns over backwards once over a second one, lands and rides on](media/showcase-g1-snowboard.gif)
 
