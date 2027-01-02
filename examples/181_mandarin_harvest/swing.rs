@@ -36,8 +36,8 @@ const FRICTION: f64 = 0.3;
 /// The fingers close until they press this hard.
 pub(crate) const GRIP_N: f64 = 5.0;
 const CLOSE_M_S: f64 = 0.06;
-/// Against a fruit or a twig that presses back more than this the arm stops.
-const FEELS_N: f64 = 5.0;
+/// Against a fruit, and a twig, that press back more than this the arm stops.
+const FEELS_N: [f64; 2] = [5.0, 10.0];
 const GRAVITY: f64 = 9.81;
 
 /// A twig that has been moved.
@@ -781,10 +781,10 @@ impl Swing {
         }
         self.felt.twig_n = self.felt.twig_n.max(most[0]);
         self.felt.fruit_n = self.felt.fruit_n.max(most[1]);
-        if most[1] > FEELS_N {
+        if most[1] > FEELS_N[0] {
             Some("fruit")
         } else {
-            (most[0] > FEELS_N).then_some("twig")
+            (most[0] > FEELS_N[1]).then_some("twig")
         }
     }
 
