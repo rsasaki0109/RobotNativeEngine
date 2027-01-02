@@ -216,19 +216,19 @@ class MyFetching(LidarNavigation):          # which finds its way
         if info["task"] != "fetch":
             return super().go(info, pose, now)
         arm = info["arm"]
-        if arm["gap_m"] < 0.07 or arm["moving"]:  # 10 cm above the floor, 43 cm ahead of the body's middle
-            return {"hand": [0.43, 0, -0.23], "closing": 1.57, "gripper": "open", "note": "reaching out"}
+        if arm["gap_m"] < 0.07 or arm["moving"]:  # 10 cm above the floor, ahead of the body's middle and past its head
+            return {"hand": [0.41, 0.14, -0.23], "closing": 1.57, "gripper": "open", "note": "reaching out"}
         return {"status": "failed", "reason": "and now?"}
 
 rne_bridge.serve(MyFetching, name="my fetching")
 ```
 
-`fetch_nav.py` does the whole errand, and tidies up, in about 630 lines. Each part is a generator that yields an answer and gets the next frame:
+`fetch_nav.py` does the whole errand, and tidies up, in about 650 lines. Each part is a generator that yields an answer and gets the next frame:
 
 | Part | What it does |
 | --- | --- |
 | `look_for` | Goes to the place, looks out for something that stands by itself on the floor (`find`), and turns round once if it sees nothing. |
-| `walk_up_to` | Walks until the thing is 43 cm ahead, or up to 58 cm on a table. |
+| `walk_up_to` | Walks until the thing is 41 cm ahead and 14 cm to one side, past the head, or on a table straight ahead, up to 58 cm. |
 | `look_for_table`, `stand_by`, `go_round` | Notices on `lidar_nav.py`'s map that the place is on a table, finds from where the arm reaches it, and goes there. |
 | `take` | Looks from above, measures the thing (`Thing.box`), and closes the fingers across its narrow side. |
 | `draw_back` | Straight back from a table, the arm slowly. |

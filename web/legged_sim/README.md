@@ -76,6 +76,8 @@ alone (`sim/src/get_up.rs`):
 1. It folds its legs and waits until it lies still.
 2. If it does not lie on its belly, it rolls over the side it leans to: the legs swing over the body, press on the
    ground behind its back and turn it over in under two seconds. The poses were found by a search in the simulation.
+   With the arm on, it holds that out before its head meanwhile: folded on the back it would be in the legs' way, and the robot got up at
+   the first attempt in only 6 of 48 falls. So it does in all 48.
 3. It pushes itself up, on a slope of more than 11 degrees with its feet downhill of the middle to keep the weight above them, and counts as standing when it is upright and its feet carry its weight.
 
 If that fails it tries again, over the other side. If it leaned too far as it pushed itself up, on the side of a bank, it stretches
@@ -259,8 +261,10 @@ It touched nobody in any of these runs. In the two that failed it fell. People a
 
 1. It walks to the place by its own navigation. It is told only the place clicked, not what lies there.
 2. The depth camera on its hand (`sim/src/camera.rs`: 96 × 72 pixels, 70° wide, five pictures a second, with 2 to 4 mm of noise up to a metre away) looks
-   for something that stands by itself on the floor within 60 cm of the place. If it sees nothing from there it turns once on the spot.
-3. It walks up until the thing is 43 cm ahead, looks at it from above and measures it: how wide, long and high it is, and how it is turned.
+   for something that stands by itself on the floor within 60 cm of the place. Nearer than 1.2 m, what is thinner than 1.5 cm is the strip that it sees of the side of a box, and no thing. If it sees
+   nothing from there it turns once on the spot.
+3. It walks up until the thing is 41 cm ahead and 14 cm to one side, the one it is nearer to: straight ahead the arm would come against the robot's
+   head on its way down. Once its gait has stopped stepping it looks at it from above and measures it: how wide, long and high it is, and how it is turned.
 4. The open hand goes over it and down, and the fingers close across the narrow side. If they close on nothing, it tries again, up to four times.
    If the hand comes down on something, which it feels as the arm stays behind, it goes up again and starts anew from step 3.
 5. It carries the thing upright before its chest, above what the LiDAR has to see, back to where it stood, or to any place (`fetchTo`).
@@ -364,7 +368,8 @@ Where the thing stood in the end was 4 cm from where it was to go on average.
   around itself.
 - **It keeps off** what it has put down and where the others are said to stand: ground near them costs navigation extra. The LiDAR does not
   tell such small things from the ground.
-- **To its place in the row** it comes from straight behind, 95 cm away, and turns there and not beside the others. They stand 28 cm apart.
+- **To its place in the row** it comes from straight behind, 95 cm away, and turns there and not beside the others. Where someone stands in the way it waits for
+  them first. It has the place to its left or right, whichever leaves it facing the row more squarely. They stand 28 cm apart.
 
 ### Fetching with your own program
 
@@ -477,29 +482,30 @@ Both navigations walk on the built-in gait and get the same sensors' readings, w
 
 | Task | lidar_nav.py | RNE |
 | --- | --- | --- |
-| hall | 5/5 · 23.3 s · 0.15 m · 0.01 m | 5/5 · 23.4 s · 0.15 m · 0.01 m |
-| up-2 | 5/5 · 38.8 s · 0.14 m · 0.01 m | 5/5 · 38.4 s · 0.14 m · 0.01 m |
-| up-6 | 5/5 · 40.1 s · 0.14 m · 0.01 m | 5/5 · 39.9 s · 0.14 m · 0.01 m |
-| up-8 | 5/5 · 40.6 s · 0.14 m · 0.01 m | 5/5 · 40.3 s · 0.14 m · 0.01 m |
-| up-10 | 5/5 · 40.7 s · 0.13 m · 0.01 m | 5/5 · 40.3 s · 0.14 m · 0.01 m |
-| up-12 | 5/5 · 51.6 s · 0.13 m · 0.01 m | 5/5 · 50.8 s · 0.14 m · 0.01 m |
-| up-fast | 5/5 · 23.8 s · 0.14 m · 0.01 m | 5/5 · 23.9 s · 0.14 m · 0.01 m |
-| round-trip | 5/5 · 86.6 s · 0.14 m · 0.01 m | 5/5 · 89.4 s · 0.14 m · 0.01 m |
-| people-hall | 5/5 · 24.9 s · 0.14 m · 0.01 m | 5/5 · 23.9 s · 0.15 m · 0.01 m |
-| people-up-6 | 5/5 · 51.9 s · 0.13 m · 0.01 m | 5/5 · 47.4 s · 0.13 m · 0.01 m |
-| people-up-10 | 5/5 · 53.3 s · 0.13 m · 0.01 m | 5/5 · 50.1 s · 0.13 m · 0.01 m |
-| people-round-trip | 5/5 · 110.1 s · 0.14 m · 0.01 m | 5/5 · 124.1 s · 0.14 m · 0.01 m |
+| hall | 5/5 · 23.3 s · 0.15 m · 0.01 m | 5/5 · 23.2 s · 0.16 m · 0.01 m |
+| up-2 | 5/5 · 38.8 s · 0.14 m · 0.01 m | 5/5 · 38.4 s · 0.13 m · 0.01 m |
+| up-6 | 5/5 · 40.1 s · 0.14 m · 0.01 m | 5/5 · 39.4 s · 0.13 m · 0.01 m |
+| up-8 | 5/5 · 40.6 s · 0.14 m · 0.01 m | 5/5 · 40.1 s · 0.13 m · 0.01 m |
+| up-10 | 5/5 · 40.7 s · 0.13 m · 0.01 m | 5/5 · 40.2 s · 0.13 m · 0.01 m |
+| up-12 | 5/5 · 51.6 s · 0.13 m · 0.01 m | 5/5 · 50.3 s · 0.12 m · 0.01 m |
+| up-fast | 5/5 · 23.8 s · 0.14 m · 0.01 m | 5/5 · 24.0 s · 0.14 m · 0.01 m |
+| round-trip | 5/5 · 86.6 s · 0.14 m · 0.01 m | 5/5 · 89.2 s · 0.13 m · 0.01 m |
+| people-hall | 5/5 · 24.9 s · 0.14 m · 0.01 m | 5/5 · 24.3 s · 0.14 m · 0.01 m |
+| people-up-6 | 5/5 · 51.9 s · 0.13 m · 0.01 m | 5/5 · 47.0 s · 0.14 m · 0.01 m |
+| people-up-10 | 5/5 · 53.3 s · 0.13 m · 0.01 m | 4/5 · 47.1 s · 0.13 m · 0.01 m |
+| people-round-trip | 5/5 · 110.1 s · 0.14 m · 0.01 m | 5/5 · 113.6 s · 0.14 m · 0.01 m |
 | nowhere | 5/5 · – · – · – | 5/5 · – · – · – |
-| round | 5/5 · 98.1 s · 0.16 m · 0.01 m | 5/5 · 99.2 s · 0.15 m · 0.01 m |
-| people-round | 5/5 · 116.9 s · 0.16 m · 0.01 m | 5/5 · 117.5 s · 0.16 m · 0.01 m |
-| pushed-round | 5/5 · 105.6 s · 0.18 m · 0.03 m | 5/5 · 103.7 s · 0.16 m · 0.03 m |
+| round | 5/5 · 98.1 s · 0.16 m · 0.01 m | 5/5 · 98.9 s · 0.16 m · 0.01 m |
+| people-round | 5/5 · 116.9 s · 0.16 m · 0.01 m | 5/5 · 121.2 s · 0.15 m · 0.01 m |
+| pushed-round | 5/5 · 105.6 s · 0.18 m · 0.03 m | 5/5 · 104.5 s · 0.16 m · 0.03 m |
 | field-8 | 5/5 · 39.0 s · 0.17 m · 0.05 m | 5/5 · 40.1 s · 0.13 m · 0.03 m |
 | field-14 | 5/5 · 42.2 s · 0.17 m · 0.04 m | 5/5 · 46.0 s · 0.13 m · 0.03 m |
 | field-20 | 5/5 · 49.7 s · 0.18 m · 0.05 m | 5/5 · 56.8 s · 0.14 m · 0.03 m |
 | field-fast | 5/5 · 36.2 s · 0.17 m · 0.05 m | 5/5 · 42.7 s · 0.13 m · 0.03 m |
 | pushed-field | 4/5 · 109.5 s · 0.26 m · 0.20 m | 5/5 · 97.9 s · 0.15 m · 0.08 m |
-| **All** | 104/105 · 58.6 s · 0.15 m · 0.03 m | 105/105 · 59.8 s · 0.14 m · 0.02 m |
+| **All** | 104/105 · 58.6 s · 0.15 m · 0.03 m | 104/105 · 59.4 s · 0.14 m · 0.02 m |
 
+RNE fell once, on the stairs of 10 cm among people. Of 120 more runs there at 1 m/s it fell in one.
 There is little between the two, but after a push on the field the example finds its place less often. In 16 runs there, with seeds 1 to 16, it succeeded in 13, and RNE in 15.
 Not pushed, it crossed the field in 63 of 64 runs with those seeds. RNE
 once was not where it took itself to be after it had been pushed over. With seeds 6 to 13 as well, both succeed in 24 of 24 rounds, and the example in 32 of 32 other
@@ -528,23 +534,23 @@ along x and y each), and where it starts.
 
 | Task | fetch_nav.py | RNE |
 | --- | --- | --- |
-| can | 6/6 · 62.2 s · 0.03 m · 0.01 m | 6/6 · 62.1 s · 0.06 m · 0.01 m |
-| carton | 6/6 · 57.5 s · 0.03 m · 0.01 m | 6/6 · 57.2 s · 0.04 m · 0.01 m |
-| block | 6/6 · 50.0 s · 0.03 m · 0.01 m | 6/6 · 49.1 s · 0.03 m · 0.01 m |
-| jar | 6/6 · 59.9 s · 0.02 m · 0.01 m | 6/6 · 59.1 s · 0.05 m · 0.01 m |
-| can-12 | 6/6 · 76.6 s · 0.03 m · 0.01 m | 6/6 · 73.7 s · 0.05 m · 0.01 m |
-| block-12 | 6/6 · 56.8 s · 0.02 m · 0.01 m | 6/6 · 54.8 s · 0.03 m · 0.01 m |
-| people-carton | 6/6 · 66.1 s · 0.03 m · 0.01 m | 6/6 · 65.9 s · 0.04 m · 0.01 m |
-| people-jar | 6/6 · 68.1 s · 0.02 m · 0.01 m | 6/6 · 64.9 s · 0.05 m · 0.01 m |
-| pushed-can | 6/6 · 71.1 s · 0.02 m · 0.01 m | 6/6 · 70.5 s · 0.07 m · 0.03 m |
+| can | 6/6 · 62.8 s · 0.03 m · 0.01 m | 6/6 · 62.5 s · 0.03 m · 0.01 m |
+| carton | 6/6 · 57.9 s · 0.03 m · 0.01 m | 6/6 · 58.5 s · 0.03 m · 0.01 m |
+| block | 6/6 · 50.5 s · 0.02 m · 0.01 m | 6/6 · 50.5 s · 0.03 m · 0.01 m |
+| jar | 6/6 · 60.7 s · 0.03 m · 0.01 m | 6/6 · 59.4 s · 0.03 m · 0.01 m |
+| can-12 | 6/6 · 76.6 s · 0.03 m · 0.01 m | 6/6 · 74.7 s · 0.03 m · 0.01 m |
+| block-12 | 6/6 · 56.5 s · 0.02 m · 0.01 m | 6/6 · 56.4 s · 0.03 m · 0.01 m |
+| people-carton | 6/6 · 66.5 s · 0.03 m · 0.01 m | 6/6 · 63.5 s · 0.03 m · 0.01 m |
+| people-jar | 6/6 · 68.5 s · 0.02 m · 0.01 m | 6/6 · 69.9 s · 0.03 m · 0.01 m |
+| pushed-can | 6/6 · 76.5 s · 0.03 m · 0.02 m | 6/6 · 73.6 s · 0.03 m · 0.04 m |
 | nothing | 6/6 · – · – · – | 6/6 · – · – · – |
-| table-can | 6/6 · 53.3 s · 0.03 m · 0.01 m | 6/6 · 57.7 s · 0.05 m · 0.01 m |
-| table-carton | 6/6 · 68.0 s · 0.02 m · 0.01 m | 6/6 · 67.1 s · 0.03 m · 0.01 m |
-| table-block-12 | 6/6 · 52.4 s · 0.03 m · 0.01 m | 6/6 · 52.8 s · 0.03 m · 0.01 m |
-| table-jar | 6/6 · 46.0 s · 0.02 m · 0.01 m | 6/6 · 44.6 s · 0.04 m · 0.01 m |
-| people-table-block | 5/6 · 57.6 s · 0.03 m · 0.01 m | 6/6 · 53.3 s · 0.03 m · 0.01 m |
-| pushed-table-jar | 6/6 · 57.2 s · 0.02 m · 0.01 m | 6/6 · 55.5 s · 0.05 m · 0.03 m |
-| **All** | 95/96 · 60.2 s · 0.02 m · 0.01 m | 96/96 · 59.2 s · 0.04 m · 0.01 m |
+| table-can | 6/6 · 53.7 s · 0.02 m · 0.01 m | 6/6 · 55.6 s · 0.03 m · 0.01 m |
+| table-carton | 6/6 · 68.3 s · 0.03 m · 0.01 m | 6/6 · 68.5 s · 0.03 m · 0.01 m |
+| table-block-12 | 6/6 · 52.9 s · 0.02 m · 0.01 m | 6/6 · 50.7 s · 0.03 m · 0.01 m |
+| table-jar | 6/6 · 46.3 s · 0.02 m · 0.01 m | 6/6 · 45.6 s · 0.03 m · 0.01 m |
+| people-table-block | 5/6 · 58.1 s · 0.02 m · 0.01 m | 6/6 · 57.0 s · 0.03 m · 0.01 m |
+| pushed-table-jar | 6/6 · 59.1 s · 0.03 m · 0.01 m | 6/6 · 60.2 s · 0.03 m · 0.09 m |
+| **All** | 95/96 · 61.0 s · 0.03 m · 0.01 m | 96/96 · 60.4 s · 0.03 m · 0.02 m |
 
 There is little between the two. `fetch_nav.py` failed once: among people it did not find the block on the table.
 
@@ -563,48 +569,51 @@ in the row. `--seeds 1,2,3,4,5`:
 
 | Task | fetch_nav.py | RNE |
 | --- | --- | --- |
-| tidy | 5/5 · 252.6 s · 0.03 m · 0.01 m · 20/20 things | 5/5 · 249.0 s · 0.04 m · 0.01 m · 20/20 things |
-| tidy-12 | 5/5 · 277.6 s · 0.03 m · 0.01 m · 20/20 things | 5/5 · 275.5 s · 0.04 m · 0.01 m · 20/20 things |
-| people-tidy | 4/5 · 289.3 s · 0.03 m · 0.01 m · 20/20 things | 5/5 · 291.3 s · 0.04 m · 0.01 m · 20/20 things |
-| pushed-tidy | 5/5 · 284.0 s · 0.03 m · 0.01 m · 20/20 things | 5/5 · 270.8 s · 0.05 m · 0.02 m · 20/20 things |
-| table-tidy | 5/5 · 246.0 s · 0.02 m · 0.01 m · 20/20 things | 5/5 · 235.6 s · 0.04 m · 0.01 m · 20/20 things |
-| people-table-tidy | 5/5 · 264.5 s · 0.03 m · 0.01 m · 20/20 things | 5/5 · 260.0 s · 0.05 m · 0.01 m · 20/20 things |
-| **All** | 29/30 · 268.3 s · 0.03 m · 0.01 m · 120/120 things | 30/30 · 263.7 s · 0.04 m · 0.01 m · 120/120 things |
+| tidy | 5/5 · 257.1 s · 0.03 m · 0.01 m · 20/20 things | 5/5 · 255.3 s · 0.03 m · 0.01 m · 20/20 things |
+| tidy-12 | 5/5 · 283.8 s · 0.03 m · 0.01 m · 20/20 things | 5/5 · 280.8 s · 0.03 m · 0.01 m · 20/20 things |
+| people-tidy | 5/5 · 293.1 s · 0.03 m · 0.01 m · 20/20 things | 5/5 · 301.8 s · 0.03 m · 0.01 m · 20/20 things |
+| pushed-tidy | 5/5 · 289.6 s · 0.03 m · 0.01 m · 20/20 things | 5/5 · 283.8 s · 0.03 m · 0.03 m · 20/20 things |
+| table-tidy | 5/5 · 247.1 s · 0.03 m · 0.01 m · 20/20 things | 5/5 · 242.2 s · 0.04 m · 0.01 m · 20/20 things |
+| people-table-tidy | 4/5 · 280.2 s · 0.03 m · 0.01 m · 19/20 things | 4/5 · 275.7 s · 0.04 m · 0.01 m · 19/20 things |
+| **All** | 29/30 · 275.0 s · 0.03 m · 0.01 m · 119/120 things | 29/30 · 273.2 s · 0.03 m · 0.01 m · 119/120 things |
 
-Successes, time, distance of the things from their places, error of the robot's position, and things in the row. `fetch_nav.py` failed once:
-among people it walked into someone.
+Successes, time, distance of the things from their places, error of the robot's position, and things in the row. Each failed once, with
+one thing of four among people and tables.
 
 RNE in more runs, with seeds 1 to 80, 480 in all:
 
 | Task | Succeeded | Things in the row |
 | --- | --- | --- |
-| tidy | 80/80 | 320/320 |
-| tidy-12 | 80/80 | 320/320 |
-| people-tidy | 79/80 | 318/320 |
-| pushed-tidy | 78/80 | 317/320 |
+| tidy | 79/80 | 319/320 |
+| tidy-12 | 79/80 | 319/320 |
+| people-tidy | 80/80 | 320/320 |
+| pushed-tidy | 76/80 | 316/320 |
 | table-tidy | 80/80 | 320/320 |
-| people-table-tidy | 80/80 | 320/320 |
-| **All** | 477/480 | 1915/1920 |
+| people-table-tidy | 79/80 | 319/320 |
+| **All** | 473/480 | 1913/1920 |
 
-It walked into nobody. In 2 of the 3 that failed a thing fell over in the row or stood too far off. In the third, after it was pushed over, it brought all four,
-but the can and the jar to each other's places.
+It walked into nobody. Three times a thing lay in its place in the row instead of standing. The other 4 failed after they were pushed over: in 2 a
+thing was put down too far off, and in 2 it did not find the thing that it had dropped.
+
+With seeds 81 to 160, which nothing was tuned on, it succeeded in 312 of 320 runs of `tidy-12`, `people-tidy`, `pushed-tidy` and `people-table-tidy`. In 2 of the 8
+that failed it touched someone as it went up to a thing: once one who had stood still all the time, and once one close beside it as it turned.
 
 Things that lie against the side of a box, 32 seeds for each way of laying them, without people or pushes:
 
 | Thing | Fetched |
 | --- | --- |
 | can, upright | 32/32 |
-| can, lying towards the box | 30/32 |
+| can, lying towards the box | 32/32 |
 | can, lying along the box | 32/32 |
-| carton, upright | 30/32 |
-| carton, lying along the box | 32/32 |
+| carton, upright | 32/32 |
+| carton, lying along the box | 31/32 |
 | block | 31/32 |
 | jar, upright | 32/32 |
-| jar, lying towards the box | 31/32 |
-| jar, lying along the box | 31/32 |
-| **All** | 281/288 |
+| jar, lying towards the box | 32/32 |
+| jar, lying along the box | 32/32 |
+| **All** | 286/288 |
 
-It did not fall. In 3 of the 7 that failed it did not find the thing, and in 4 it could not get hold of it.
+It did not fall. In the 2 that failed it could not get hold of the thing.
 
 ## Limits
 
@@ -614,9 +623,10 @@ It did not fall. In 3 of the 7 that failed it did not find the thing, and in 4 i
 - A foot feels a riser only once its centre is over it, a limit of
   `rne_locomotion`'s sphere contacts.
 - The body touches the ground at points and spheres on its collision shapes.
-- The arm does not touch the robot, walls or people, only the ground and the things. The things touch each other at points about 3 cm apart on their
+- The arm touches the robot's head, body and legs, walls and boxes, the ground and the things, but not people. Against the robot it is a row of
+  spheres. The things touch each other at points about 3 cm apart on their
   surfaces.
-- The robot does not touch itself. While it falls, and as it folds its legs after that, they may pass through each other.
+- The legs do not touch each other or the body. While it falls, and as it folds its legs after that, they may pass through each other.
 - After a fall it looks for itself within 2 m of where it fell, or 3 m where there are no walls. Moved further, it would not find itself.
 - Navigation expects walls above everything it walks on, or ground that is not flat: on a flat field without anything on it only the odometry is left. People walk in the house only. It takes someone who has not moved since it
   first saw them for a part of the house until they walk on, and people beyond 6 m are not told apart.

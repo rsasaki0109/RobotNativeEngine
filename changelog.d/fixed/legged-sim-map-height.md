@@ -1,0 +1,1 @@
+- `web/legged_sim`: the height of navigation's map no longer runs away while the quadruped stands before a table, a wall or a person. The points on their sides took it along by up to 4 cm a second, so the floor further off seemed to be up to 60 cm higher than that around the robot, and it found no way from there any more.

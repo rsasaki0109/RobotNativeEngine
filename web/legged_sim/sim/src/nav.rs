@@ -42,6 +42,8 @@ const GROUND_RANGE_M: f64 = 4.0;
 const HEIGHT_SIGMA_M: [f64; 2] = [0.01, 0.015];
 /// Variance below which a cell's own does not sink, so that it keeps following, in m².
 const LEAST_VARIANCE_M2: f32 = 6.0e-6;
+/// A cell is level if those beside it are no more than this higher or lower, in metres.
+const LEVEL_M: f32 = 0.03;
 /// Highest step it takes, in metres. The gait falls now and then on stairs of 12 cm, and
 /// a ramp is worth the detour.
 pub const MAX_STEP_M: f64 = 0.11;
@@ -253,6 +255,9 @@ const RAISED_M: f64 = 0.14;
 /// To take something from a table, the body's middle is this far before it at least and at most, in
 /// metres, tried in so many steps, from so many sides; and what the longest reach costs, in metres of way.
 pub const REACH_M: [f64; 2] = [0.43, 0.58];
+/// It stands so that a thing on the floor is so far ahead of the body's middle, and so far to one side, in metres:
+/// straight ahead the arm would come against the robot's head on its way down there.
+pub const FLOOR_AT_M: [f64; 2] = [0.41, 0.14];
 const REACHES: u32 = 5;
 const STAND_WAYS: u32 = 24;
 const REACH_COST: f64 = 1.5;
@@ -277,6 +282,8 @@ pub struct Stand {
     pub facing_rad: f64,
     /// How far before the thing its middle is, in metres.
     pub ahead_m: f64,
+    /// How far to the left of straight ahead the thing is then, in metres.
+    pub left_m: f64,
     /// How far behind that it comes from, straight ahead, in metres.
     pub behind_m: f64,
     /// How far ahead of its middle there is room, in metres.
@@ -289,8 +296,8 @@ impl Stand {
         let (sin, cos) = self.facing_rad.sin_cos();
         let away_m = self.ahead_m + back_m;
         Pose2d::new(
-            self.at[0] - away_m * cos,
-            self.at[1] - away_m * sin,
+            self.at[0] - away_m * cos + self.left_m * sin,
+            self.at[1] - away_m * sin - self.left_m * cos,
             self.facing_rad,
         )
     }
@@ -1184,15 +1191,17 @@ impl Nav {
         const TURNS: [i32; 7] = [0, 1, -1, 2, -2, 3, -3];
         const TURN_RAD: f64 = 0.1;
         let floor = self.floor_around_m(at)?;
-        let stand = |(behind_m, turn): (f64, i32)| Stand {
+        let stand = |(behind_m, turn, side): (f64, i32, f64)| Stand {
             at,
             facing_rad: facing_rad + TURN_RAD * f64::from(turn),
-            ahead_m: REACH_M[0],
+            ahead_m: FLOOR_AT_M[0],
+            left_m: side * FLOOR_AT_M[1],
             behind_m,
             front_m: STAND_CLOSE_M,
         };
         (BEHIND_M.into_iter())
             .flat_map(|behind_m| TURNS.map(|turn| (behind_m, turn)))
+            .flat_map(|(behind_m, turn)| [1.0, -1.0].map(|side| (behind_m, turn, side)))
             .map(stand)
             .find(|stand| self.room(stand, floor).is_some())
     }
@@ -1209,6 +1218,7 @@ impl Nav {
                     at,
                     facing_rad,
                     ahead_m,
+                    left_m: 0.0,
                     behind_m,
                     front_m,
                 };
@@ -1528,11 +1538,14 @@ impl Nav {
             if x.hypot(y) > 3.0 {
                 continue;
             }
-            let Some(cell) = index(*point).map(|index| self.cells[index]) else {
+            let Some(index) = index(*point) else {
                 continue;
             };
+            let cell = self.cells[index];
             let off = f64::from(cell.height_m) - point.z;
-            if cell.count < 5 || off.abs() > 0.05 {
+            // The points on the side of a wall or a table are not as high as their cell: standing before one they would
+            // take the height along with them, and the map after it.
+            if cell.count < 5 || off.abs() > 0.05 || !self.is_level(index) {
                 continue;
             }
             let row = [1.0, x, y];
@@ -1560,6 +1573,19 @@ impl Nav {
             point.z += lift + along * (point.x - here.x_m) + across * (point.y - here.y_m);
         }
         self.lift_m += lift;
+    }
+
+    /// Whether what is mapped beside a cell is as high, as far as it is.
+    fn is_level(&self, index: usize) -> bool {
+        let columns = CELLS[0];
+        let (row, column) = (index / columns, index % columns);
+        let height_m = self.cells[index].height_m;
+        (1..CELLS[1] - 1).contains(&row)
+            && (1..columns - 1).contains(&column)
+            && [index - 1, index + 1, index - columns, index + columns]
+                .into_iter()
+                .map(|beside| self.cells[beside])
+                .all(|cell| cell.count == 0 || (cell.height_m - height_m).abs() < LEVEL_M)
     }
 
     /// Finds how far the odometry is off by the slopes of the ground, and lays a frame on it.
@@ -2081,6 +2107,7 @@ impl Nav {
             at: [here.x_m + ahead_m * cos, here.y_m + ahead_m * sin],
             facing_rad: here.yaw_rad,
             ahead_m,
+            left_m: 0.0,
             behind_m: STEP_BACK_M,
             front_m: 0.0,
         };
@@ -2765,6 +2792,37 @@ mod tests {
         );
         // Not from over the box.
         assert!(nav.stand_facing([1.95, 0.1], PI).is_none());
+    }
+
+    #[test]
+    fn the_side_of_a_wall_does_not_take_the_height_along() {
+        let go2 = Quadruped::go2().unwrap();
+        let mut nav = Nav::new(
+            &go2,
+            std::array::from_fn(|joint| [0.0, 0.8, -1.6][joint % 3]),
+        );
+        // A wall 0.6 m ahead, mapped at half its height.
+        let middle = |cell: i32| CELL_M * (f64::from(cell) + 0.5);
+        for column in -20_i32..=12 {
+            for row in -20_i32..=20 {
+                let at = Vec3::new(middle(column), middle(row), 0.0);
+                let cell = &mut nav.cells[index(at).unwrap()];
+                (cell.height_m, cell.count) = (if column == 12 { 0.5 } else { 0.0 }, 9);
+            }
+        }
+        // Many points on it, lower than that, and some on the floor, which seems so much too low.
+        let frame = |low_m: f64| -> Vec<Vec3> {
+            let on = |column: i32, row: i32, z: f64| Vec3::new(middle(column), middle(row), z);
+            let wall = (0..600).map(|i| on(12, i % 41 - 20, 0.5 - 0.0001 * f64::from(i % 400)));
+            let floor = (0..200).map(|i| on(i % 20 - 15, i / 20 - 5, -low_m));
+            wall.chain(floor).collect()
+        };
+        for _ in 0..50 {
+            nav.level(&mut frame(0.0));
+        }
+        assert!(nav.lift_m.abs() < 1.0e-6, "{}", nav.lift_m);
+        nav.level(&mut frame(0.02));
+        assert!((nav.lift_m - 0.02).abs() < 0.002, "{}", nav.lift_m);
     }
 
     #[test]
