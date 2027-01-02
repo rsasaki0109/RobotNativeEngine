@@ -1253,10 +1253,12 @@ fn fetches_each_thing_from_where_it_stands() {
     }
 }
 
-/// The jar it takes by its ends. The can is too long for that: it draws it away from the box first.
+/// The jar it takes by its ends. The can is too long for that: it draws it away from the box first. Told a place so near to
+/// the box it first takes it for a table, but sees meanwhile what lies below.
 #[test]
 fn takes_what_lies_against_a_box() {
     const CAN: usize = 0;
+    const BLOCK: usize = 2;
     const JAR: usize = 3;
     let run = |index: usize, radius_m: f64| {
         let mut sim = house_with_arm(1);
@@ -1273,9 +1275,10 @@ fn takes_what_lies_against_a_box() {
         let at = Vec3::new(face + radius_m + 0.003, y, radius_m + 0.002);
         sim.place_thing(index, at, lies).unwrap();
         sim.step(300).unwrap();
-        let mut drew = false;
+        let (mut drew, mut searched) = (false, 0);
         let (errand, at, axis) = fetch_it_seeing(&mut sim, index, None, |stage| {
             drew |= stage == fetch::Stage::Drawing;
+            searched += usize::from(stage == fetch::Stage::Searching);
         });
         assert_eq!(errand.outcome, Some(fetch::Outcome::Brought), "{errand:?}");
         assert_eq!(errand.brought.unwrap().0, index);
@@ -1286,10 +1289,13 @@ fn takes_what_lies_against_a_box() {
         assert!(axis.z.abs() < 0.1, "{axis}");
         assert_eq!(sim.status().unwrap().falls, 0);
         assert_eq!(drew, index == CAN);
+        // It need not turn round for it: that takes 11 s, or 55 of these.
+        assert!(searched < 40, "{index}: {searched}");
     };
     std::thread::scope(|all| {
         all.spawn(|| run(CAN, 0.033));
         all.spawn(|| run(JAR, 0.030));
+        all.spawn(|| run(BLOCK, 0.022));
     });
 }
 
