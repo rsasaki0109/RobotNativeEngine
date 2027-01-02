@@ -522,15 +522,16 @@ shown. The photos have no cut points, so those are tested on rendered pictures o
 photos are the oranges of the DeepFruits set and are not in this repository.
 [source](../examples/181_mandarin_harvest/find_fruit.py)*
 
-![Seen from the camera on the hand, first in rain, then in light snow: blue boxes around the mandarins and red crosses where to cut; the hand comes closer, grips a mandarin, cuts its stalk and puts it into the crate](media/showcase-mandarin-by-eye.gif)
+![Seen from the camera on the hand, in rain: blue boxes around the mandarins and red crosses where to cut; the hand comes closer, grips a mandarin, cuts its stalk and puts it into the crate](media/showcase-mandarin-by-eye.gif)
 
-*The hand picks with its color camera alone, in rain and in light snow. It is not told
+*The hand picks with its color camera alone, here in rain. It is not told
 where a fruit is nor how deep a picture is, only where the hand itself is, how large
 mandarins are about, and how far it may reach. It looks at the tree, chooses a fruit,
 looks again from four places on its way, reckons from all of them where the fruit hangs,
 and closes the fingers and blades there. Whether that holds the fruit and cuts the stalk
 without cutting the peel is judged by shapes. Every row below is 12 trees that no training
-and no tuning has seen, up to four grips each.*
+and no tuning has seen, up to four grips each. It hardly ever snows where and when
+mandarins are picked: light snow is there as a hard test, not as a usual day.*
 
 | | dry | rain | light snow |
 |---|---|---|---|
@@ -555,7 +556,7 @@ the leaves, none lands on the lens, and fruit in the crates has no snow on it. E
 here is rendered; no real tree has been tried.
 [source](../examples/181_mandarin_harvest/pick_by_eye.py)*
 
-![An arm on a green deck with a yellow crate, which drives up to a mandarin tree in light snow, picks a fruit and puts it into the crate; in a corner what the camera on its hand sees](media/showcase-mandarin-arm.gif)
+![An arm on a green deck with a yellow crate, which drives up to a mandarin tree in rain, picks a fruit and puts it into the crate; in a corner what the camera on its hand sees](media/showcase-mandarin-arm.gif)
 
 *The same hand on an arm: an OpenArm v2.0 with its true lengths, joint limits and joint
 speeds, 0.44 m from shoulder to wrist, on a deck that drives, lifts and carries the
