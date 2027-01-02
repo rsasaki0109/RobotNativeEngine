@@ -602,6 +602,36 @@ ahead. The program knows exactly where the hand is. Fruits below about 0.8 m are
 of reach, as the deck gets no lower, and the program leaves alone what is deep in the tree.
 [source](../examples/181_mandarin_harvest/swing.rs)*
 
+![A walk down the aisle of a greenhouse while cherry tomatoes grow from seedlings to the wire; then trusses that turn red from the top down; then the same view in colors by what it is and by part; then as a cloud of points that turns](media/showcase-growing-crop.gif)
+
+*348 cherry tomato plants in a greenhouse, each grown by a model from day to day and then
+drawn leaf by leaf: nodes, leaf area and dry weight after the reduced TOMGRO model
+([Jones, Kenig and Vallejos 1999](https://doi.org/10.13031/2013.13203)), flowering, ripening
+and the growth of every fruit after [de Koning (1994)](https://edepot.wur.nl/205947). Light
+and warmth of each day decide how many leaves and fruits there are, how large and how red.
+The leaves that are drawn add up to the leaf area that the model counts, to 0.1 %. Every
+picture comes with depth, class, plant and part of each pixel, and all of it as points.*
+
+| mean of all plants, seed 7 | day 20 | day 40 | day 60 | day 80 | day 100 | day 120 |
+|---|---|---|---|---|---|---|
+| nodes | 14.5 | 22.1 | 29.7 | 37.4 | 45.2 | 53.1 |
+| leaves on the plant | 14 | 22 | 29 | 25 | 24 | 24 |
+| leaf area index | 0.32 | 0.74 | 1.34 | 1.55 | 1.69 | 1.79 |
+| fruits on the plant | 0 | 26 | 69 | 111 | 110 | 112 |
+| of those, ripe | 0 | 0 | 0 | 11 | 11 | 13 |
+| picked, kg on a square meter | 0 | 0 | 0 | 0 | 1.4 | 2.6 |
+
+*Trusses flower at 0.125 a day at 20 °C, though their pace comes from the nodes of the one
+model; the other source measured 0.135. Growers take off the leaves below the truss that
+turns red, so leaf area stays below that of a crop that keeps them.*
+
+*What is chosen here and not measured: a fruit of 14 g at most, 18 flowers a truss, how
+soon they open, that fruits of cherry tomatoes ripen as fast as those of round ones, where
+trusses sit, the shape of leaves and the weather. No real crop was compared. What is left
+out: water, nutrients, diseases, leaves that touch, wind,
+and the glass of the roof, which is not drawn. Nothing can be picked yet.
+[source](../examples/182_growing_crop/main.rs)*
+
 ![A Unitree G1 on a snowboard: it turns down a slope between trees, jumps over a kicker, turns over backwards once over a second one, lands and rides on](media/showcase-g1-snowboard.gif)
 
 *A G1 with its feet fixed to a snowboard rides 328 m in 36 s: three curves, a
