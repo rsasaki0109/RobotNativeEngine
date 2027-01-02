@@ -137,26 +137,20 @@ impl Labels {
                 pixels,
                 shows: f64::from(pixels) / f64::from(of),
                 middle_m,
-                cut: Self::cut(episode, frame, number, shot, &eye),
+                cut: Self::cut(frame, number, shot, &eye),
             });
         }
         Self {
             numbers,
             classes,
             fruits,
-            cut: Self::cut(episode, frame, frame.target as u32 + 1, shot, &eye),
+            cut: Self::cut(frame, frame.target as u32 + 1, shot, &eye),
         }
     }
 
-    fn cut(
-        episode: &Episode,
-        frame: &Frame,
-        number: u32,
-        shot: &Shot,
-        eye: &Transform3,
-    ) -> Option<Cut> {
+    fn cut(frame: &Frame, number: u32, shot: &Shot, eye: &Transform3) -> Option<Cut> {
         let index = (number as usize).checked_sub(1)?;
-        let fruit = episode.grove.tree.fruits.get(index)?;
+        let fruit = shot.fruits.get(index)?;
         if frame.gone.contains(&index) {
             return None;
         }
@@ -238,16 +232,18 @@ pub(crate) fn write_png(path: &Path, size: [u32; 2], data: &[u8]) {
     writer.write_image_data(data).expect("write a picture");
 }
 
+/// Writes the colors of a frame.
+pub(crate) fn write_color(folder: &Path, name: &str, shot: &Shot) {
+    let size = [shot.camera.width, shot.camera.height];
+    let pixels = shot.output.color.rgba8.chunks_exact(4);
+    let rgb: Vec<u8> = pixels.flat_map(|p| [p[0], p[1], p[2]]).collect();
+    write_png(&folder.join(format!("rgb-{name}.png")), size, &rgb);
+}
+
 /// Writes the pictures of a frame: color, depth, fruit numbers, classes.
 pub(crate) fn write_frame(folder: &Path, name: &str, shot: &Shot, labels: &Labels) {
     let size = [shot.camera.width, shot.camera.height];
-    let rgb: Vec<u8> = shot
-        .output
-        .color
-        .rgba8
-        .chunks_exact(4)
-        .flat_map(|p| [p[0], p[1], p[2]])
-        .collect();
+    write_color(folder, name, shot);
     let steps = |m: &f32| (f64::from(*m) / DEPTH_STEP_M).min(65535.0) as u16;
     let depth = shot.output.depth.depth_m.iter().map(steps);
     let depth: Vec<u8> = depth.flat_map(u16::to_be_bytes).collect();
@@ -257,7 +253,6 @@ pub(crate) fn write_frame(folder: &Path, name: &str, shot: &Shot, labels: &Label
         .flat_map(|n| n.to_be_bytes())
         .collect();
     for (kind, data) in [
-        ("rgb", &rgb),
         ("depth", &depth),
         ("fruit", &numbers),
         ("class", &labels.classes),
@@ -268,7 +263,7 @@ pub(crate) fn write_frame(folder: &Path, name: &str, shot: &Shot, labels: &Label
 
 /// Colors to look at the labels with.
 fn paint(number: u16, class: u8) -> [u8; 3] {
-    const CLASSES: [[u8; 3]; 11] = [
+    const CLASSES: [[u8; 3]; 12] = [
         [150, 190, 230],
         [120, 100, 75],
         [140, 140, 140],
@@ -280,6 +275,7 @@ fn paint(number: u16, class: u8) -> [u8; 3] {
         [70, 80, 110],
         [60, 60, 70],
         [235, 240, 250],
+        [170, 90, 160],
     ];
     if class != Class::Fruit as u8 {
         return CLASSES[class as usize];

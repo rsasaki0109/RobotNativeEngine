@@ -1,0 +1,23 @@
+[package]
+name = "growing_crop"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+png = { workspace = true }
+rne_core = { workspace = true }
+rne_math = { workspace = true }
+rne_render = { workspace = true }
+rne_render_cpu = { workspace = true }
+serde_json = { workspace = true }
+
+[[example]]
+name = "182_growing_crop"
+path = "main.rs"
+test = true

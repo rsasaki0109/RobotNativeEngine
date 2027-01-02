@@ -11,6 +11,11 @@ tree, takes the fruit that is easiest to come at, looks again from four places
 on its way, reckons from all of them where the fruit hangs, and closes the hand
 there. What came of it is judged by the example and kept in REPORTS, one file a
 tree, which `--replay` of the example plays again.
+
+With `--arm` the hand is on an arm of true size, on a deck that drives and lifts.
+Then it only gets where the arm does. Thin twigs and other fruits give way to it;
+it stops at wood of 4 mm and more, and where they press back with more than 5 N.
+The program feels that, and tries the fruit from another side or leaves it.
 """
 
 from __future__ import annotations
@@ -39,9 +44,10 @@ SURE, SURE_CUT = 0.35, 0.35
 class Example:
     """The hand in the example."""
 
-    def __init__(self, program: Path, seed: int, weather: str):
+    def __init__(self, program: Path, seed: int, weather: str, arm: bool = False):
         command = [str(program), "--serve", "--seed", str(seed), "--width", str(WIDE)]
-        command += ["--weather", weather]
+        command += ["--weather", weather] + ["--arm"] * arm
+        self.arm = arm
         self.run = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
 
     def ask(self, what: dict) -> dict:
@@ -49,10 +55,19 @@ class Example:
         self.run.stdin.flush()
         return json.loads(self.run.stdout.readline())
 
-    def look(self, stand: np.ndarray, time_s: float, blades_rad: float) -> np.ndarray:
-        self.ask({"look": stand.tolist(), "time_s": time_s, "blades_rad": blades_rad})
+    def look(
+        self, stand: np.ndarray, time_s: float, blades_rad: float, then: list[np.ndarray]
+    ) -> tuple[dict, np.ndarray | None]:
+        """Goes there, to go on to `then`, and takes a picture if it got there."""
+        ask = {"look": stand.tolist(), "time_s": time_s, "blades_rad": blades_rad}
+        answer = self.ask(ask | {"then": [s.tolist() for s in then]})
+        if "size_px" not in answer:
+            return answer, None
         data = self.run.stdout.read(WIDE * HIGH * 3)
-        return np.frombuffer(data, dtype=np.uint8).reshape(HIGH, WIDE, 3)
+        return answer, np.frombuffer(data, dtype=np.uint8).reshape(HIGH, WIDE, 3)
+
+    def can(self, ways: list[np.ndarray]) -> bool:
+        return not self.arm or self.ask({"can": [way.tolist() for way in ways]})["can"]
 
     def close(self) -> None:
         self.run.stdin.close()
@@ -150,8 +165,8 @@ def reachable(p: np.ndarray) -> bool:
     return p[2] > 0.42 and 0.75 < p[1] < 1.5 and abs(p[0]) < 0.75
 
 
-def way_in(at: np.ndarray, others: list[np.ndarray]) -> tuple[float, float]:
-    """Turn and dip to come from, past the other fruits in sight."""
+def ways_in(at: np.ndarray, others: list[np.ndarray]) -> list[tuple[float, float]]:
+    """Turns and dips to come from, past the other fruits in sight, the best first."""
     best = []
     for turn in (-0.45, -0.2, 0.0, 0.2, 0.45):
         for dip in (0.1, 0.2, 0.32):
@@ -164,7 +179,13 @@ def way_in(at: np.ndarray, others: list[np.ndarray]) -> tuple[float, float]:
                     gap = np.linalg.norm(other - start - along * back) - thick - RADIUS
                     cost += 4.0 * (gap < 0) + max(0.0, 1.0 - gap / 0.03) * 0.3
             best.append((cost, turn, dip))
-    return min(best)[1:]
+    return [(turn, dip) for _, turn, dip in sorted(best)]
+
+
+def steps(at: np.ndarray, turn: float, dip: float) -> list[np.ndarray]:
+    """Where the hand looks from on its way: to the sides first, which tells how far it is."""
+    by = ((0.07, 0.0, 0.34), (-0.05, 0.03, 0.25), (0.0, 0.0, 0.16), (0.0, 0.0, 0.06))
+    return [off(holding(at, turn, dip), *b) for b in by]
 
 
 def by_color(picture: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -184,10 +205,29 @@ class Picker:
         self.example, self.time_s, self.tries = example, 0.0, []
         # Where something went wrong, not to be tried again.
         self.left: list[np.ndarray] = []
+        # Where the hand ran into something, and from which side it came.
+        self.ran_into: list[tuple[np.ndarray, float, float]] = []
 
-    def look(self, stand: np.ndarray, blades_rad: float = 0.02) -> list[Sight]:
-        boxes, cuts = self.find(self.example.look(stand, self.time_s, blades_rad))
-        return [Sight(stand, box, cuts) for box in boxes if box[4] > SURE]
+    def look(
+        self, stand: np.ndarray, blades_rad: float = 0.02, then: list[np.ndarray] = ()
+    ) -> tuple[dict, list[Sight]]:
+        answer, picture = self.example.look(stand, self.time_s, blades_rad, then)
+        if picture is None:
+            return answer, []
+        boxes, cuts = self.find(picture)
+        return answer, [Sight(stand, box, cuts) for box in boxes if box[4] > SURE]
+
+    def side(self, at: np.ndarray, others: list[np.ndarray]) -> tuple[float, float] | None:
+        """The best side to come from that the arm can, and where nothing was hit yet."""
+        hit = [(t, d) for p, t, d in self.ran_into if np.linalg.norm(p - at) < 0.05]
+        if len(hit) > 2:
+            return None
+        for turn, dip in ways_in(at, others):
+            if any(abs(turn - t) < 0.3 and abs(dip - d) < 0.15 for t, d in hit):
+                continue
+            if self.example.can([*steps(at, turn, dip), holding(at, turn, dip)]):
+                return turn, dip
+        return None
 
     def choose(self, sights: list[Sight]) -> Sight | None:
         """The fruit that shows best and is near."""
@@ -205,22 +245,36 @@ class Picker:
 
     def attempt(self, start: np.ndarray) -> str:
         """Looks from here and goes for a fruit. Says how that ended."""
-        sights = self.look(start)
+        went, sights = self.look(start)
+        if went.get("struck_before") and self.tries:
+            self.tries[-1]["struck_back"] = self.tries[-1]["struck_back"] or went["struck_before"]
         first = self.choose(sights)
         if first is None:
+            self.example.ask({"leave": True})
             return "nothing in reach"
         found, x = [first], np.append(first.guess(), RADIUS)
-        others = [s.guess() for s in sights if s is not first]
-        turn, dip = way_in(x[:3], others)
-        ways, grips = [start], True
-        # To the sides first: that tells how far it is.
-        for right, up, back in ((0.07, 0.0, 0.34), (-0.05, 0.03, 0.25), (0.0, 0.0, 0.16), (0.0, 0.0, 0.06)):
-            stand = off(holding(x[:3], turn, dip), right, up, back)
-            ways.append(stand)
-            self.time_s += 0.8
+        side = self.side(x[:3], [s.guess() for s in sights if s is not first])
+        if side is None:
+            self.left.append(x[:3].copy())
+            self.example.ask({"leave": True})
+            return "no way there"
+        turn, dip = side
+        ways, drives, grips, hit = [start], [went], True, None
+        for k in range(4):
+            ahead = steps(x[:3], turn, dip)[k:] + [holding(x[:3], turn, dip)]
+            stand, back = ahead[0], (0.34, 0.25, 0.16, 0.06)[k]
+            went, seen = self.look(stand, 0.25 if back < 0.2 else 0.02, ahead[1:])
+            if not went["reached"]:
+                grips = False
+                break
+            ways.append(np.array(went.get("stopped", stand)))
+            drives.append(went)
+            self.time_s += went.get("took_s", 0.8)
+            hit = went.get("touched")
+            if hit:
+                break
             u, v, deep = to_picture(stand, x[:3])
             wide = 2 * FOCAL * x[3] / deep
-            seen = self.look(stand, 0.25 if back < 0.2 else 0.02)
             near = [
                 (math.hypot(s.middle[0] - u, s.middle[1] - v) / wide, k)
                 for k, s in enumerate(seen)
@@ -234,25 +288,44 @@ class Picker:
                 grips = False
                 break
         cuts = sum(s.cut is not None for s in found)
-        grips = bool(grips and cuts >= 2 and reachable(x[:3] + [0, 0, 0.02]))
-        truth, holds = None, False
+        grips = bool(grips and not hit and cuts >= 2 and reachable(x[:3] + [0, 0, 0.02]))
+        answer = {"holds": False}
         if grips:
-            ways.append(off(holding(x[:3], turn, dip), 0.0, RAISED, 0.0))
-            answer = self.example.ask({"grip": ways[-1].tolist()})
-            truth, holds = answer["truth"], answer["holds"]
-        if not holds:
+            stand = off(holding(x[:3], turn, dip), 0.0, RAISED, 0.0)
+            answer = self.example.ask({"grip": stand.tolist()})
+            hit = answer.get("touched")
+            if answer.get("reached", True):
+                ways.append(np.array(answer.get("stopped", stand)))
+                drives.append(answer)
+            grips = not hit and answer.get("reached", True)
+        if not grips:
+            left = self.example.ask({"leave": True})
+            answer |= {name: left.get(name) for name in ("struck_back", "felt")}
+        holds = answer["holds"]
+        if hit:
+            self.ran_into.append((x[:3].copy(), turn, dip))
+        elif not holds:
             self.left.append(x[:3].copy())
         self.time_s += 7.8 if holds else 4.4 if grips else 1.3
         self.tries.append(
             {
                 "ways": [way.tolist() for way in ways],
+                "took_s": [went.get("took_s", 0.8) for went in drives],
+                "shoulders": [went.get("shoulder") for went in drives],
+                "open": [went.get("open", False) for went in drives],
+                "seen_next_to": [went.get("truth") for went in drives],
                 "grips": grips,
                 "holds": holds,
+                "struck_back": answer.get("struck_back"),
+                "touched": hit,
                 "sights": len(found),
                 "cut_marks": cuts,
-                "truth": truth,
+                "truth": answer.get("truth"),
+                "felt": answer.get("felt"),
             }
         )
+        if hit:
+            return f"ran into {hit}"
         return "holds" if holds else "gripped and has nothing" if grips else "turned around"
 
 
@@ -272,17 +345,21 @@ def harvest(args: argparse.Namespace, seed: int) -> None:
     torch.set_num_threads(1)
     net = None if args.color else load(args.model)
     args.reports.mkdir(parents=True, exist_ok=True)
-    example = Example(args.example, seed, args.weather)
+    example = Example(args.example, seed, args.weather, args.arm)
     picker = Picker(example, by_color if args.color else lambda picture: find(net, picture))
     idle, k = 0, 0
-    while sum(t["grips"] for t in picker.tries) < args.grips and len(picker.tries) < 3 * args.grips:
+    most = (5 if args.arm else 3) * args.grips
+    while sum(t["grips"] for t in picker.tries) < args.grips and k < 2 * most:
+        if len(picker.tries) >= most:
+            break
         ended = picker.attempt(places()[k % len(places())])
         print(seed, k, ended, flush=True)
         k += 1
-        text = json.dumps({"seed": seed, "weather": args.weather, "tries": picker.tries}, indent=1)
+        told = {"seed": seed, "weather": args.weather, "arm": args.arm, "tries": picker.tries}
+        text = json.dumps(told, indent=1)
         (args.reports / f"tree-{seed:05}.json").write_text(text)
-        idle = idle + 1 if ended == "nothing in reach" else 0
-        if idle == len(places()):
+        idle = idle + 1 if ended in ("nothing in reach", "no way there") else 0
+        if idle == 2 * len(places()):
             break
     example.close()
 
@@ -297,10 +374,12 @@ def summary(folder: Path) -> dict:
     return {
         "trees": len(list(folder.glob("tree-*.json"))),
         "turned_around": len(tries) - len(grips),
+        "of_those_ran_into_fruit_or_wood": sum(bool(t.get("touched")) for t in tries),
         "grips": len(grips),
         "no_fruit_in_hand": len(grips) - len(near),
         "picked": len(had),
         "picked_unhurt": len(clean),
+        "struck_on_the_way_back": sum(bool(t.get("struck_back")) for t in tries),
         "of_those_past_everything": sum(not t["struck_twigs"] and not t["struck_fruits"] for t in clean),
         # Green twigs are thinner than this, and would bend.
         "of_those_through_a_fruit_or_wood_of_4_mm": sum(
@@ -322,6 +401,7 @@ def main() -> None:
     parser.add_argument("--grips", type=int, default=4, help="times to close the hand for a tree")
     parser.add_argument("--weather", choices=["dry", "rain", "snow"], default="dry")
     parser.add_argument("--color", action="store_true", help="go by orange patches, not the model")
+    parser.add_argument("--arm", action="store_true", help="the hand is on an arm")
     parser.add_argument("--sum", type=Path, help="only sum up these reports")
     args = parser.parse_args()
     if args.sum is None:

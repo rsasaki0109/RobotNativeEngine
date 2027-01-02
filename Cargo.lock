@@ -2446,6 +2446,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "growing_crop"
+version = "0.4.4"
+dependencies = [
+ "png",
+ "rne_core",
+ "rne_math",
+ "rne_render",
+ "rne_render_cpu",
+ "serde_json",
+]
+
+[[package]]
 name = "half"
 version = "2.7.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"

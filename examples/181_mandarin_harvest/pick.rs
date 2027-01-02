@@ -1,5 +1,6 @@
 //! What the hand does: which fruits it picks and how it moves for them.
 
+use crate::arm::crate_on;
 use crate::hand::{BLADES_RAD, GRIP, OPEN_M};
 use crate::pile::INNER_M;
 use crate::tree::{distance, Fruit, Tree};
@@ -14,13 +15,11 @@ const BEFORE_M: f64 = 0.17;
 
 /// One pick from start to end.
 pub(crate) const PICK_S: f64 = 11.0;
-/// When a hand that got nothing is back, and one that turned around before.
-const EMPTY_S: f64 = 7.6;
 const CLOSES_S: f64 = 4.55;
 const CUTS_S: f64 = 5.1;
 const CUT_S: f64 = 5.35;
 /// When the blades are through the stalk.
-pub(crate) const CUT_OFF_S: f64 = CUT_S - 0.06;
+const CUT_OFF_S: f64 = CUT_S - 0.06;
 /// When the hand lets the fruit go, in the crate.
 const OPENS_S: f64 = 8.75;
 
@@ -43,6 +42,23 @@ impl Stand {
             translation: self.at,
             rotation: self.rotation(),
             scale: Vec3::ONE,
+        }
+    }
+
+    /// Out of the leaves, the way it came.
+    pub(crate) fn drawn_back(&self) -> Self {
+        Self {
+            at: self.at + self.rotation() * Vec3::Z * 0.26 + Vec3::Y * 0.015,
+            ..*self
+        }
+    }
+
+    /// On the way from here to there.
+    pub(crate) fn toward(&self, to: &Self, part: f64) -> Self {
+        Self {
+            at: self.at.lerp(to.at, part),
+            turn: self.turn + (to.turn - self.turn) * part,
+            dip: self.dip + (to.dip - self.dip) * part,
         }
     }
 
@@ -137,7 +153,31 @@ pub(crate) struct Pick {
     /// A time it starts, how long it takes, and where it goes.
     moves: Vec<(f64, f64, Stand)>,
     start: Stand,
+    /// Where the shoulder of its arm is, if it has one, and goes in the same way.
+    shoulder: Option<Vec3>,
+    drives: Vec<(f64, f64, Vec3)>,
+    /// When an arm opens its blades, and when it shuts them if it is not for a cut.
+    opens_s: Option<[f64; 2]>,
+    /// So much later than without an arm it grips and does all that follows.
+    late_s: f64,
+    /// And so much longer it takes to carry the fruit to the crate.
+    carries_s: f64,
+    done_s: f64,
 }
+
+/// Where a hand stands still, how long it took there, and the shoulder of its
+/// arm, if it has one.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Way {
+    pub(crate) stand: Stand,
+    pub(crate) took_s: f64,
+    pub(crate) shoulder: Option<Vec3>,
+    /// Whether it goes there with its blades open.
+    pub(crate) open: bool,
+}
+
+/// From one way to the next without an arm.
+pub(crate) const STEP_S: f64 = 0.8;
 
 /// From 0 to 1 without a jerk.
 fn smooth(t: f64) -> f64 {
@@ -157,22 +197,81 @@ impl Pick {
             stand.dip += (to.dip - from.dip) * part;
             from = *to;
         }
-        // A hand that feels nothing opens again on its way back.
-        let opened_s = if self.holds { OPENS_S } else { 6.6 };
+        let (now_s, time_s) = (time_s, time_s - self.late_s);
+        let opened_s = self.opened_s();
         let acts = f64::from(u8::from(self.grips));
         let closed = smooth((time_s - CLOSES_S) / 0.45) - smooth((time_s - opened_s) / 0.35);
         let opens = smooth((time_s - 2.9) / 0.5) - smooth((time_s - CUTS_S) / 0.25);
-        let (closed, opens) = (closed * acts, opens * acts);
+        let (closed, mut opens) = (closed * acts, opens * acts);
+        if self.shoulder.is_some() {
+            opens = self.opens_s.map_or(0.0, |[open, shut]| {
+                smooth((now_s - open) / 0.5) - smooth((now_s - shut) / 0.25)
+            });
+        }
         // The teeth go a little into the peel.
         let held = self.radius_m - 0.0008;
         Moment {
             stand,
             half_gap_m: OPEN_M + (held - OPEN_M) * closed,
             blades_rad: 0.02 + BLADES_RAD * opens,
-            phase: Phase::at(time_s),
+            phase: Phase::at(if time_s > 6.3 {
+                (time_s - self.carries_s).max(6.3)
+            } else {
+                time_s
+            }),
             cut: self.cuts && time_s >= CUT_OFF_S,
-            let_go: self.holds && time_s >= OPENS_S + 0.08,
+            let_go: self.holds && time_s >= OPENS_S + self.carries_s + 0.08,
         }
+    }
+
+    /// The shoulder of the arm at that time.
+    pub(crate) fn shoulder(&self, time_s: f64) -> Option<Vec3> {
+        let start = self.shoulder?;
+        let (mut at, mut from) = (start, start);
+        for (begin, long, to) in &self.drives {
+            at += (*to - from) * smooth((time_s - begin) / long);
+            from = *to;
+        }
+        Some(at)
+    }
+
+    /// When the fingers open, by the clock of a hand without an arm. One that feels
+    /// nothing opens again on its way back.
+    fn opened_s(&self) -> f64 {
+        if self.holds {
+            OPENS_S + self.carries_s
+        } else {
+            6.6
+        }
+    }
+
+    /// Whether the fingers are to close now.
+    pub(crate) fn closes(&self, time_s: f64) -> bool {
+        self.grips && (CLOSES_S..self.opened_s()).contains(&(time_s - self.late_s))
+    }
+
+    pub(crate) const fn grips(&self) -> bool {
+        self.grips
+    }
+
+    /// When the fingers begin to close, when the blades do, and when they are through.
+    pub(crate) fn grip_times_s(&self) -> [f64; 3] {
+        [CLOSES_S, CUTS_S, CUT_OFF_S].map(|at| at + self.late_s)
+    }
+
+    /// When what it has in its hand decides what it does next.
+    pub(crate) fn knows_s(&self) -> f64 {
+        5.44 + self.late_s
+    }
+
+    /// When it is done here and goes on to where it looks for the next.
+    pub(crate) fn done_s(&self) -> f64 {
+        self.done_s
+    }
+
+    /// When the blades are through the stalk.
+    pub(crate) fn cut_off_s(&self) -> f64 {
+        CUT_OFF_S + self.late_s
     }
 }
 
@@ -191,51 +290,86 @@ impl Pick {
     /// them, with this outcome, or turns around there. `crated` fruits were put down before.
     pub(crate) fn along(
         tree: &Tree,
-        ways: &[Stand],
+        ways: &[Way],
         (outcome, grips): (Option<Outcome>, bool),
-        next: Stand,
+        next: Way,
         crated: usize,
     ) -> Self {
-        let mut moves: Vec<(f64, f64, Stand)> = ways[1..]
-            .iter()
-            .enumerate()
-            .map(|(k, way)| (0.4 + 0.8 * k as f64, 0.8, *way))
-            .collect();
-        let last = *ways.last().expect("a hand is somewhere");
-        let back = Stand {
-            at: last.at + last.rotation() * Vec3::Z * 0.26 + Vec3::Y * 0.015,
-            ..last
-        };
+        let (mut moves, mut drives, mut end_s) = (Vec::new(), Vec::new(), 0.4);
+        let mut opens_s = None;
+        for way in &ways[1..] {
+            if way.open && opens_s.is_none() {
+                opens_s = Some(end_s);
+            }
+            moves.push((end_s, way.took_s, way.stand));
+            drives.extend(way.shoulder.map(|at| (end_s, way.took_s, at)));
+            end_s += way.took_s;
+        }
+        let late_s = end_s - 0.4 - STEP_S * (ways.len() - 1) as f64;
+        let shuts_s = if grips { CUTS_S + late_s } else { end_s };
+        let opens_s = opens_s.map(|open| [open, shuts_s]);
+        let way = ways.last().expect("a hand is somewhere");
+        let last = way.stand;
+        let back = last.drawn_back();
         let came = outcome.unwrap_or(Outcome {
             fruit: 0,
             cuts: false,
             holds: false,
             struck: 0,
         });
-        let long_s = if came.holds {
-            let [over, in_it, above] = into_crate(crated);
-            moves.extend([
-                (5.45, 1.0, back),
-                (6.1, 1.9, over),
-                (7.7, 1.0, in_it),
-                (9.1, 0.8, above),
-                (9.5, 1.5, next),
-            ]);
-            PICK_S
-        } else if grips {
-            moves.extend([(5.45, 1.0, back), (6.3, 1.2, next)]);
-            EMPTY_S
+        // A hand on an arm goes back the way it came: that was free.
+        let mut free_s = if grips { 5.45 + late_s } else { end_s };
+        if way.shoulder.is_some() {
+            for back in ways.iter().skip(1).rev().skip(1) {
+                moves.push((free_s, 1.2 * BACK_S, back.stand));
+                drives.extend(back.shoulder.map(|at| (free_s, 1.2 * BACK_S, at)));
+                free_s += BACK_S;
+            }
+        }
+        let carries_s = if way.shoulder.is_some() && came.holds {
+            1.2
         } else {
-            let end = 0.4 + 0.8 * (ways.len() - 1) as f64;
-            moves.push((end, 1.2, next));
-            end + 1.3
+            0.0
         };
+        let over_s = late_s + carries_s;
+        let (back_s, to_next_s, rest_s) = if came.holds {
+            let [over, in_it, above] = match way.shoulder {
+                Some(shoulder) => {
+                    // The deck draws back with the hand, and the arm turns in the free.
+                    let shoulder = shoulder + Vec3::Z * ROLLS_BACK_M;
+                    drives.push((free_s - 0.3, 1.6, shoulder));
+                    into_crate(crated, &crate_on(shoulder), ARM_TURN)
+                }
+                None => into_crate(crated, &crate_pose(), CRATE_TURN - 0.25),
+            };
+            if way.shoulder.is_none() {
+                moves.push((5.45, 1.0, back));
+                free_s = 6.1;
+            }
+            moves.push((free_s, 8.0 + over_s - free_s, over));
+            moves.extend(
+                [(7.7, 1.0, in_it), (9.1, 0.8, above)]
+                    .map(|(start, long, to)| (start + over_s, long, to)),
+            );
+            (9.5 + over_s, 1.5, 0.0)
+        } else if way.shoulder.is_some() {
+            (free_s, 1.2, 0.1)
+        } else if grips {
+            moves.push((5.45 + late_s, 1.0, back));
+            (6.3 + late_s, 1.2, 0.1)
+        } else {
+            (end_s, 1.2, 0.1)
+        };
+        // A deck is slower than a hand.
+        let to_next_s = to_next_s * if way.shoulder.is_some() { 2.2 } else { 1.0 };
+        moves.push((back_s, to_next_s, next.stand));
+        drives.extend(next.shoulder.map(|at| (back_s, to_next_s, at)));
         Self {
             fruit: came.fruit,
             cuts: came.cuts,
             holds: came.holds,
             grips,
-            long_s,
+            long_s: back_s + to_next_s + rest_s,
             struck: came.struck,
             radius_m: if came.holds {
                 tree.fruits[came.fruit].radius_m
@@ -243,7 +377,13 @@ impl Pick {
                 0.006
             },
             moves,
-            start: ways[0],
+            start: ways[0].stand,
+            shoulder: ways[0].shoulder,
+            drives,
+            opens_s,
+            late_s,
+            carries_s,
+            done_s: back_s,
         }
     }
 }
@@ -298,17 +438,35 @@ pub(crate) fn hindrance(tree: &Tree, fruit: &Fruit, gone: &[usize], hand: &Stand
     found
 }
 
-/// Over the crate, down into it and up again with the `n`th fruit, a little
+/// From one stand to the next on the way back of an arm.
+const BACK_S: f64 = 0.38;
+/// How far the deck goes back from the tree before the arm turns to the crate.
+pub(crate) const ROLLS_BACK_M: f64 = 0.25;
+/// How a hand on an arm is turned as it goes into its crate.
+pub(crate) const ARM_TURN: f64 = -1.6;
+
+/// The crate that stands beside the tree.
+pub(crate) fn crate_pose() -> Transform3 {
+    Transform3 {
+        translation: CRATE,
+        rotation: Quat::from_rotation_y(CRATE_TURN),
+        scale: Vec3::ONE,
+    }
+}
+
+/// Over this crate, down into it and up again with the `n`th fruit, a little
 /// further along each time.
-fn into_crate(n: usize) -> [Stand; 3] {
+pub(crate) fn into_crate(n: usize, into: &Transform3, turn: f64) -> [Stand; 3] {
     let spot = Vec3::new(0.10 - 0.09 * (n % 3) as f64, 0.0, 0.03);
-    let over = Quat::from_rotation_y(CRATE_TURN) * spot + CRATE;
+    let over = into.transform_point(spot);
+    // An arm reaches in more from above.
+    let more = if turn == ARM_TURN { 0.15 } else { 0.0 };
     [
         (INNER_M.y + 0.10, 1.05),
         (INNER_M.y * 0.5 + 0.13, 1.12),
         (INNER_M.y + 0.14, 1.0),
     ]
-    .map(|(high, dip)| Stand::holding(over + Vec3::Y * high, CRATE_TURN - 0.25, dip))
+    .map(|(high, dip)| Stand::holding(over + Vec3::Y * high, turn, dip + more))
 }
 
 /// Plans picks of the fruits that are easiest to reach from the front, one
@@ -359,7 +517,7 @@ pub(crate) fn plan(tree: &Tree, count: usize) -> Vec<Pick> {
             at: grip.at + by,
             ..grip
         };
-        let [over, in_it, above] = into_crate(n);
+        let [over, in_it, above] = into_crate(n, &crate_pose(), CRATE_TURN - 0.25);
         let next = ways.get(n + 1).map_or(*k, |way| way.0 .0);
         let begin = start.unwrap_or(grip);
         picks.push(Pick {
@@ -380,6 +538,12 @@ pub(crate) fn plan(tree: &Tree, count: usize) -> Vec<Pick> {
                 (9.1, 0.8, above),
                 (9.5, 1.5, look(next)),
             ],
+            shoulder: None,
+            drives: Vec::new(),
+            opens_s: None,
+            late_s: 0.0,
+            carries_s: 0.0,
+            done_s: 9.5,
         });
         start = Some(look(next));
     }

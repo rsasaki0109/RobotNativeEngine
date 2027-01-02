@@ -522,15 +522,16 @@ shown. The photos have no cut points, so those are tested on rendered pictures o
 photos are the oranges of the DeepFruits set and are not in this repository.
 [source](../examples/181_mandarin_harvest/find_fruit.py)*
 
-![Seen from the camera on the hand, first in rain, then in light snow: blue boxes around the mandarins and red crosses where to cut; the hand comes closer, grips a mandarin, cuts its stalk and puts it into the crate](media/showcase-mandarin-by-eye.gif)
+![Seen from the camera on the hand, in rain: blue boxes around the mandarins and red crosses where to cut; the hand comes closer, grips a mandarin, cuts its stalk and puts it into the crate](media/showcase-mandarin-by-eye.gif)
 
-*The hand picks with its color camera alone, in rain and in light snow. It is not told
+*The hand picks with its color camera alone, here in rain. It is not told
 where a fruit is nor how deep a picture is, only where the hand itself is, how large
 mandarins are about, and how far it may reach. It looks at the tree, chooses a fruit,
 looks again from four places on its way, reckons from all of them where the fruit hangs,
 and closes the fingers and blades there. Whether that holds the fruit and cuts the stalk
 without cutting the peel is judged by shapes. Every row below is 12 trees that no training
-and no tuning has seen, up to four grips each.*
+and no tuning has seen, up to four grips each. It hardly ever snows where and when
+mandarins are picked: light snow is there as a hard test, not as a usual day.*
 
 | | dry | rain | light snow |
 |---|---|---|---|
@@ -546,14 +547,90 @@ becomes 3.1 mm, for as many pictures and as much time to learn, and dry trees ar
 as well as before (average precision 0.89). It is a little worse in photos, 0.48 instead
 of 0.49. These are one training each.*
 
-*What is left out: there is no arm, so nothing says that a robot could reach there, and no
-force between fingers and fruit. Of the 136 fruits that the last network picked, the hand
+*What is left out here: there is no arm, so nothing says that a robot could reach there, and
+no force between fingers and fruit. Of the 136 fruits that the last network picked, the hand
 came to 52 past everything; to 75 it went through green twigs thinner than 4 mm, which
 would bend but do not here, and to 9 through another fruit or thicker wood, which a real
 hand could not. It turned around 44 times before it closed. Rain and snow fall through
 the leaves, none lands on the lens, and fruit in the crates has no snow on it. Everything
 here is rendered; no real tree has been tried.
 [source](../examples/181_mandarin_harvest/pick_by_eye.py)*
+
+![Close beside a mandarin tree: the hand on its arm comes up to a cluster, grips a mandarin and cuts its stalk, the twig and the other fruits sway as it draws back; then from farther off the arm puts it into a crate, first in the sun, then in rain; in a corner what the camera on the hand sees](media/showcase-mandarin-arm.gif)
+
+*The same hand on an arm: an OpenArm v2.0 with its true lengths, joint limits and joint
+speeds, 0.44 m from shoulder to wrist, on a deck that drives, lifts and carries the
+crate. Before the deck drives up, the joints for the whole way are worked out, to the fruit,
+back and into the crate; where they do not exist, the hand comes from another side.*
+
+*Twigs bend like rods of green wood, fruits swing on their stalks, and both press back on
+hand and arm. The fingers close until they press with 5 N and hold the fruit by friction
+alone. A cut twig springs up as far as beam theory says (3.5 mm in the test). The arm stops
+at wood of 4 mm and more, and where a fruit or a twig presses back with more than 5 N. The
+program only feels that it touched something, turns back and tries another side or another
+fruit.*
+
+| trees 7001 to 7012, not seen before, 4 grips each | dry, twigs that do not bend | dry | rain |
+|---|---|---|---|
+| picked | 43 of 47 | 45 of 48 | 46 of 48 |
+| turned back before it closed the hand | 47 | 34 | 31 |
+| of those, because something stopped it | 12 | 10 | 14 |
+| pressed hard on something on its way back | 1 | 5 | 7 |
+
+*The first column is the version before, in which the hand went through thin twigs; it found
+only three fruits to grip at one tree. Of the five fruits that were lost, three were not
+where the program took them to be, one was not cut, with a blade 3.7 mm deep in its peel,
+and one was cut but did not get to the crate after the hand ran into a twig. The fingers
+squeeze a fruit by about 1.8 mm.*
+
+| trees 7001 to 7006, dry | picked | most that a fruit was squeezed |
+|---|---|---|
+| as above | 24 of 24 | 1.8 mm |
+| twigs half as stiff | 24 of 24 | 1.8 mm |
+| twigs about twice as stiff | 24 of 24 | 1.8 mm |
+| half the friction on the fingers | 23 of 23 | 2.1 mm |
+| fruits three times as soft | 24 of 24 | 7.7 mm |
+
+*How stiff green twigs and fruits are and how well the fingers grip is chosen, not measured,
+hence this second table. Mandarin flesh is said to suffer from about 8 mm on, so the softest
+fruits come close to that.*
+
+*What is left out here: the arm follows its path exactly, with no weight, motors or
+bending, and a touch stops it at once. Twigs do not touch each other, leaves only add
+weight, and no twig breaks. The wheels do not slip, and the deck goes sideways as easily as
+ahead. The program knows exactly where the hand is. Fruits below about 0.8 m are often out
+of reach, as the deck gets no lower, and the program leaves alone what is deep in the tree.
+[source](../examples/181_mandarin_harvest/swing.rs)*
+
+![A walk down the aisle of a greenhouse while cherry tomatoes grow from seedlings to the wire; then trusses that turn red from the top down; then the same view in colors by what it is and by part; then as a cloud of points that turns](media/showcase-growing-crop.gif)
+
+*348 cherry tomato plants in a greenhouse, each grown by a model from day to day and then
+drawn leaf by leaf: nodes, leaf area and dry weight after the reduced TOMGRO model
+([Jones, Kenig and Vallejos 1999](https://doi.org/10.13031/2013.13203)), flowering, ripening
+and the growth of every fruit after [de Koning (1994)](https://edepot.wur.nl/205947). Light
+and warmth of each day decide how many leaves and fruits there are, how large and how red.
+The leaves that are drawn add up to the leaf area that the model counts, to 0.1 %. Every
+picture comes with depth, class, plant and part of each pixel, and all of it as points.*
+
+| mean of all plants, seed 7 | day 20 | day 40 | day 60 | day 80 | day 100 | day 120 |
+|---|---|---|---|---|---|---|
+| nodes | 14.5 | 22.1 | 29.7 | 37.4 | 45.2 | 53.1 |
+| leaves on the plant | 14 | 22 | 29 | 25 | 24 | 24 |
+| leaf area index | 0.32 | 0.74 | 1.34 | 1.55 | 1.69 | 1.79 |
+| fruits on the plant | 0 | 26 | 69 | 111 | 110 | 112 |
+| of those, ripe | 0 | 0 | 0 | 11 | 11 | 13 |
+| picked, kg on a square meter | 0 | 0 | 0 | 0 | 1.4 | 2.6 |
+
+*Trusses flower at 0.125 a day at 20 °C, though their pace comes from the nodes of the one
+model; the other source measured 0.135. Growers take off the leaves below the truss that
+turns red, so leaf area stays below that of a crop that keeps them.*
+
+*What is chosen here and not measured: a fruit of 14 g at most, 18 flowers a truss, how
+soon they open, that fruits of cherry tomatoes ripen as fast as those of round ones, where
+trusses sit, the shape of leaves and the weather. No real crop was compared. What is left
+out: water, nutrients, diseases, leaves that touch, wind,
+and the glass of the roof, which is not drawn. Nothing can be picked yet.
+[source](../examples/182_growing_crop/main.rs)*
 
 ![A Unitree G1 on a snowboard: it turns down a slope between trees, jumps over a kicker, turns over backwards once over a second one, lands and rides on](media/showcase-g1-snowboard.gif)
 
