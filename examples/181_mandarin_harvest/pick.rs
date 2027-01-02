@@ -158,6 +158,8 @@ pub(crate) struct Pick {
     drives: Vec<(f64, f64, Vec3)>,
     /// So much later than without an arm it grips and does all that follows.
     late_s: f64,
+    /// And so much longer it takes to carry the fruit to the crate.
+    carries_s: f64,
 }
 
 /// Where a hand stands still, how long it took there, and the shoulder of its
@@ -192,7 +194,11 @@ impl Pick {
         }
         let time_s = time_s - self.late_s;
         // A hand that feels nothing opens again on its way back.
-        let opened_s = if self.holds { OPENS_S } else { 6.6 };
+        let opened_s = if self.holds {
+            OPENS_S + self.carries_s
+        } else {
+            6.6
+        };
         let acts = f64::from(u8::from(self.grips));
         let closed = smooth((time_s - CLOSES_S) / 0.45) - smooth((time_s - opened_s) / 0.35);
         let opens = smooth((time_s - 2.9) / 0.5) - smooth((time_s - CUTS_S) / 0.25);
@@ -203,9 +209,13 @@ impl Pick {
             stand,
             half_gap_m: OPEN_M + (held - OPEN_M) * closed,
             blades_rad: 0.02 + BLADES_RAD * opens,
-            phase: Phase::at(time_s),
+            phase: Phase::at(if time_s > 6.3 {
+                (time_s - self.carries_s).max(6.3)
+            } else {
+                time_s
+            }),
             cut: self.cuts && time_s >= CUT_OFF_S,
-            let_go: self.holds && time_s >= OPENS_S + 0.08,
+            let_go: self.holds && time_s >= OPENS_S + self.carries_s + 0.08,
         }
     }
 
@@ -267,26 +277,43 @@ impl Pick {
             holds: false,
             struck: 0,
         });
+        // A hand on an arm goes back the way it came: that was free.
+        let mut free_s = if grips { 5.45 + late_s } else { end_s };
+        if way.shoulder.is_some() {
+            for back in ways.iter().skip(1).rev().skip(1) {
+                moves.push((free_s, 1.2 * BACK_S, back.stand));
+                drives.extend(back.shoulder.map(|at| (free_s, 1.2 * BACK_S, at)));
+                free_s += BACK_S;
+            }
+        }
+        let carries_s = if way.shoulder.is_some() && came.holds {
+            1.2
+        } else {
+            0.0
+        };
+        let over_s = late_s + carries_s;
         let (back_s, to_next_s, rest_s) = if came.holds {
             let [over, in_it, above] = match way.shoulder {
                 Some(shoulder) => {
                     // The deck draws back with the hand, and the arm turns in the free.
                     let shoulder = shoulder + Vec3::Z * ROLLS_BACK_M;
-                    drives.push((5.45 + late_s, 1.8, shoulder));
+                    drives.push((free_s - 0.3, 1.6, shoulder));
                     into_crate(crated, &crate_on(shoulder), ARM_TURN)
                 }
                 None => into_crate(crated, &crate_pose(), CRATE_TURN - 0.25),
             };
+            if way.shoulder.is_none() {
+                moves.push((5.45, 1.0, back));
+                free_s = 6.1;
+            }
+            moves.push((free_s, 8.0 + over_s - free_s, over));
             moves.extend(
-                [
-                    (5.45, 1.0, back),
-                    (6.1, 1.9, over),
-                    (7.7, 1.0, in_it),
-                    (9.1, 0.8, above),
-                ]
-                .map(|(start, long, to)| (start + late_s, long, to)),
+                [(7.7, 1.0, in_it), (9.1, 0.8, above)]
+                    .map(|(start, long, to)| (start + over_s, long, to)),
             );
-            (9.5 + late_s, 1.5, 0.0)
+            (9.5 + over_s, 1.5, 0.0)
+        } else if way.shoulder.is_some() {
+            (free_s, 1.2, 0.1)
         } else if grips {
             moves.push((5.45 + late_s, 1.0, back));
             (6.3 + late_s, 1.2, 0.1)
@@ -314,6 +341,7 @@ impl Pick {
             shoulder: ways[0].shoulder,
             drives,
             late_s,
+            carries_s,
         }
     }
 }
@@ -368,6 +396,8 @@ pub(crate) fn hindrance(tree: &Tree, fruit: &Fruit, gone: &[usize], hand: &Stand
     found
 }
 
+/// From one stand to the next on the way back of an arm.
+const BACK_S: f64 = 0.38;
 /// How far the deck goes back from the tree before the arm turns to the crate.
 pub(crate) const ROLLS_BACK_M: f64 = 0.25;
 /// How a hand on an arm is turned as it goes into its crate.
@@ -469,6 +499,7 @@ pub(crate) fn plan(tree: &Tree, count: usize) -> Vec<Pick> {
             shoulder: None,
             drives: Vec::new(),
             late_s: 0.0,
+            carries_s: 0.0,
         });
         start = Some(look(next));
     }

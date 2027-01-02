@@ -140,15 +140,27 @@ impl Rider {
     }
 
     /// What it touches as it comes back with what it has, and how long after the grip.
-    fn returns(&self, tree: &Tree, gone: &[usize], outcome: Outcome) -> Option<Value> {
+    fn returns(
+        &self,
+        tree: &Tree,
+        gone: &[usize],
+        (outcome, grips): (Option<Outcome>, bool),
+    ) -> Option<Value> {
         let next = self.ways[0];
-        let pick = Pick::along(tree, &self.ways, (Some(outcome), true), next, self.crated);
+        let pick = Pick::along(tree, &self.ways, (outcome, grips), next, self.crated);
         let Some(ride) = Ride::of(&pick, self.from, pick.long_s) else {
             return Some(json!("the arm is stuck"));
         };
-        let times = [pick.closes_s() + 0.5, pick.long_s];
-        let (time_s, what) = ride.bump(&pick, times, tree, gone, Some(outcome.fruit))?;
-        Some(json!([what.name(), time_s - pick.closes_s()]))
+        let ended_s = 0.4 + self.ways[1..].iter().map(|way| way.took_s).sum::<f64>();
+        // It stands where it touched something, and gets away from there.
+        let from_s = if grips {
+            pick.closes_s() + 0.5
+        } else {
+            ended_s + 0.2
+        };
+        let after = outcome.map(|came| came.fruit);
+        let (time_s, what) = ride.bump(&pick, [from_s, pick.long_s], tree, gone, after)?;
+        Some(json!([what.name(), time_s - ended_s]))
     }
 
     /// This is over: the hand goes back.
@@ -213,9 +225,8 @@ impl Lent {
         let verdict = Verdict::of(&self.grove.tree, &self.gone, &stand);
         let came = verdict.map(|verdict| verdict.outcome());
         if let Some(rider) = &mut self.rider {
-            if let Some(came) = came.filter(|came| came.holds) {
-                answer["struck_back"] = json!(rider.returns(&self.grove.tree, &self.gone, came));
-            }
+            answer["struck_back"] =
+                json!(rider.returns(&self.grove.tree, &self.gone, (came, true)));
             rider.end(came, true);
         }
         if let Some(came) = came.filter(|came| came.cuts) {
@@ -241,10 +252,12 @@ impl Lent {
             return (json!({ "can": can }), Vec::new());
         }
         if asked["leave"].is_boolean() {
-            if let Some(rider) = &mut self.rider {
+            let struck = self.rider.as_mut().and_then(|rider| {
+                let struck = rider.returns(&self.grove.tree, &self.gone, (None, false));
                 rider.end(None, false);
-            }
-            return (json!({}), Vec::new());
+                struck
+            });
+            return (json!({ "struck_back": struck }), Vec::new());
         }
         let Some(at) = stand(&asked["look"]) else {
             let at = stand(&asked["grip"]).expect("a stand to look or to grip from");

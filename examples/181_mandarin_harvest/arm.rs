@@ -360,8 +360,8 @@ pub(crate) fn follows(shoulder: Vec3, ways: &[Stand]) -> Option<f64> {
     Some(most)
 }
 
-/// Where to put the shoulder for a hand that goes along these stands, draws back
-/// from the last of them and brings the `crated`th fruit into the crate. It stays
+/// Where to put the shoulder for a hand that goes along these stands and back, and
+/// brings the `crated`th fruit into the crate. It stays
 /// where it is if that will do. With a `home`, a stand and the shoulder there, the
 /// hand comes from it and goes back to it as the deck drives.
 pub(crate) fn station(
@@ -381,13 +381,13 @@ pub(crate) fn station(
         });
         let mut all: Vec<Stand> = home.into_iter().collect();
         all.extend(ways);
-        all.extend(ways.last().map(|grip| {
-            let back = grip.drawn_back();
-            Stand {
-                at: back.at - Vec3::Z * ROLLS_BACK_M,
-                ..back
-            }
-        }));
+        all.extend(ways.iter().rev().skip(1));
+        if let Some(out) = all.last().copied().filter(|_| ways.len() > 1) {
+            all.push(Stand {
+                at: out.at - Vec3::Z * ROLLS_BACK_M,
+                ..out
+            });
+        }
         all.extend(into_crate(crated, &crate_on(shoulder), ARM_TURN));
         all.extend(home);
         follows(shoulder, &all)

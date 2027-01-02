@@ -297,7 +297,7 @@ class Picker:
                 drives.append(answer)
             grips = "truth" in answer
         if not grips:
-            self.example.ask({"leave": True})
+            answer["struck_back"] = self.example.ask({"leave": True}).get("struck_back")
         holds = answer["holds"]
         if hit:
             self.ran_into.append((x[:3].copy(), turn, dip))
@@ -373,7 +373,7 @@ def summary(folder: Path) -> dict:
         "no_fruit_in_hand": len(grips) - len(near),
         "picked": len(had),
         "picked_unhurt": len(clean),
-        "struck_on_the_way_back": sum(bool(t.get("struck_back")) for t in grips),
+        "struck_on_the_way_back": sum(bool(t.get("struck_back")) for t in tries),
         "of_those_past_everything": sum(not t["struck_twigs"] and not t["struck_fruits"] for t in clean),
         # Green twigs are thinner than this, and would bend.
         "of_those_through_a_fruit_or_wood_of_4_mm": sum(
