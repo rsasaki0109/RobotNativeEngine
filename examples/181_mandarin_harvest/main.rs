@@ -39,6 +39,7 @@ mod grove;
 mod hand;
 mod judge;
 mod labels;
+mod limb;
 mod paint;
 mod pick;
 mod pile;
@@ -323,7 +324,7 @@ mod tests {
             let mesh = foliage(&tree.leaves, from, 0.0, 0.0, pushing);
             let deep = mesh.positions.iter().filter(|p| {
                 let p = Vec3::new(f64::from(p[0]), f64::from(p[1]), f64::from(p[2]));
-                tree::distance(p, line.0, line.1).0 < 0.03
+                limb::distance(p, line.0, line.1).0 < 0.03
             });
             deep.count()
         };

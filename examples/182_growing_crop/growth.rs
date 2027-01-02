@@ -122,6 +122,8 @@ pub(crate) struct Plant {
     pub(crate) dry_g_m2: f64,
     pub(crate) fruits: Vec<Fruit>,
     pub(crate) picked_g_m2: f64,
+    /// Nobody picks: ripe trusses stay where they are.
+    pub(crate) left_alone: bool,
     /// Flowers that have opened on each truss.
     flowered: Vec<usize>,
     /// Light of the last days, for how fast fruits ripen.
@@ -152,6 +154,7 @@ impl Plant {
             dry_g_m2: PLANTS_M2 * 3.0,
             fruits: Vec::new(),
             picked_g_m2: 0.0,
+            left_alone: false,
             flowered: Vec::new(),
             sun: Vec::new(),
         };
@@ -296,7 +299,8 @@ impl Plant {
     fn tend(&mut self) {
         let low = self.picked;
         let on = || self.fruits.iter().filter(|f| f.truss == low);
-        if self.flowered.get(low) == Some(&FLOWERS) && on().all(|f| f.ripe >= 1.0) {
+        let all_ripe = self.flowered.get(low) == Some(&FLOWERS) && on().all(|f| f.ripe >= 1.0);
+        if all_ripe && !self.left_alone {
             self.picked_g_m2 += PLANTS_M2 * on().map(Fruit::fresh_g).sum::<f64>();
             self.dry_g_m2 -= PLANTS_M2 * on().map(|f| f.dry_g).sum::<f64>();
             self.fruits.retain(|f| f.truss != low);

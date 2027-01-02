@@ -6246,6 +6246,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "truss_harvest"
+version = "0.4.4"
+dependencies = [
+ "png",
+ "rne_core",
+ "rne_math",
+ "rne_render",
+ "rne_render_cpu",
+ "serde_json",
+]
+
+[[package]]
 name = "tsukuba_3dgs_background"
 version = "0.4.4"
 dependencies = [

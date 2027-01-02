@@ -2,8 +2,9 @@
 
 use crate::arm::crate_on;
 use crate::hand::{BLADES_RAD, GRIP, OPEN_M};
+use crate::limb::distance;
 use crate::pile::INNER_M;
-use crate::tree::{distance, Fruit, Tree};
+use crate::tree::{Fruit, Tree};
 use rne_math::{Quat, Transform3, Vec3};
 
 /// Where the crate for the picked fruit stands, the middle of its floor inside,

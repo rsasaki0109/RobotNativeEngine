@@ -6,11 +6,12 @@
 //! that gives way by 1 mm for 3 N between two plates, and friction of 0.5 on the pads
 //! and 0.3 elsewhere. Twigs do not touch each other, and their leaves only weigh.
 
-use crate::arm::{Posed, Ride, Thick, RIDE_HZ};
+use crate::arm::{Posed, Ride, RIDE_HZ};
 use crate::hand::{pad_low, OPEN_M, PADS_Z, PAD_HIGH_M, SCREW, TIP};
 use crate::judge::Verdict;
+use crate::limb::{distance, Thick};
 use crate::pick::{Pick, Stand};
-use crate::tree::{distance, Fruit, Tree, FLATNESS, THIN_M};
+use crate::tree::{Fruit, Tree, FLATNESS, THIN_M};
 use rne_math::{Quat, Transform3, Vec3};
 use std::collections::BTreeMap;
 use std::f64::consts::PI;

@@ -62,11 +62,16 @@ pub(crate) struct Thing {
     pub(crate) class: Class,
     /// Number of the plant that it is a part of, from one.
     pub(crate) plant: u32,
-    through: f32,
+    pub(crate) through: f32,
 }
 
 impl Thing {
-    fn of(mesh: Arc<TriangleMesh>, at: Transform3, color: [f32; 3], class: Class) -> Self {
+    pub(crate) fn of(
+        mesh: Arc<TriangleMesh>,
+        at: Transform3,
+        color: [f32; 3],
+        class: Class,
+    ) -> Self {
         Self {
             item: RenderSceneItem {
                 transform: at,
@@ -128,9 +133,9 @@ pub(crate) struct Crop {
     chances: Vec<Chance>,
     days: Vec<Day>,
     pub(crate) day: usize,
-    shapes: Shapes,
+    pub(crate) shapes: Shapes,
     leaf: [Arc<ImageFrame>; 2],
-    still: Vec<Thing>,
+    pub(crate) still: Vec<Thing>,
     prepared: Arc<PreparedScene>,
 }
 
@@ -183,7 +188,7 @@ fn skin(ripe: f64) -> [f32; 3] {
     color.map(|c| c as f32)
 }
 
-fn prepare(base: Option<Arc<PreparedScene>>, things: &[Thing]) -> PreparedScene {
+pub(crate) fn prepare(base: Option<Arc<PreparedScene>>, things: &[Thing]) -> PreparedScene {
     let mut scene = RenderScene::new();
     scene.items = things.iter().map(|thing| thing.item.clone()).collect();
     match base {
@@ -204,6 +209,31 @@ pub(crate) fn looking(at: Vec3, to: Vec3) -> Transform3 {
         translation: at,
         rotation: Quat::from_mat3(&Mat3::from_cols(right, back.cross(right), back)),
         scale: Vec3::ONE,
+    }
+}
+
+/// Light with the sun this high, in parts of a half turn from east, and this much of the
+/// sky under clouds.
+pub(crate) fn daylight((sun, clouds): (f64, f64), samples: u32, seed: u64) -> PathTracerConfig {
+    let turn = std::f64::consts::PI * sun;
+    let (x, up) = (-turn.cos(), turn.sin());
+    let clear = (1.0 - clouds) as f32;
+    let mixed = |a: [f32; 3], b: [f32; 3]| [0, 1, 2].map(|k| a[k] * clear + b[k] * (1.0 - clear));
+    let low = (1.0 - up.max(0.0)) as f32;
+    PathTracerConfig {
+        samples,
+        bounces: 5,
+        sun_direction: [x as f32, (0.85 * up) as f32, 0.45],
+        sun_rgb: [4.4, 4.0 - 0.9 * low, 3.3 - 1.9 * low].map(|c| c * clear),
+        sun_radius_rad: 0.02,
+        zenith_rgb: mixed([0.26, 0.44, 0.82], [1.7, 1.76, 1.84]),
+        horizon_rgb: mixed([0.75, 0.88, 1.05], [1.5, 1.56, 1.62]),
+        exposure: 1.0,
+        lens_radius_m: 0.0008,
+        focus_m: 2.0,
+        seed,
+        threads: 0,
+        ..PathTracerConfig::default()
     }
 }
 
@@ -256,7 +286,7 @@ impl Crop {
         }
     }
 
-    fn thing(&self, part: Part, plant: u32) -> Thing {
+    pub(crate) fn thing(&self, part: Part, plant: u32) -> Thing {
         let Part { kind, mesh, at } = part;
         let mut thing = match kind {
             Kind::Stem => Thing::of(mesh, at, [0.20, 0.30, 0.09], Class::Stem).rough(0.6, 0.0),
@@ -314,27 +344,8 @@ impl Crop {
         let mut camera = Camera::new(size[0], size[1], 58.0_f64.to_radians());
         camera.near_m = 0.01;
         camera.far_m = 60.0;
-        let turn = std::f64::consts::PI * sun;
-        let (x, up) = (-turn.cos(), turn.sin());
-        let clear = (1.0 - clouds) as f32;
-        let mixed =
-            |a: [f32; 3], b: [f32; 3]| [0, 1, 2].map(|k| a[k] * clear + b[k] * (1.0 - clear));
-        let low = (1.0 - up.max(0.0)) as f32;
-        let config = PathTracerConfig {
-            samples,
-            bounces: 5,
-            sun_direction: [x as f32, (0.85 * up) as f32, 0.45],
-            sun_rgb: [4.4, 4.0 - 0.9 * low, 3.3 - 1.9 * low].map(|c| c * clear),
-            sun_radius_rad: 0.02,
-            zenith_rgb: mixed([0.26, 0.44, 0.82], [1.7, 1.76, 1.84]),
-            horizon_rgb: mixed([0.75, 0.88, 1.05], [1.5, 1.56, 1.62]),
-            exposure: 1.0,
-            lens_radius_m: 0.0008,
-            focus_m: 2.0,
-            seed: self.seed ^ (self.day as u64) << 24,
-            threads: 0,
-            ..PathTracerConfig::default()
-        };
+        let seed = self.seed ^ (self.day as u64) << 24;
+        let config = daylight((sun, clouds), samples, seed);
         let output = PathTracer::new(config).render(&camera, &view, &prepared);
         let what = self
             .still

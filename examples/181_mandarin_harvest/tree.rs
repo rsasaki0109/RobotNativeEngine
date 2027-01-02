@@ -2,6 +2,7 @@
 //! fruit on stalks.
 
 use crate::form::{Chance, Form};
+use crate::limb::distance;
 use crate::paint::LEAF_LOOKS;
 use crate::weather::{leaf_beads, Weather};
 use rne_math::{Quat, Vec3};
@@ -374,13 +375,6 @@ impl Tree {
             near_wood: Vec::new(),
         });
     }
-}
-
-/// How far a point is from a line between two, and how far along that is.
-pub(crate) fn distance(p: Vec3, a: Vec3, b: Vec3) -> (f64, f64) {
-    let way = b - a;
-    let t = ((p - a).dot(way) / way.length_squared().max(1.0e-12)).clamp(0.0, 1.0);
-    ((p - a - way * t).length(), t)
 }
 
 /// What leaves make way for: thick lines.

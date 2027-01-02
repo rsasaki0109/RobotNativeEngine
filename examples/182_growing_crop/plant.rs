@@ -2,7 +2,7 @@
 //! the area that the growth model gives them, trusses with flowers and fruits.
 
 use crate::form::{Chance, Form};
-use crate::growth::{leaf_below, Plant, FLOWERS};
+use crate::growth::{leaf_below, Fruit, Plant, FLOWERS};
 use rne_math::{Quat, Transform3, Vec3};
 use rne_render::TriangleMesh;
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
@@ -316,8 +316,27 @@ fn placed(translation: Vec3, rotation: Quat, scale: f64) -> Transform3 {
     }
 }
 
+/// The stem as a line, with how thick it is.
+#[allow(dead_code)] // Example 183 keeps clear of it.
+pub(crate) fn stem_line(plant: &Plant, spot: &Spot) -> Vec<(Vec3, f64)> {
+    let wave = Chance::new(spot.seed, 31).within(0.0, TAU);
+    let stem = Stem::of(spot, plant.nodes * BETWEEN_M, wave);
+    let thick = |k: usize| stem.radius_m(k as f64 * STEP_M);
+    let points = stem.points.iter().enumerate();
+    points.map(|(k, at)| (*at, thick(k))).collect()
+}
+
 /// Everything there is to see of a plant. `fine` is 0 far away, 1, or 2 near.
 pub(crate) fn parts(plant: &Plant, spot: &Spot, shapes: &Shapes, fine: usize) -> Vec<Part> {
+    let mut all = body(plant, spot, shapes, fine);
+    for truss in trusses(plant, spot) {
+        truss.draw(&mut all, shapes, fine);
+    }
+    all
+}
+
+/// Stem and leaves.
+pub(crate) fn body(plant: &Plant, spot: &Spot, shapes: &Shapes, fine: usize) -> Vec<Part> {
     let mut chance = Chance::new(spot.seed, 31);
     let (wave, turn) = (chance.within(0.0, TAU), chance.within(0.0, TAU));
     let stem = Stem::of(spot, plant.nodes * BETWEEN_M, wave);
@@ -361,127 +380,179 @@ pub(crate) fn parts(plant: &Plant, spot: &Spot, shapes: &Shapes, fine: usize) ->
             at: placed(root, turned, size),
         });
     }
+    all
+}
+
+/// A fruit or a flower on its truss.
+#[allow(dead_code)] // Example 183 weighs them.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Hung {
+    /// How far on its way it is, and whether it still flowers.
+    pub(crate) ripe: f64,
+    pub(crate) flowers: bool,
+    pub(crate) radius_m: f64,
+    pub(crate) kg: f64,
+    /// The point of the stalk that it hangs from.
+    pub(crate) on: usize,
+    /// Where its own short stalk ends, and its middle.
+    pub(crate) top: Vec3,
+    pub(crate) at: Vec3,
+    /// Turned about its own stalk.
+    turn: f64,
+}
+
+/// A truss: a stalk that leaves the stem and hangs with its load, fruits to both sides.
+#[allow(dead_code)] // Example 183 counts them.
+#[derive(Clone, Debug)]
+pub(crate) struct Truss {
+    /// Counted from the lowest that the plant ever had.
+    pub(crate) number: usize,
+    pub(crate) stalk: Vec<Vec3>,
+    pub(crate) hung: Vec<Hung>,
+}
+
+/// All trusses of a plant that still hang there, from below.
+pub(crate) fn trusses(plant: &Plant, spot: &Spot) -> Vec<Truss> {
+    let mut chance = Chance::new(spot.seed, 31);
+    let wave = chance.within(0.0, TAU);
+    let stem = Stem::of(spot, plant.nodes * BETWEEN_M, wave);
     let aisle = if spot.aside < 0.0 { PI } else { 0.0 };
-    for truss in plant.picked.. {
-        let mut fruits = plant.fruits.iter().filter(|f| f.truss == truss).peekable();
-        if fruits.peek().is_none() {
+    let mut all = Vec::new();
+    for number in plant.picked.. {
+        let fruits: Vec<Fruit> = plant
+            .fruits
+            .iter()
+            .filter(|f| f.truss == number)
+            .copied()
+            .collect();
+        if fruits.is_empty() {
             break;
         }
-        let mut chance = Chance::new(spot.seed ^ ((truss as u64 + 1) << 32), 33);
-        let root = stem.at((leaf_below(truss) as f64 + 0.25) * BETWEEN_M);
+        let mut chance = Chance::new(spot.seed ^ ((number as u64 + 1) << 32), 33);
+        let root = stem.at((leaf_below(number) as f64 + 0.25) * BETWEEN_M);
         let way = aisle + chance.within(-0.9, 0.9);
-        let open = plant
-            .fruits
-            .iter()
-            .filter(|f| f.truss == truss)
-            .map(|f| f.place + 1)
-            .max()
-            .unwrap_or(1);
-        let heavy: f64 = plant
-            .fruits
-            .iter()
-            .filter(|f| f.truss == truss)
-            .map(|f| f.fresh_g())
-            .sum();
-        truss_parts(
-            &mut all,
-            root,
-            way,
-            (open, heavy),
-            fruits,
-            shapes,
-            fine,
-            &mut chance,
-        );
+        all.push(Truss::grown(number, root, way, &fruits, &mut chance));
     }
     all
 }
 
-/// A truss: a stalk that leaves the stem and hangs with its load, fruits to both sides.
-#[allow(clippy::too_many_arguments)] // Where, how and with what.
-fn truss_parts<'a>(
-    all: &mut Vec<Part>,
-    root: Vec3,
-    way: f64,
-    (open, heavy_g): (usize, f64),
-    fruits: impl Iterator<Item = &'a crate::growth::Fruit>,
-    shapes: &Shapes,
-    fine: usize,
-    chance: &mut Chance,
-) {
-    let out = Vec3::new(way.cos(), 0.0, way.sin());
-    let side = Vec3::Y.cross(out);
-    let grown = (open as f64 / FLOWERS as f64).sqrt();
-    let apart = 0.006 + 0.012 * (heavy_g / 60.0).min(1.0);
-    let long = 0.05 + 0.04 * grown + apart * open as f64;
-    // Rises at first, then hangs: the more the heavier it is.
-    let (from, to) = (
-        0.45 - 0.5 * (heavy_g / 80.0).min(1.0),
-        -FRAC_PI_2 * (0.35 + 0.63 * (heavy_g / 50.0).min(1.0)),
-    );
-    let parts = 24;
-    let mut stalk = vec![root];
-    for k in 0..parts {
-        let t = f64::from(k) / f64::from(parts);
-        let tilt = from + (to - from) * (1.0 - (-5.0 * t).exp());
-        let sway = 0.25 * (3.0 * t + way * 5.0).sin();
-        let along = out * (tilt.cos() * sway.cos())
-            + side * (tilt.cos() * sway.sin())
-            + Vec3::Y * tilt.sin();
-        stalk.push(stalk[stalk.len() - 1] + along * (long / f64::from(parts)));
-    }
-    let drawn: Vec<(Vec3, f64)> = stalk
-        .iter()
-        .step_by([8, 4, 1][fine])
-        .enumerate()
-        .map(|(k, at)| (*at, 0.0021 - 0.0009 * (k * [8, 4, 1][fine]) as f64 / 24.0))
-        .collect();
-    let mut form = Form::default();
-    form.tube(&drawn, [3, 5, 8][fine]);
-    for fruit in fruits {
-        let t = (0.05 + 0.04 * grown + apart * (fruit.place as f64 + 0.5)) / long;
-        let at = stalk[((t * f64::from(parts)) as usize).min(parts as usize)];
-        let left = if fruit.place % 2 == 0 { 1.0 } else { -1.0 };
-        let r = fruit.radius_m();
-        let to = (side * left * chance.within(0.7, 1.0) + out * chance.within(-0.5, 0.6)
-            - Vec3::Y * (0.25 + 0.5 * (fruit.fresh_g() / 8.0).min(1.0)))
-        .normalize();
-        let top = at + to * 0.011;
-        if fine > 0 {
-            form.tube(&[(at, 0.0009), (top, 0.0010)], [3, 3, 6][fine]);
-        }
-        let hangs = Quat::from_rotation_arc(-Vec3::Y, to);
-        if fruit.flowers() {
-            let pose = placed(top, hangs, 0.011);
-            all.push(Part {
-                kind: Kind::Flower,
-                mesh: shapes.flower.clone(),
-                at: pose,
-            });
-            continue;
-        }
-        let pose = placed(
-            top + to * r,
-            hangs * Quat::from_rotation_y(chance.within(0.0, TAU)),
-            r,
+/// Parts of a stalk.
+const STALK: usize = 24;
+/// From the stalk to the fruit.
+const PEDICEL_M: f64 = 0.011;
+
+/// How thick a stalk is at this point of it.
+pub(crate) fn stalk_radius_m(k: usize) -> f64 {
+    0.0021 - 0.0009 * k as f64 / STALK as f64
+}
+
+impl Truss {
+    fn grown(number: usize, root: Vec3, way: f64, fruits: &[Fruit], chance: &mut Chance) -> Self {
+        let open = fruits.iter().map(|f| f.place + 1).max().unwrap_or(1);
+        let heavy_g: f64 = fruits.iter().map(Fruit::fresh_g).sum();
+        let out = Vec3::new(way.cos(), 0.0, way.sin());
+        let side = Vec3::Y.cross(out);
+        let grown = (open as f64 / FLOWERS as f64).sqrt();
+        let apart = 0.006 + 0.012 * (heavy_g / 60.0).min(1.0);
+        let long = 0.05 + 0.04 * grown + apart * open as f64;
+        // Rises at first, then hangs: the more the heavier it is.
+        let (from, to) = (
+            0.45 - 0.5 * (heavy_g / 80.0).min(1.0),
+            -FRAC_PI_2 * (0.35 + 0.63 * (heavy_g / 50.0).min(1.0)),
         );
-        all.push(Part {
-            kind: Kind::Fruit(fruit.ripe),
-            mesh: shapes.balls[fine].clone(),
-            at: pose,
+        let parts = STALK as f64;
+        let mut stalk = vec![root];
+        for k in 0..STALK {
+            let t = k as f64 / parts;
+            let tilt = from + (to - from) * (1.0 - (-5.0 * t).exp());
+            let sway = 0.25 * (3.0 * t + way * 5.0).sin();
+            let along = out * (tilt.cos() * sway.cos())
+                + side * (tilt.cos() * sway.sin())
+                + Vec3::Y * tilt.sin();
+            stalk.push(stalk[stalk.len() - 1] + along * (long / parts));
+        }
+        let hung = fruits.iter().map(|fruit| {
+            let t = (0.05 + 0.04 * grown + apart * (fruit.place as f64 + 0.5)) / long;
+            let on = ((t * parts) as usize).min(STALK);
+            let left = if fruit.place % 2 == 0 { 1.0 } else { -1.0 };
+            let r = fruit.radius_m();
+            let to = (side * left * chance.within(0.7, 1.0) + out * chance.within(-0.5, 0.6)
+                - Vec3::Y * (0.25 + 0.5 * (fruit.fresh_g() / 8.0).min(1.0)))
+            .normalize();
+            let top = stalk[on] + to * PEDICEL_M;
+            let flowers = fruit.flowers();
+            Hung {
+                ripe: fruit.ripe,
+                flowers,
+                radius_m: r,
+                kg: fruit.fresh_g() / 1000.0,
+                on,
+                top,
+                at: top + to * r,
+                turn: if flowers {
+                    0.0
+                } else {
+                    chance.within(0.0, TAU)
+                },
+            }
         });
-        if fine > 0 {
-            all.push(Part {
-                kind: Kind::Calyx,
-                mesh: shapes.star.clone(),
-                at: pose,
-            });
+        let hung = hung.collect();
+        Self {
+            number,
+            stalk,
+            hung,
         }
     }
-    let here = placed(Vec3::ZERO, Quat::IDENTITY, 1.0);
-    all.push(Part {
-        kind: Kind::Truss,
-        mesh: Arc::new(form.finish()),
-        at: here,
-    });
+
+    /// Adds what there is to see of it.
+    pub(crate) fn draw(&self, all: &mut Vec<Part>, shapes: &Shapes, fine: usize) {
+        let every = [8, 4, 1][fine];
+        let drawn: Vec<(Vec3, f64)> = self
+            .stalk
+            .iter()
+            .enumerate()
+            .step_by(every)
+            .map(|(k, at)| (*at, stalk_radius_m(k)))
+            .collect();
+        let mut form = Form::default();
+        form.tube(&drawn, [3, 5, 8][fine]);
+        for hung in &self.hung {
+            if fine > 0 {
+                let from = self.stalk[hung.on];
+                form.tube(&[(from, 0.0009), (hung.top, 0.0010)], [3, 3, 6][fine]);
+            }
+            let to = (hung.top - self.stalk[hung.on]).normalize_or(-Vec3::Y);
+            let hangs = Quat::from_rotation_arc(-Vec3::Y, to);
+            if hung.flowers {
+                all.push(Part {
+                    kind: Kind::Flower,
+                    mesh: shapes.flower.clone(),
+                    at: placed(hung.top, hangs, 0.011),
+                });
+                continue;
+            }
+            let pose = placed(
+                hung.at,
+                hangs * Quat::from_rotation_y(hung.turn),
+                hung.radius_m,
+            );
+            all.push(Part {
+                kind: Kind::Fruit(hung.ripe),
+                mesh: shapes.balls[fine].clone(),
+                at: pose,
+            });
+            if fine > 0 {
+                all.push(Part {
+                    kind: Kind::Calyx,
+                    mesh: shapes.star.clone(),
+                    at: pose,
+                });
+            }
+        }
+        all.push(Part {
+            kind: Kind::Truss,
+            mesh: Arc::new(form.finish()),
+            at: placed(Vec3::ZERO, Quat::IDENTITY, 1.0),
+        });
+    }
 }
