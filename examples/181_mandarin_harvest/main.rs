@@ -24,7 +24,12 @@
 //! `--serve` lends the hand to another program: it asks on its input, line by line, for
 //! pictures or for a grip, and gets them on its output. `pick_by_eye.py` picks that way
 //! with color pictures alone, and `--dataset DIR --replay REPORT.json` renders what it did.
+//! With `--arm` the hand it lends is on an OpenArm v2.0 of true size, which rides with its
+//! crate on a deck that drives and lifts: the hand only gets where the arm does, and stops
+//! where it, the arm or the deck touch another fruit or wood of 4 mm and more.
+//! `--outside` renders a replay from a stand beside the tree.
 
+mod arm;
 mod episode;
 mod eye;
 mod form;
@@ -36,13 +41,15 @@ mod paint;
 mod pick;
 mod pile;
 mod tree;
+mod truck;
 mod weather;
 
 use episode::{Episode, Setting, Sky};
 use grove::Class;
-use labels::{sheet, write_frame, write_png, Labels, DEPTH_STEP_M};
+use labels::{sheet, write_color, write_frame, write_png, Labels, DEPTH_STEP_M};
 use paint::Ground;
 use pile::INNER_M;
+use rne_math::{Mat3, Quat, Transform3, Vec3};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use weather::Weather;
@@ -93,6 +100,7 @@ fn about(episode: &Episode, size: [u32; 2], frames: Vec<Value>) -> Value {
         "weather": setting.weather.name(),
         "sun_up_rad": setting.sun_up,
         "sun_right_rad": setting.sun_right,
+        "arm": setting.arm,
         "wind_rad": setting.wind_rad,
         "exposure": setting.exposure,
         "size_px": size,
@@ -102,6 +110,22 @@ fn about(episode: &Episode, size: [u32; 2], frames: Vec<Value>) -> Value {
         "picks": episode.picks.iter().map(|pick| pick.fruit + 1).collect::<Vec<_>>(),
         "frames": frames,
     })
+}
+
+/// A camera that stands where it has the arm and the crate in view as they pick.
+fn beside(episode: &Episode) -> Transform3 {
+    let shoulders = episode.frames.iter().filter_map(|frame| frame.arm);
+    let nearest = shoulders.min_by(|a, b| a.shoulder.z.total_cmp(&b.shoulder.z));
+    let to = nearest.map_or(Vec3::new(0.0, 1.2, 1.0), |arm| arm.shoulder);
+    let to = to + Vec3::new(-0.05, -0.17, -0.12);
+    let at = to + Vec3::new(1.15, 0.55, 1.35);
+    let back = (at - to).normalize();
+    let right = Vec3::Y.cross(back).normalize();
+    Transform3 {
+        translation: at,
+        rotation: Quat::from_mat3(&Mat3::from_cols(right, back.cross(right), back)),
+        scale: Vec3::ONE,
+    }
 }
 
 /// Writes takes with everything that is known about them.
@@ -119,6 +143,9 @@ fn dataset(folder: &Path, args: &[String]) {
             let text = std::fs::read_to_string(replayed).expect("read what was done");
             eye::replay(&text, hz)
         };
+        if args.iter().any(|arg| arg == "--outside") {
+            episode.view = Some(beside(&episode));
+        }
         if stills > 0 {
             episode.scatter(stills);
         }
@@ -126,6 +153,10 @@ fn dataset(folder: &Path, args: &[String]) {
         std::fs::create_dir_all(&folder).expect("create a folder");
         let frames = all(episode.frames.len(), |k| {
             let shot = episode.shoot(k, size, samples);
+            if episode.view.is_some() {
+                write_color(&folder, &format!("{k:04}"), &shot);
+                return Value::Null;
+            }
             let labels = Labels::of(&episode, &episode.frames[k], &shot);
             write_frame(&folder, &format!("{k:04}"), &shot, &labels);
             labels.json(&episode.frames[k], &shot)
@@ -148,6 +179,7 @@ fn shown() -> [Setting; 2] {
         wind_rad: 0.03,
         exposure: 1.0,
         crated: 190,
+        arm: false,
     };
     [
         take,
@@ -233,7 +265,10 @@ fn main() {
         dataset(&folder, &args);
     } else if has("--serve") {
         let wide: u32 = option(&args, "--width", 384);
-        let setting = Setting::of(option(&args, "--seed", 1)).under(weather(&args));
+        let setting = Setting {
+            arm: has("--arm"),
+            ..Setting::of(option(&args, "--seed", 1)).under(weather(&args))
+        };
         eye::serve(
             setting,
             [wide, wide * 9 / 16],
@@ -249,7 +284,6 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rne_math::Vec3;
     use tree::{foliage, Pushing, Tree};
 
     #[test]
@@ -351,6 +385,21 @@ mod tests {
         println!("{rain} pixels of rain, {snow} of snow");
         assert_eq!(dry, 0);
         assert!(rain > 0 && snow > 50, "{rain} {snow}");
+    }
+
+    #[test]
+    fn a_hand_on_an_arm_stops_at_another_fruit() {
+        let tree = Tree::grow(3);
+        let fruit = &tree.fruits[0];
+        let grip = pick::Stand::holding(fruit.at, 0.0, 0.2);
+        let joints = [0.0; 7];
+        let shoulder = grip.at + Vec3::new(3.0, 0.0, 3.0);
+        let arm = arm::Posed { shoulder, joints };
+        let touches = |gone: &[usize], but| arm.touches((&grip, 0.0), &tree, gone, but);
+        // A closed hand is where the fruit is, and its blades are.
+        assert!(touches(&[], None).is_some());
+        let all: Vec<usize> = (0..tree.fruits.len()).collect();
+        assert_ne!(touches(&all, None), Some(arm::Struck::Fruit));
     }
 
     #[test]

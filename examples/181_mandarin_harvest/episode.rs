@@ -1,10 +1,11 @@
 //! One take: a grove, its light, and a hand that picks in it.
 
+use crate::arm::{crate_on, Posed, Ride, RIDE_HZ};
 use crate::form::Chance;
 use crate::grove::{scene, Grove, Seen, Thing};
 use crate::hand::GRIP;
 use crate::paint::Ground;
-use crate::pick::{plan, Moment, Phase, Pick, CRATE, CRATE_TURN, CUT_OFF_S};
+use crate::pick::{crate_pose, plan, Moment, Phase, Pick};
 use crate::pile::{Lying, Pile};
 use crate::weather::Weather;
 use rne_math::{Quat, Transform3, Vec3};
@@ -46,6 +47,8 @@ pub(crate) struct Setting {
     pub(crate) exposure: f64,
     /// Fruits in the crate to begin with.
     pub(crate) crated: usize,
+    /// Whether the hand is on an arm, which rides on a deck with the crate.
+    pub(crate) arm: bool,
 }
 
 impl Setting {
@@ -69,6 +72,7 @@ impl Setting {
             wind_rad: chance.within(0.01, 0.07),
             exposure: chance.within(0.85, 1.15),
             crated: 60 + chance.one_of(150),
+            arm: false,
         }
     }
 
@@ -148,6 +152,8 @@ impl Setting {
 pub(crate) struct Frame {
     pub(crate) time_s: f64,
     pub(crate) moment: Moment,
+    /// The arm behind the hand.
+    pub(crate) arm: Option<Posed>,
     /// The fruit that the hand is after.
     pub(crate) target: usize,
     /// Fruits off the tree, and those of them that the hand put into the crate,
@@ -168,6 +174,8 @@ pub(crate) struct Episode {
     pub(crate) grove: Grove,
     pub(crate) picks: Vec<Pick>,
     pub(crate) frames: Vec<Frame>,
+    /// Where a second camera looks from, in place of the one on the hand.
+    pub(crate) view: Option<Transform3>,
 }
 
 /// A frame as the camera sees it.
@@ -178,15 +186,6 @@ pub(crate) struct Shot {
     /// What moves; the items of the picture begin with what stands still.
     pub(crate) things: Vec<Thing>,
     pub(crate) seen: Vec<Seen>,
-}
-
-/// The pose of the crate.
-fn crate_pose() -> Transform3 {
-    Transform3 {
-        translation: CRATE,
-        rotation: Quat::from_rotation_y(CRATE_TURN),
-        scale: Vec3::ONE,
-    }
 }
 
 impl Episode {
@@ -201,11 +200,18 @@ impl Episode {
     pub(crate) fn play(setting: Setting, grove: Grove, picks: Vec<Pick>, frames_hz: f64) -> Self {
         let mut pile = Pile::new(setting.seed, setting.crated);
         let before = pile.lying().len();
-        let into = crate_pose().inverse();
         let mut frames = Vec::new();
         let (mut gone, mut crated) = (Vec::new(), Vec::new());
-        let mut start_s = 0.0;
+        let (mut start_s, mut follow) = (0.0, None);
         for pick in &picks {
+            let ride = pick.shoulder(0.0).map(|_| {
+                // An arm that cannot go on as it is begins anew.
+                Ride::of(pick, follow, pick.long_s)
+                    .or_else(|| Ride::of(pick, None, pick.long_s))
+                    .expect("the arm follows")
+            });
+            follow = ride.as_ref().map(|ride| ride.end);
+            let cut_off_s = pick.cut_off_s();
             let fruit = &grove.tree.fruits[pick.fruit];
             let hung = Transform3 {
                 translation: fruit.at,
@@ -214,7 +220,7 @@ impl Episode {
             };
             // As it is in the hand from the cut until it is let go.
             let grasp = pick
-                .at(CUT_OFF_S)
+                .at(cut_off_s)
                 .stand
                 .pose()
                 .inverse()
@@ -224,13 +230,18 @@ impl Episode {
             for k in 0..(pick.long_s * frames_hz).round() as usize {
                 let time_s = k as f64 / frames_hz;
                 let moment = pick.at(time_s);
+                let step = (time_s * RIDE_HZ).round() as usize;
+                let arm = ride.as_ref().map(|ride| ride.steps[step]);
+                let into = arm
+                    .map_or_else(crate_pose, |arm| crate_on(arm.shoulder))
+                    .inverse();
                 let mut held = None;
                 if moment.cut && !pick.holds {
                     if gone.last() != Some(&pick.fruit) {
                         gone.push(pick.fruit);
                     }
                     let mut at = hung;
-                    at.translation.y -= 4.905 * (time_s - CUT_OFF_S).powi(2);
+                    at.translation.y -= 4.905 * (time_s - cut_off_s).powi(2);
                     held = (at.translation.y > fruit.radius_m).then_some((pick.fruit, at));
                 } else if moment.cut && !let_go {
                     if gone.last() != Some(&pick.fruit) {
@@ -257,6 +268,7 @@ impl Episode {
                 frames.push(Frame {
                     time_s: start_s + time_s,
                     moment,
+                    arm,
                     target: pick.fruit,
                     gone: gone.clone(),
                     crated: crated.clone(),
@@ -273,6 +285,7 @@ impl Episode {
             grove,
             picks,
             frames,
+            view: None,
         }
     }
 
@@ -281,7 +294,7 @@ impl Episode {
     pub(crate) fn shoot(&self, frame: usize, size: [u32; 2], samples: u32) -> Shot {
         let seed = self.setting.seed ^ (frame as u64) << 20;
         let light = self.setting.light(samples, seed);
-        shoot(&self.grove, &self.frames[frame], light, size)
+        shoot(&self.grove, &self.frames[frame], light, size, self.view)
     }
 
     /// Keeps this many frames, by chance, most of them from before the cut, and
@@ -317,16 +330,24 @@ impl Episode {
     }
 }
 
-/// Takes a picture of an instant in this light.
-pub(crate) fn shoot(grove: &Grove, now: &Frame, light: PathTracerConfig, size: [u32; 2]) -> Shot {
-    let (things, seen) = grove.now(now);
+/// Takes a picture of an instant in this light,
+/// with the camera on the hand, or another that stands elsewhere.
+pub(crate) fn shoot(
+    grove: &Grove,
+    now: &Frame,
+    light: PathTracerConfig,
+    size: [u32; 2],
+    view: Option<Transform3>,
+) -> Shot {
+    let eye = view.unwrap_or_else(|| now.moment.stand.pose());
+    let (things, seen) = grove.now(now, eye.translation);
     let mut prepared = PreparedScene::upon(grove.prepared.clone(), &scene(&things));
     let first = grove.still.len();
     prepared.shine_through(|item| things[item - first].through);
     let mut camera = Camera::new(size[0], size[1], 60.0_f64.to_radians());
     camera.near_m = 0.01;
     camera.far_m = 60.0;
-    let output = PathTracer::new(light).render(&camera, &now.moment.stand.pose(), &prepared);
+    let output = PathTracer::new(light).render(&camera, &eye, &prepared);
     Shot {
         camera,
         output,

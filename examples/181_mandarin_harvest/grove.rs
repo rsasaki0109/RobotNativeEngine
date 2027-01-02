@@ -1,12 +1,14 @@
 //! Everything that is seen: trees, ground, wall, crates and hand.
 
+use crate::arm::{crate_on, limbs, Posed};
 use crate::episode::{Frame, Setting};
 use crate::form::{Chance, Form};
 use crate::hand::{hand, GRIP};
 use crate::paint::{self, Ground};
-use crate::pick::{Moment, CRATE, CRATE_TURN};
+use crate::pick::{crate_pose, Moment, CRATE, CRATE_TURN};
 use crate::pile::{INNER_M, WALL_M};
 use crate::tree::{foliage, on_foliage, Fruit, Leaf, Pushing, Tree, FLATNESS};
+use crate::truck::{neck, truck, Model};
 use crate::weather::{beads, cap, Weather};
 use rne_math::{Quat, Transform3, Vec3};
 use rne_render::{
@@ -32,10 +34,11 @@ pub(crate) enum Class {
     Hand = 9,
     /// Rain and snow in the air, and snow that lies on something.
     Weather = 10,
+    Arm = 11,
 }
 
 impl Class {
-    pub(crate) const ALL: [(Self, &'static str); 11] = [
+    pub(crate) const ALL: [(Self, &'static str); 12] = [
         (Self::Sky, "sky"),
         (Self::Ground, "ground"),
         (Self::Wall, "wall"),
@@ -47,6 +50,7 @@ impl Class {
         (Self::Cart, "cart"),
         (Self::Hand, "hand"),
         (Self::Weather, "weather"),
+        (Self::Arm, "arm"),
     ];
 }
 
@@ -92,6 +96,9 @@ pub(crate) struct Grove {
     /// Water and snow on a fruit.
     beads: Arc<TriangleMesh>,
     cap: Arc<TriangleMesh>,
+    crate_mesh: Arc<TriangleMesh>,
+    /// How the arm is drawn, if there is one.
+    model: Option<Model>,
     /// Trees further away, with their fruits.
     others: Vec<Seen>,
 }
@@ -278,6 +285,7 @@ fn ground(kind: Ground, seed: u64, snow: bool) -> Vec<Thing> {
         };
         0.018 * wave + 0.014 * fold
     };
+    let often = if snow { 0.15 } else { 0.6 };
     let mut form = Form::default();
     form.net(200, 200, |row, column| {
         let (x, z) = (column as f64 * 0.1 - 10.0, row as f64 * 0.1 - 13.0);
@@ -290,7 +298,7 @@ fn ground(kind: Ground, seed: u64, snow: bool) -> Vec<Thing> {
         (
             Vec3::new(x, high(x, z), z),
             normal.normalize(),
-            [x * 0.6, z * 0.6],
+            [x * often, z * often],
         )
     });
     let soil = thing(
@@ -431,6 +439,7 @@ const SNOW: [f32; 3] = [0.86, 0.88, 0.92];
 
 /// Number of the first fruit of the other trees, and of those in the crates.
 const AWAY: u32 = 1000;
+const YELLOW: [f32; 3] = [0.74, 0.40, 0.008];
 pub(crate) const CRATED: u32 = 5000;
 const CRATED_TOO: u32 = 6000;
 
@@ -445,7 +454,9 @@ impl Grove {
         };
         let mut still = ground(setting.ground, seed, weather == Weather::Snow);
         still.push(wall(seed));
-        still.extend(cart());
+        if !setting.arm {
+            still.extend(cart());
+        }
         let mut grove = Self {
             tree: Tree::grow(seed),
             wind: setting.wind_rad,
@@ -459,19 +470,18 @@ impl Grove {
             beads: Arc::new(beads()),
             cap: Arc::new(cap()),
             others: Vec::new(),
+            model: setting.arm.then(Model::load),
+            crate_mesh: Arc::new(pierced_crate()),
         };
         let own = grove.wood(&grove.tree, Transform3::IDENTITY);
         grove.still.extend(own);
         grove.plant_others(seed);
-        let stand = place(CRATE, Quat::from_rotation_y(CRATE_TURN));
-        let beside = stand.mul_transform(&place(Vec3::new(0.0, 0.0, -0.40), Quat::IDENTITY));
-        let crate_mesh = Arc::new(pierced_crate());
-        for (at, color) in [(stand, [0.74, 0.40, 0.008]), (beside, [0.02, 0.10, 0.34])] {
-            grove.still.push(
-                thing(crate_mesh.clone(), at, color, Class::Crate)
-                    .rough(0.38, 0.0)
-                    .shines(0.06),
-            );
+        if !setting.arm {
+            let stand = crate_pose();
+            let beside = stand.mul_transform(&place(Vec3::new(0.0, 0.0, -0.40), Quat::IDENTITY));
+            let crates = [(stand, YELLOW), (beside, [0.02, 0.10, 0.34])];
+            let crates = crates.map(|(at, color)| grove.empty_crate(at, color));
+            grove.still.extend(crates);
         }
         if weather == Weather::Rain {
             grove.still = grove.still.into_iter().map(Thing::wet).collect();
@@ -480,6 +490,31 @@ impl Grove {
         prepared.shine_through(|item| grove.still[item].through);
         grove.prepared = Arc::new(prepared);
         grove
+    }
+
+    fn empty_crate(&self, at: Transform3, color: [f32; 3]) -> Thing {
+        thing(self.crate_mesh.clone(), at, color, Class::Crate)
+            .rough(0.38, 0.0)
+            .shines(0.06)
+    }
+
+    /// The deck with its arm and its crate, and what is between arm and hand.
+    fn machine(&self, arm: &Posed, eye: Transform3) -> Vec<Thing> {
+        let on_ground = Vec3::new(arm.shoulder.x, 0.0, arm.shoulder.z);
+        let at = place(on_ground, Quat::IDENTITY);
+        let [frame, steel, wheels] = truck(arm.shoulder.y).map(Arc::new);
+        let mut things = vec![
+            thing(frame, at, [0.05, 0.16, 0.11], Class::Cart).rough(0.45, 0.2),
+            thing(steel, at, [0.35, 0.36, 0.38], Class::Cart).rough(0.4, 0.9),
+            thing(wheels, at, [0.02, 0.02, 0.022], Class::Cart).rough(0.8, 0.0),
+            self.empty_crate(crate_on(arm.shoulder), YELLOW),
+            thing(Arc::new(neck()), eye, [0.03, 0.03, 0.034], Class::Hand).rough(0.5, 0.0),
+        ];
+        let links = self.model.iter().flat_map(|model| model.placed(arm));
+        things.extend(
+            links.map(|(mesh, at, color)| thing(mesh, at, color, Class::Arm).rough(0.42, 0.1)),
+        );
+        things
     }
 
     fn wood(&self, tree: &Tree, at: Transform3) -> Vec<Thing> {
@@ -647,11 +682,12 @@ impl Grove {
         vec![fruit.cut() - fruit.at, fruit.top() - fruit.at]
     }
 
-    /// What moves, as it is at an instant, and every fruit that there is to see.
-    pub(crate) fn now(&self, frame: &Frame) -> (Vec<Thing>, Vec<Seen>) {
+    /// What moves, as it is at an instant, and every fruit that there is to see
+    /// from `view`.
+    pub(crate) fn now(&self, frame: &Frame, view: Vec3) -> (Vec<Thing>, Vec<Seen>) {
         let (moment, time_s) = (&frame.moment, frame.time_s);
         let eye = moment.stand.pose();
-        let pushing = Pushing(vec![
+        let mut pushing = Pushing(vec![
             (
                 eye.transform_point(Vec3::new(0.0, 0.0, -0.03)),
                 eye.transform_point(Vec3::Z * 0.1),
@@ -663,24 +699,25 @@ impl Grove {
                 0.050,
             ),
         ]);
-        let leaves = foliage(
-            &self.tree.leaves,
-            eye.translation,
-            time_s,
-            self.wind,
-            &pushing,
-        );
+        for (a, b, r) in frame
+            .arm
+            .iter()
+            .flat_map(|arm| limbs(arm.shoulder, &arm.joints))
+        {
+            pushing.0.push((a, b, r + 0.01));
+        }
+        let leaves = foliage(&self.tree.leaves, view, time_s, self.wind, &pushing);
         let mut things = Vec::new();
         things.push(self.leafy(leaves, Transform3::IDENTITY));
-        things.extend(self.on_leaves(&self.tree.leaves, eye.translation, time_s, &pushing));
-        if let Some(mesh) = self.weather.falling(self.seed, time_s, eye.translation) {
+        things.extend(self.on_leaves(&self.tree.leaves, view, time_s, &pushing));
+        if let Some(mesh) = self.weather.falling(self.seed, time_s, view) {
             let drawn = thing(Arc::new(mesh), Transform3::IDENTITY, SNOW, Class::Weather);
             things.push(drawn.shines(0.5).rough(0.5, 0.0));
         }
         let mut seen = self.others.clone();
         // How finely a fruit is to be drawn here.
         let fine = |at: Vec3| {
-            let far = (at - eye.translation).length();
+            let far = (at - view).length();
             usize::from(far < 1.2) + usize::from(far < 0.3)
         };
         for (k, fruit) in self.tree.fruits.iter().enumerate() {
@@ -718,12 +755,16 @@ impl Grove {
                 radius_m: fruit.radius_m,
             });
         }
-        let stand = place(CRATE, Quat::from_rotation_y(CRATE_TURN));
+        let stand = frame
+            .arm
+            .map_or_else(crate_pose, |arm| crate_on(arm.shoulder));
         let beside = stand.mul_transform(&place(
             Vec3::new(0.0, 0.0, -0.40),
             Quat::from_rotation_y(PI),
         ));
-        for (first, crate_at) in [(CRATED, stand), (CRATED_TOO, beside)] {
+        let crates = [(CRATED, stand), (CRATED_TOO, beside)];
+        let count = if frame.arm.is_some() { 1 } else { 2 };
+        for (first, crate_at) in crates.into_iter().take(count) {
             for (k, fruit) in frame.lying.iter().enumerate() {
                 // The ones picked have their number from the tree, and are in
                 // one crate only.
@@ -743,6 +784,7 @@ impl Grove {
             }
         }
         things.extend(self.hand(moment, eye));
+        things.extend(frame.arm.iter().flat_map(|arm| self.machine(arm, eye)));
         if self.weather == Weather::Rain {
             things = things.into_iter().map(Thing::wet).collect();
         }

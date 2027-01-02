@@ -210,13 +210,15 @@ pub(crate) fn ground(kind: Ground, snow: bool) -> Arc<ImageFrame> {
         Ground::Earth => [[82.0, 62.0, 44.0], [138.0, 110.0, 80.0]],
         Ground::WhiteSheet => [[172.0, 174.0, 176.0], [214.0, 214.0, 211.0]],
     };
-    picture(1024, 1024, |u, v| {
-        let fine = rough(u, v, 64, 4, 11) + 0.6 * rough(u, v, 5, 3, 12);
+    // Snow in patches would show that the picture repeats: there it is larger.
+    let (size, of) = if snow { (2048, 4) } else { (1024, 1) };
+    picture(size, size, |u, v| {
+        let fine = rough(u, v, 64 * of, 4, 11) + 0.6 * rough(u, v, 5 * of, 3, 12);
         let bare = mix(dark, light, 0.5 + 0.9 * fine);
         if !snow {
             return bare;
         }
-        let lies = rough(u, v, 7, 5, 51) + 0.35 * rough(u, v, 90, 2, 52);
+        let lies = rough(u, v, 7 * of, 5, 51) + 0.35 * rough(u, v, 90 * of, 2, 52);
         mix(bare, [232.0, 236.0, 242.0], 0.55 + 4.0 * lies)
     })
 }
