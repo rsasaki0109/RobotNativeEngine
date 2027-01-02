@@ -261,7 +261,8 @@ It touched nobody in any of these runs. In the two that failed it fell. People a
 
 1. It walks to the place by its own navigation. It is told only the place clicked, not what lies there.
 2. The depth camera on its hand (`sim/src/camera.rs`: 96 × 72 pixels, 70° wide, five pictures a second, with 2 to 4 mm of noise up to a metre away) looks
-   for something that stands by itself on the floor within 60 cm of the place. If it sees nothing from there it turns once on the spot.
+   for something that stands by itself on the floor within 60 cm of the place. Nearer than 1.2 m, what is thinner than 1.5 cm is the strip that it sees of the side of a box, and no thing. If it sees
+   nothing from there it turns once on the spot.
 3. It walks up until the thing is 41 cm ahead and 14 cm to one side, the one it is nearer to: straight ahead the arm would come against the robot's
    head on its way down. Once its gait has stopped stepping it looks at it from above and measures it: how wide, long and high it is, and how it is turned.
 4. The open hand goes over it and down, and the fingers close across the narrow side. If they close on nothing, it tries again, up to four times.
@@ -367,7 +368,8 @@ Where the thing stood in the end was 4 cm from where it was to go on average.
   around itself.
 - **It keeps off** what it has put down and where the others are said to stand: ground near them costs navigation extra. The LiDAR does not
   tell such small things from the ground.
-- **To its place in the row** it comes from straight behind, 95 cm away, and turns there and not beside the others. They stand 28 cm apart.
+- **To its place in the row** it comes from straight behind, 95 cm away, and turns there and not beside the others. Where someone stands in the way it waits for
+  them first. It has the place to its left or right, whichever leaves it facing the row more squarely. They stand 28 cm apart.
 
 ### Fetching with your own program
 
@@ -581,33 +583,36 @@ RNE in more runs, with seeds 1 to 80, 480 in all:
 
 | Task | Succeeded | Things in the row |
 | --- | --- | --- |
-| tidy | 80/80 | 320/320 |
-| tidy-12 | 80/80 | 320/320 |
-| people-tidy | 79/80 | 318/320 |
-| pushed-tidy | 78/80 | 317/320 |
+| tidy | 79/80 | 319/320 |
+| tidy-12 | 79/80 | 319/320 |
+| people-tidy | 80/80 | 320/320 |
+| pushed-tidy | 76/80 | 316/320 |
 | table-tidy | 80/80 | 320/320 |
-| people-table-tidy | 80/80 | 320/320 |
-| **All** | 477/480 | 1915/1920 |
+| people-table-tidy | 79/80 | 319/320 |
+| **All** | 473/480 | 1913/1920 |
 
-It walked into nobody. In 2 of the 3 that failed a thing fell over in the row or stood too far off. In the third, after it was pushed over, it brought all four,
-but the can and the jar to each other's places.
+It walked into nobody. Three times a thing lay in its place in the row instead of standing. The other 4 failed after they were pushed over: in 2 a
+thing was put down too far off, and in 2 it did not find the thing that it had dropped.
+
+With seeds 81 to 160, which nothing was tuned on, it succeeded in 312 of 320 runs of `tidy-12`, `people-tidy`, `pushed-tidy` and `people-table-tidy`. In 2 of the 8
+that failed it touched someone as it went up to a thing: once one who had stood still all the time, and once one close beside it as it turned.
 
 Things that lie against the side of a box, 32 seeds for each way of laying them, without people or pushes:
 
 | Thing | Fetched |
 | --- | --- |
 | can, upright | 32/32 |
-| can, lying towards the box | 30/32 |
+| can, lying towards the box | 32/32 |
 | can, lying along the box | 32/32 |
-| carton, upright | 30/32 |
-| carton, lying along the box | 32/32 |
+| carton, upright | 32/32 |
+| carton, lying along the box | 31/32 |
 | block | 31/32 |
 | jar, upright | 32/32 |
-| jar, lying towards the box | 31/32 |
-| jar, lying along the box | 31/32 |
-| **All** | 281/288 |
+| jar, lying towards the box | 32/32 |
+| jar, lying along the box | 32/32 |
+| **All** | 286/288 |
 
-It did not fall. In 3 of the 7 that failed it did not find the thing, and in 4 it could not get hold of it.
+It did not fall. In the 2 that failed it could not get hold of the thing.
 
 ## Limits
 
