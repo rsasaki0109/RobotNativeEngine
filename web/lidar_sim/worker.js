@@ -8,7 +8,8 @@
 //              move in the scene, movers.js), fittings (0 to 1, for the tunnel: the share of its
 //              fittings that is there, tunnel.js), skipMoving (bool: keep the points on what moves
 //              from RKO-LIO, moving.js), guard (bool: keep from it what contradicts the scans before,
-//              guard.js), backend (bool), manual, laps,
+//              guard.js), crate (bool: one across the route, scenes.js withCrate), brake ('', or whether
+//              the platform stops for what the scan shows: 'seen' or 'wary', brake.js), backend (bool), manual, laps,
 //              speed, estimatorUrl (null for RKO-LIO; else the WebSocket of your own estimator,
 //              bridge.js), record (bool: a ROS 2 bag, rosbag.js), port (a MessagePort to the backend
 //              worker, with backend), model (optional: { name, buffer (a GLB's ArrayBuffer),
@@ -16,6 +17,7 @@
 //      bag                     (the recording as an MCAP Blob; ends the recording)
 //      sensor { settings }     (the scan window and the spoofer from the next frame on,
 //              interference.js; also in start, as interference)
+//      brake { mode }          (as in start, from the next frame on)
 //      control { v, w }        (manual driving: m/s, rad/s)
 //      speed { factor }        (simulated seconds per second; 0: as fast as it goes)
 //      pause { paused }, stop
@@ -25,9 +27,9 @@
 //      frame { run, ... see below },
 //      done { run }, bag { blob, frames, truncated } | bag { none: true }, error { message }
 /* global importScripts, wasm_bindgen, createSlamModule, LidarSimScenes, LidarSimAutopilot,
-   LidarSimPipeline, RneBridgeClient, LidarSimBridge, LidarSimGltf, LidarSimBag, LidarSimMovers, LidarSimMoving, LidarSimInterference, LidarSimGuard */
+   LidarSimPipeline, RneBridgeClient, LidarSimBridge, LidarSimGltf, LidarSimBag, LidarSimMovers, LidarSimMoving, LidarSimInterference, LidarSimGuard, LidarSimBrake */
 'use strict';
-importScripts('pkg/rne_lidar_sim.js', 'pkg/slam_web.js', 'tunnel.js', 'scenes.js', 'autopilot.js', 'pipeline.js', 'bridge_client.js', 'bridge.js', 'rosbag.js', 'gltf.js', 'bodies.js', 'movers.js', 'moving.js', 'interference.js', 'guard.js');
+importScripts('pkg/rne_lidar_sim.js', 'pkg/slam_web.js', 'tunnel.js', 'scenes.js', 'autopilot.js', 'pipeline.js', 'bridge_client.js', 'bridge.js', 'rosbag.js', 'gltf.js', 'bodies.js', 'movers.js', 'moving.js', 'interference.js', 'guard.js', 'brake.js');
 
 const MAX_AHEAD = 50;
 const SLOW_ANSWER_MS = 2000;
@@ -49,6 +51,7 @@ let paused = false;
 let speed = 1;
 let manual = [0, 0];
 let interference = null;  // settings for the next frame, or null while they hold
+let brakeMode = null;     // likewise
 let acked = 0;
 let wake = null;
 let client = null;  // the current run's connection to an estimator
@@ -62,6 +65,7 @@ self.onmessage = (e) => {
   if (m.type === 'start') start(m).catch((err) => self.postMessage({ type: 'error', message: text(err) }));
   else if (m.type === 'control') manual = [m.v, m.w];
   else if (m.type === 'sensor') interference = m.settings;
+  else if (m.type === 'brake') brakeMode = m.mode;
   else if (m.type === 'speed') speed = m.factor;
   else if (m.type === 'pause') paused = m.paused;
   else if (m.type === 'bag') {
@@ -86,6 +90,7 @@ async function start(m) {
   speed = m.speed ?? 1;
   manual = [0, 0];
   interference = m.interference;
+  brakeMode = m.brake ?? '';
   acked = 0;
   const mods = await loadModules();
   if (id !== run) return;
@@ -103,9 +108,10 @@ async function start(m) {
     }
     estimator = mine;
   }
-  const { SCENES, PLATFORMS, withFittings, startOf, sceneJson } = LidarSimScenes;
-  const scene = withFittings(SCENES[m.scene], m.fittings);
+  const { SCENES, PLATFORMS, withFittings, withCrate, crateFor, startOf, sceneJson } = LidarSimScenes;
   const platform = PLATFORMS[m.platform];
+  const fitted = withFittings(SCENES[m.scene], m.fittings);
+  const scene = m.crate ? withCrate(fitted, crateFor(platform)) : fitted;
   const startPose = startOf(scene);
   const options = Object.assign({}, platform.options, {
     start: startPose,
@@ -120,9 +126,10 @@ async function start(m) {
     if (!mesh.triangles) throw new Error(`${m.model.name}: no triangles`);
     const table = mesh.materialTable.map(({ color, ...lidar }) => lidar);
     sim = wasm_bindgen.LidarSim.withMesh(
-      m.model.keepScene ? sceneJson(scene) : '{}', JSON.stringify(options),
+      sceneJson(m.model.keepScene ? scene : { boxes: scene.crate ? [scene.crate] : [], cylinders: [] }), JSON.stringify(options),
       mesh.positions, mesh.indices, mesh.materials, JSON.stringify(table));
-    const blocked = LidarSimScenes.blockedRoute(scene, (x, y, z) => sim.blocked(x, y, z));
+    const blocked = LidarSimScenes.blockedRoute(scene, (x, y, z) => sim.blocked(x, y, z))
+      .filter(([x, y]) => !scene.crate || Math.hypot(x - scene.crate.center[0], y - scene.crate.center[1]) > 1.5);
     modelInfo = {
       name: m.model.name,
       triangles: mesh.triangles,
@@ -147,6 +154,8 @@ async function start(m) {
       spoofers_at_start: JSON.stringify(LidarSimInterference.spoofersOf(m.interference)),
       movers: String(movers ? movers.movers.length : 0),
       moving_points_kept_from_rko_lio: String(!estimator && !!m.skipMoving),
+      crate_across_the_route: String(!!scene.crate),
+      stops_for_the_scan_at_start: (!estimator && m.brake) || 'no',
       distrusted_points_kept_from_rko_lio: String(!estimator && !!m.guard),
       ...(scene.fittings !== undefined && { fittings: String(scene.fittings) }),
       model: m.model ? `${m.model.name}${m.model.keepScene ? ' + scene' : ''}` : 'none',
@@ -203,6 +212,14 @@ async function start(m) {
         if (done) break;
         command = [v, w];
       }
+      if (brakeMode !== null) {
+        odometry.brake = brakeMode && !estimator ? new LidarSimBrake.Brake({
+          sensorHeight: platform.options.sensor_height_m, radius: platform.options.radius_m, wary: brakeMode === 'wary',
+        }) : null;
+        brakeMode = null;
+      }
+      const { brake } = odometry;
+      if (brake) command = brake.limit(...command);
       if (interference) {
         LidarSimInterference.applyTo(sim, interference);
         interference = null;
@@ -233,6 +250,7 @@ async function start(m) {
         type: 'frame', run: m.run, frame, t, truth: r.truth, state: sim.state(), collided: r.collided,
         movers: sim.movers(), scan: r.scan, left: r.left || null, doubted: r.doubted || null, spoofed: r.spoofed.length ? r.spoofed : null,
         plain: r.plain.length ? r.plain : null, outputs, map, ms: { sim: r.simMs, odometry: r.odometryMs },
+        brake: brake ? { near: brake.near, slow: brake.slow, unseen: brake.unseen() } : null,
         behind: sent - acked, lap: autopilot.lap, warnings: odometry.warnings.splice(0),
         rec: recorder && { frames: recorder.frames, bytes: recorder.bytes, full: recorder.full, finished: !!recorder.finished },
       }, transfer);

@@ -484,6 +484,25 @@
   /** A scene with a share (0 to 1) of its fittings; the scene itself if it has none to take away. */
   const withFittings = (scene, share) => (scene.fittings === undefined ? scene : tunnel(Builder, rng, share));
 
+  /**
+   * The scene with a crate across its route, 16 m from the start (before the end of the first stretch,
+   * if that is shorter), as `crate`. It reaches `above` metres over the floor.
+   */
+  function withCrate(scene, above) {
+    const [a, b] = scene.route;
+    const length = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    const f = Math.min(16, 0.6 * length) / length;
+    const floor = a[2] === undefined ? 0 : a[2] + f * (b[2] - a[2]);
+    const crate = {
+      center: [a[0] + f * (b[0] - a[0]), a[1] + f * (b[1] - a[1]), floor + above / 2],
+      size: [0.5, 0.6, above], yaw_rad: Math.atan2(b[1] - a[1], b[0] - a[0]), kind: 'crate',
+    };
+    return { ...scene, boxes: [...scene.boxes, crate], crate };
+  }
+
+  /** How high a crate has to be for a platform's sensor to see it also from close by (m). */
+  const crateFor = (platform) => platform.options.sensor_height_m + 0.3;
+
   /** The start pose [x, y, yaw] of a scene: route[0], facing route[1]. */
   function startOf(scene) {
     const [a, b] = scene.route;
@@ -520,5 +539,5 @@
     return out;
   }
 
-  return { SCENES, PLATFORMS, withFittings, startOf, sceneJson, blockedRoute, rng };
+  return { SCENES, PLATFORMS, withFittings, withCrate, crateFor, startOf, sceneJson, blockedRoute, rng };
 });

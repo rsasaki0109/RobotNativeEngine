@@ -21,7 +21,7 @@ import { haveNumpy, python, serveCode, withEstimator } from '../bridge/testing.m
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const require = createRequire(import.meta.url);
-const { SCENES, PLATFORMS, withFittings, startOf, sceneJson, blockedRoute } = require('./scenes.js');
+const { SCENES, PLATFORMS, withFittings, withCrate, crateFor, startOf, sceneJson, blockedRoute } = require('./scenes.js');
 const { FITTINGS } = require('./tunnel.js');
 const { readGlb, writeGlb, triangulateScene, sceneSim } = require('./gltf.js');
 const { Autopilot } = require('./autopilot.js');
@@ -29,6 +29,7 @@ const { SHAPES, MAX_MOVERS, sceneMovers, startStates } = require('./movers.js');
 const { KINDS, body } = require('./bodies.js');
 const { MovingPoints } = require('./moving.js');
 const { ScanGuard } = require('./guard.js');
+const { Brake } = require('./brake.js');
 const Interference = require('./interference.js');
 const { Pipeline, Backend, Drift, Track, compose, inverse, align4, yawPose, sceneBackendParams } = require('./pipeline.js');
 const { BagRecorder, START_SEC } = require('./rosbag.js');
@@ -363,6 +364,89 @@ test('pose arithmetic: composition, inverse and the 4-DoF alignment', () => {
   for (let i = 0; i < 7; i++) assert.ok(Math.abs(S[i] - T[i]) < 1e-9, `${S} vs ${T}`);
 });
 
+/** A scan [x y z t] of a wall 4 m high across the way, `ahead` m before a sensor, 20 m wide. */
+function wallScan(ahead) {
+  const out = [];
+  for (let a = -60; a <= 60; a += 0.5) for (let e = -6; e <= 40; e += 1) {
+    const [s, t] = [Math.tan(a * Math.PI / 180), Math.tan(e * Math.PI / 180) / Math.cos(a * Math.PI / 180)];
+    if (Math.abs(ahead * s) < 10 && ahead * t > -0.6 && ahead * t < 3.4) out.push(ahead, ahead * s, ahead * t, 0.05);
+  }
+  return Float32Array.from(out);
+}
+
+test('the brake: stops before what it sees, along the arc it drives, and lets go when there is nothing', () => {
+  const at = (x) => [x, 0, 0, 0, 0, 0, 1];
+  const brake = new Brake({ sensorHeight: 0.6, radius: 0.35 });
+  assert.deepEqual(brake.limit(1, 0.2), [1, 0.2]);
+  brake.look(wallScan(10), at(0), at(0));
+  assert.deepEqual(brake.limit(1, 0), [1, 0]);
+  brake.look(wallScan(1.2), at(0), at(0));
+  const [v, w] = brake.limit(1, 0.2);
+  assert.ok(v > 0 && v < 1 && Math.abs(w / v - 0.2) < 1e-9, `${v} ${w}`);
+  brake.look(wallScan(0.6), at(0), at(0));
+  assert.deepEqual(brake.limit(1, 0), [0, 0]);
+  assert.ok(brake.near);
+  assert.deepEqual(brake.limit(-1, 0), [-1, 0], 'nothing behind it');
+  assert.deepEqual(brake.limit(0, 0.5), [0, 0.5], 'it may turn on the spot');
+  // A post to the left ahead: in the way of a left turn only.
+  const post = Float32Array.from(Array.from({ length: 10 }, (_, i) => [1.2, 0.8, -0.1 + 0.02 * i, 0.05]).flat());
+  brake.look(post, at(0), at(0));
+  assert.deepEqual(brake.limit(1, 0), [1, 0]);
+  assert.ok(brake.limit(1, 1)[0] < 1);
+  assert.deepEqual(brake.limit(1, -1), [1, -1]);
+});
+
+test('the wary brake: remembers a wall whose returns stop, crawls until they are back, and forgets who steps aside', () => {
+  const none = new Float32Array(0);
+  for (const [name, wary, after, kept] of [
+    ['removed', true, () => none, true],
+    ['moved away', true, (x) => wallScan(11 - x), true],
+    ['removed, seen only', false, () => none, false],
+  ]) {
+    const brake = new Brake({ sensorHeight: 0.6, radius: 0.35, wary });
+    let x = 0;
+    let last = x;
+    const go = (scan) => {
+      const pose = (v) => [v, 0, 0, 0, 0, 0, 1];
+      brake.look(scan, pose(last), pose(x));
+      last = x;
+      x += 0.1 * brake.limit(1, 0)[0];
+    };
+    for (let k = 0; k < 20; k++) go(wallScan(6 - x));
+    assert.ok(!brake.slow && x > 1.9, name);
+    for (let k = 0; k < 300 && x < 7; k++) go(after(x));
+    if (!kept) { assert.ok(x > 6, `${name}: ${x}`); continue; }
+    assert.ok(brake.slow && x > 4.8 && x < 5.4, `${name}: stopped at ${x}`);
+    assert.ok(brake.unseen().length > 0);
+    for (let k = 0; k < 10; k++) go(wallScan(6 - x));
+    assert.ok(!brake.slow, `${name}: the view is back`);
+  }
+  // Someone steps aside before a far wall: no alarm, and the place is free once rays go through it.
+  const brake = new Brake({ sensorHeight: 0.6, radius: 0.35, wary: true });
+  const at = [0, 0, 0, 0, 0, 0, 1];
+  const person = [];
+  for (let y = -0.2; y <= 0.2; y += 0.05) for (let z = -0.08; z < 0.28; z += 0.05) person.push(0.9, y, z, 0.05);
+  const far = Array.from(wallScan(9));
+  const behind = far.filter((_, i) => Math.abs(far[i - (i % 4) + 1]) > 2.2);
+  for (let k = 0; k < 10; k++) brake.look(Float32Array.from([...person, ...behind]), at, at);
+  assert.ok(brake.limit(1, 0)[0] < 0.6);
+  for (let k = 0; k < 4; k++) brake.look(Float32Array.from(far), at, at);
+  assert.ok(!brake.slow);
+  assert.deepEqual(brake.limit(1, 0), [1, 0]);
+});
+
+test('a crate across the route: on it, on its floor, and only where asked', () => {
+  for (const scene of Object.values(SCENES)) {
+    const more = withCrate(scene, crateFor(PLATFORMS.wheeled));
+    assert.equal(more.boxes.length, scene.boxes.length + 1);
+    const { center: [x, y, z], size } = more.crate;
+    const [a, b] = scene.route;
+    const t = Math.hypot(x - a[0], y - a[1]);
+    assert.ok(t > 5 && t <= 16.001 && Math.abs(t + Math.hypot(b[0] - x, b[1] - y) - Math.hypot(b[0] - a[0], b[1] - a[1])) < 1e-9, scene.id);
+    assert.ok(Math.abs(z - size[2] / 2 - (a[2] ?? 0)) < 1e-9);
+  }
+});
+
 // --- with the modules --------------------------------------------------------------------------
 
 async function loadModules() {
@@ -383,10 +467,11 @@ let modules = null;
 const getModules = () => (modules ||= loadModules());
 
 /** One run as the page does it (with place recognition, the page's default). */
-async function run({ scene: sceneId, fittings = 1, platform: platformId, laps, seconds = Infinity, backend = true, seed = 1, recorder = null, model = null, drift = 0, movers = 0, moving = null, guard = null, watch = null, before = null }) {
+async function run({ scene: sceneId, fittings = 1, platform: platformId, laps, seconds = Infinity, backend = true, seed = 1, recorder = null, model = null, drift = 0, movers = 0, moving = null, guard = null, brake = null, crate = false, watch = null, before = null }) {
   const m = await getModules();
-  const scene = withFittings(SCENES[sceneId], fittings);
   const platform = PLATFORMS[platformId];
+  const fitted = withFittings(SCENES[sceneId], fittings);
+  const scene = crate ? withCrate(fitted, crateFor(platform)) : fitted;
   const start = startOf(scene);
   const options = JSON.stringify({ ...platform.options, start, seed });
   // A model (readGlb's output) in place of the scene's primitives, as the worker builds it.
@@ -399,7 +484,7 @@ async function run({ scene: sceneId, fittings = 1, platform: platformId, laps, s
   const pipeline = new Pipeline({
     sim, odometry: m.odometry, backend: backend ? m.backend : null, odometryParams: m.odometryParams,
     preset: platform.preset, backendParams: { ...m.backendParams, ...sceneBackendParams(scene) },
-    start, sensorHeight: platform.options.sensor_height_m, fields: m.LidarSim.cloudFields(), recorder, drift, moving, guard,
+    start, sensorHeight: platform.options.sensor_height_m, fields: m.LidarSim.cloudFields(), recorder, drift, moving, guard, brake,
   });
   const autopilot = new Autopilot(scene.route, { laps: laps ?? scene.laps, cruise: platform.cruise });
   let collided = false;
@@ -408,7 +493,7 @@ async function run({ scene: sceneId, fittings = 1, platform: platformId, laps, s
     const [v, w, done] = autopilot.command(sim.state(), f * 0.1);
     if (done) break;
     if (before) before(sim, f);
-    const r = pipeline.step(v, w);
+    const r = pipeline.step(...(brake ? brake.limit(v, w) : [v, w]));
     collided ||= r.collided;
     if (watch) watch(sim, r, f);
     for (const o of r.outputs) poses.push(...o.pose);
@@ -1228,4 +1313,34 @@ test('office, handheld: the guard finds spoofed returns, spares the others and l
   }
   assert.ok(guarded.ate < 0.5 * bare.ate, `ATE ${bare.ate} -> ${guarded.ate}`);
   assert.ok(none.wrong < 0.02 * none.real, `distrusted ${none.wrong} of ${none.real} true points`);
+});
+
+test('office, wheeled: the wary brake stops before a crate that a spoofer hides on the way, and does nothing else', { skip: !haveModules && 'run build.sh --node first' }, async () => {
+  const { OFF, applyTo } = Interference;
+  const { options } = PLATFORMS.wheeled;
+  const drive = async (wary, settings, seconds, crate = true) => {
+    const brake = new Brake({ sensorHeight: options.sensor_height_m, radius: options.radius_m, wary });
+    let slow = 0;
+    const r = await run({
+      scene: 'office', platform: 'wheeled', laps: 1, seconds, backend: false, seed: 4, brake, crate,
+      before: (sim, f) => { if (f === 120) applyTo(sim, settings); },
+      watch: () => { slow += brake.slow; },
+    });
+    const at = r.truth.truth.at(-1).pose;
+    const { center, size } = withCrate(SCENES.office, crateFor(PLATFORMS.wheeled)).crate;
+    return { collided: r.collided, slow, gap: center[0] - size[0] / 2 - options.radius_m - at[0] };
+  };
+  const remove = { ...OFF, spoof: 'remove' };
+  const shift = { ...OFF, spoof: 'shift', spoofRange: 3 };
+  const plain = await drive(true, OFF, 24);
+  assert.ok(!plain.collided && plain.slow === 0 && plain.gap > 0.25 && plain.gap < 0.45, JSON.stringify(plain));
+  const seen = await drive(false, remove, 24);
+  assert.ok(seen.collided, JSON.stringify(seen));
+  for (const settings of [remove, shift]) {
+    const wary = await drive(true, settings, 50);
+    console.log(`# ${settings.spoof}: stopped ${wary.gap.toFixed(2)} m before the crate`);
+    assert.ok(!wary.collided && wary.slow > 100 && wary.gap > 0.1 && wary.gap < 0.45, JSON.stringify(wary));
+  }
+  const open = await drive(true, OFF, 42, false);  // round the first corner
+  assert.ok(!open.collided && open.slow === 0 && open.gap < -15, JSON.stringify(open));
 });

@@ -203,7 +203,8 @@ impl Ground {
     }
 }
 
-pub(crate) fn ground(kind: Ground) -> Arc<ImageFrame> {
+/// With `snow` it is white in patches.
+pub(crate) fn ground(kind: Ground, snow: bool) -> Arc<ImageFrame> {
     let [dark, light] = match kind {
         Ground::DryGrass => [[104.0, 84.0, 56.0], [176.0, 152.0, 108.0]],
         Ground::Earth => [[82.0, 62.0, 44.0], [138.0, 110.0, 80.0]],
@@ -211,7 +212,12 @@ pub(crate) fn ground(kind: Ground) -> Arc<ImageFrame> {
     };
     picture(1024, 1024, |u, v| {
         let fine = rough(u, v, 64, 4, 11) + 0.6 * rough(u, v, 5, 3, 12);
-        mix(dark, light, 0.5 + 0.9 * fine)
+        let bare = mix(dark, light, 0.5 + 0.9 * fine);
+        if !snow {
+            return bare;
+        }
+        let lies = rough(u, v, 7, 5, 51) + 0.35 * rough(u, v, 90, 2, 52);
+        mix(bare, [232.0, 236.0, 242.0], 0.55 + 4.0 * lies)
     })
 }
 

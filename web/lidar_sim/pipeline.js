@@ -192,10 +192,13 @@
      * demo parameters; preset: a key of ODOMETRY_PRESETS; fields: LidarSim.cloudFields();
      * recorder: null, or a rosbag.js BagRecorder that gets every frame and output; moving: null, or
      * a moving.js MovingPoints that keeps the points on what moves from the odometry; guard: null, or
-     * a guard.js ScanGuard that keeps from it what contradicts the scans before.
+     * a guard.js ScanGuard that keeps from it what contradicts the scans before; brake: null, or a
+     * brake.js Brake that gets every scan and the odometry's poses (the caller asks it for the limit).
      */
-    constructor({ sim, odometry, odometryParams, preset, fields, recorder = null, moving = null, guard = null }) {
+    constructor({ sim, odometry, odometryParams, preset, fields, recorder = null, moving = null, guard = null, brake = null }) {
       this.sim = sim;
+      this.brake = brake;
+      this.poses = [IDENTITY, IDENTITY];  // the odometry's last two
       this.guard = guard;
       this.moving = moving;
       this.recorder = recorder;
@@ -233,7 +236,7 @@
       const { truth, collided, scan, plain, spoofed, imu, cloud: seen, simMs } = readSensors(sim, v, w, this.recorder);
 
       const o0 = now();
-      const all = (this.moving || this.guard) && pointsOf(seen, sim.stampSec(), sim.stampNsec());
+      const all = (this.moving || this.guard || this.brake) && pointsOf(seen, sim.stampSec(), sim.stampNsec());
       const doubted = this.guard && this.guard.find(all);
       // What the guard distrusts does not reach the search for what moves either.
       const trusted = doubted ? without(seen, doubted) : seen;
@@ -275,6 +278,8 @@
       M._slam_clear_outputs();
       if (this.moving && outputs.length) this.moving.learn(points, outputs[outputs.length - 1].pose);
       if (this.guard && outputs.length) this.guard.learn(all, outputs[outputs.length - 1].pose);
+      if (outputs.length) this.poses = [this.poses[1], outputs[outputs.length - 1].pose];
+      if (this.brake) this.brake.look(all, ...this.poses);
       const nw = M._slam_warning_count();
       for (let i = 0; i < nw; i++) this.warnings.push(M.UTF8ToString(M._slam_warning_text(i)));
       if (nw) M._slam_clear_warnings();
