@@ -13,9 +13,9 @@ there. What came of it is judged by the example and kept in REPORTS, one file a
 tree, which `--replay` of the example plays again.
 
 With `--arm` the hand is on an arm of true size, on a deck that drives and lifts.
-Then it only gets where the arm does, and it stops where hand, arm or deck touch
-another fruit or wood of 4 mm and more; the program feels that, and tries the
-fruit from another side or leaves it.
+Then it only gets where the arm does. Thin twigs and other fruits give way to it;
+it stops at wood of 4 mm and more, and where they press back with more than 5 N.
+The program feels that, and tries the fruit from another side or leaves it.
 """
 
 from __future__ import annotations

@@ -25,9 +25,11 @@
 //! pictures or for a grip, and gets them on its output. `pick_by_eye.py` picks that way
 //! with color pictures alone, and `--dataset DIR --replay REPORT.json` renders what it did.
 //! With `--arm` the hand it lends is on an OpenArm v2.0 of true size, which rides with its
-//! crate on a deck that drives and lifts: the hand only gets where the arm does, and stops
-//! where it, the arm or the deck touch another fruit or wood of 4 mm and more.
-//! `--outside` renders a replay from a stand beside the tree.
+//! crate on a deck that drives and lifts: the hand only gets where the arm does. Twigs and
+//! fruits are then bodies that bend, swing and press back, and the hand holds a fruit with
+//! friction. The arm stops at wood of 4 mm and more, and where another fruit or a twig
+//! presses back with more than 5 N.
+//! `--outside` renders a replay from a stand beside the tree, `--near` from next to the fruit.
 
 mod arm;
 mod episode;
@@ -114,13 +116,8 @@ fn about(episode: &Episode, size: [u32; 2], frames: Vec<Value>) -> Value {
     })
 }
 
-/// A camera that stands where it has the arm and the crate in view as they pick.
-fn beside(episode: &Episode) -> Transform3 {
-    let shoulders = episode.frames.iter().filter_map(|frame| frame.arm);
-    let nearest = shoulders.min_by(|a, b| a.shoulder.z.total_cmp(&b.shoulder.z));
-    let to = nearest.map_or(Vec3::new(0.0, 1.2, 1.0), |arm| arm.shoulder);
-    let to = to + Vec3::new(-0.05, -0.17, -0.12);
-    let at = to + Vec3::new(1.15, 0.55, 1.35);
+/// A camera at `at` that looks at `to`.
+fn looking(at: Vec3, to: Vec3) -> Transform3 {
     let back = (at - to).normalize();
     let right = Vec3::Y.cross(back).normalize();
     Transform3 {
@@ -128,6 +125,24 @@ fn beside(episode: &Episode) -> Transform3 {
         rotation: Quat::from_mat3(&Mat3::from_cols(right, back.cross(right), back)),
         scale: Vec3::ONE,
     }
+}
+
+/// A camera that stands near the place where the hand is farthest in the tree.
+fn near(episode: &Episode) -> Transform3 {
+    let hands = episode.frames.iter().map(|frame| frame.moment.stand.pose());
+    let deepest = hands.min_by(|a, b| a.translation.z.total_cmp(&b.translation.z));
+    let to = deepest.map_or(Vec3::Y, |hand| hand.transform_point(hand::GRIP));
+    let to = to + Vec3::new(0.0, 0.02, 0.06);
+    looking(to + Vec3::new(0.46, 0.16, 0.42), to)
+}
+
+/// A camera that stands where it has the arm and the crate in view as they pick.
+fn beside(episode: &Episode) -> Transform3 {
+    let shoulders = episode.frames.iter().filter_map(|frame| frame.arm);
+    let nearest = shoulders.min_by(|a, b| a.shoulder.z.total_cmp(&b.shoulder.z));
+    let to = nearest.map_or(Vec3::new(0.0, 1.2, 1.0), |arm| arm.shoulder);
+    let to = to + Vec3::new(-0.05, -0.17, -0.12);
+    looking(to + Vec3::new(1.15, 0.55, 1.35), to)
 }
 
 /// Writes takes with everything that is known about them.
@@ -147,6 +162,8 @@ fn dataset(folder: &Path, args: &[String]) {
         };
         if args.iter().any(|arg| arg == "--outside") {
             episode.view = Some(beside(&episode));
+        } else if args.iter().any(|arg| arg == "--near") {
+            episode.view = Some(near(&episode));
         }
         if stills > 0 {
             episode.scatter(stills);
