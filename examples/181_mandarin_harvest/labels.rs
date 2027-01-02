@@ -268,7 +268,7 @@ pub(crate) fn write_frame(folder: &Path, name: &str, shot: &Shot, labels: &Label
 
 /// Colors to look at the labels with.
 fn paint(number: u16, class: u8) -> [u8; 3] {
-    const CLASSES: [[u8; 3]; 10] = [
+    const CLASSES: [[u8; 3]; 11] = [
         [150, 190, 230],
         [120, 100, 75],
         [140, 140, 140],
@@ -279,6 +279,7 @@ fn paint(number: u16, class: u8) -> [u8; 3] {
         [200, 190, 60],
         [70, 80, 110],
         [60, 60, 70],
+        [235, 240, 250],
     ];
     if class != Class::Fruit as u8 {
         return CLASSES[class as usize];

@@ -16,18 +16,27 @@
 //! camera looks along its -z with y up, while points given from the camera are
 //! right, down and ahead. `--picks`, `--hz`, `--samples` and
 //! `--width` change how much there is of it, and `--stills 12` keeps that many
-//! single frames by chance, with the camera off its path, in place of the take. `--film` writes frames of two
-//! takes, with their labels beside them, to `target/mandarin-harvest`.
+//! single frames by chance, with the camera off its path, in place of the take. `--film`
+//! writes frames of two takes, with their labels beside them, to `target/mandarin-harvest`.
+//!
+//! `--weather rain` or `snow` lets rain or light snow fall on the same tree. Both fall
+//! through the leaves, none lands on the lens, and fruit in the crates has no snow on it.
+//! `--serve` lends the hand to another program: it asks on its input, line by line, for
+//! pictures or for a grip, and gets them on its output. `pick_by_eye.py` picks that way
+//! with color pictures alone, and `--dataset DIR --replay REPORT.json` renders what it did.
 
 mod episode;
+mod eye;
 mod form;
 mod grove;
 mod hand;
+mod judge;
 mod labels;
 mod paint;
 mod pick;
 mod pile;
 mod tree;
+mod weather;
 
 use episode::{Episode, Setting, Sky};
 use grove::Class;
@@ -36,6 +45,7 @@ use paint::Ground;
 use pile::INNER_M;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
+use weather::Weather;
 
 /// Runs jobs `0..count` on all processors, and gives what they found in order.
 fn all<T: Send>(count: usize, job: impl Fn(usize) -> T + Sync) -> Vec<T> {
@@ -67,6 +77,12 @@ fn option<T: std::str::FromStr>(args: &[String], name: &str, other: T) -> T {
         .unwrap_or(other)
 }
 
+/// `--weather rain` or `snow`; dry without it.
+fn weather(args: &[String]) -> Weather {
+    let name: String = option(args, "--weather", String::from("dry"));
+    Weather::named(&name).expect("the weather is dry, rain or snow")
+}
+
 fn about(episode: &Episode, size: [u32; 2], frames: Vec<Value>) -> Value {
     let setting = &episode.setting;
     let names = |(class, name): (Class, &str)| (name.to_string(), json!(class as u8));
@@ -74,6 +90,7 @@ fn about(episode: &Episode, size: [u32; 2], frames: Vec<Value>) -> Value {
         "seed": setting.seed,
         "ground": setting.ground.name(),
         "sky": setting.sky.name(),
+        "weather": setting.weather.name(),
         "sun_up_rad": setting.sun_up,
         "sun_right_rad": setting.sun_right,
         "wind_rad": setting.wind_rad,
@@ -95,7 +112,13 @@ fn dataset(folder: &Path, args: &[String]) {
     let (picks, hz) = (option(args, "--picks", 1), option(args, "--hz", 10.0));
     let (samples, stills) = (option(args, "--samples", 16), option(args, "--stills", 0));
     for seed in first..first + count {
-        let mut episode = Episode::act(Setting::of(seed), picks, hz);
+        let replayed: String = option(args, "--replay", String::new());
+        let mut episode = if replayed.is_empty() {
+            Episode::act(Setting::of(seed).under(weather(args)), picks, hz)
+        } else {
+            let text = std::fs::read_to_string(replayed).expect("read what was done");
+            eye::replay(&text, hz)
+        };
         if stills > 0 {
             episode.scatter(stills);
         }
@@ -119,6 +142,7 @@ fn shown() -> [Setting; 2] {
         seed: 7,
         ground: Ground::DryGrass,
         sky: Sky::Clear,
+        weather: Weather::Dry,
         sun_up: 0.84,
         sun_right: 0.59,
         wind_rad: 0.03,
@@ -207,6 +231,14 @@ fn main() {
     if has("--dataset") {
         let folder: PathBuf = option(&args, "--dataset", PathBuf::from("target/mandarins"));
         dataset(&folder, &args);
+    } else if has("--serve") {
+        let wide: u32 = option(&args, "--width", 384);
+        let setting = Setting::of(option(&args, "--seed", 1)).under(weather(&args));
+        eye::serve(
+            setting,
+            [wide, wide * 9 / 16],
+            option(&args, "--samples", 6),
+        );
     } else if has("--film") {
         film(&args);
     } else {
@@ -264,6 +296,30 @@ mod tests {
     }
 
     #[test]
+    fn a_planned_grip_holds_and_a_bad_one_does_not() {
+        let tree = Tree::grow(3);
+        let fruit = &tree.fruits[0];
+        for dip in [0.1, 0.2, 0.32] {
+            let hand = pick::Stand::holding(fruit.at, 0.1, dip);
+            let verdict = judge::Verdict::of(&tree, &[], &hand).expect("a fruit");
+            println!("{verdict:?}");
+            for (along, axis) in [("side", Vec3::X), ("up", Vec3::Y), ("back", Vec3::Z)] {
+                let goes: Vec<i32> = (-24..=24)
+                    .filter(|mm| {
+                        let mut hand = hand;
+                        hand.at += hand.rotation() * axis * (f64::from(*mm) * 0.001);
+                        judge::Verdict::of(&tree, &[], &hand)
+                            .is_some_and(|v| v.outcome().holds && !v.hurts())
+                    })
+                    .collect();
+                println!("  {along}: {:?} to {:?} mm", goes.first(), goes.last());
+                assert!(goes.contains(&0), "{dip} {along}");
+                assert!(goes.len() < 49, "{dip} {along}");
+            }
+        }
+    }
+
+    #[test]
     fn stills_are_the_same_for_the_same_seed_and_mostly_before_the_cut() {
         let still = || {
             let mut episode = Episode::act(shown()[1], 1, 4.0);
@@ -276,6 +332,49 @@ mod tests {
             assert_eq!(a.moment.stand.at, b.moment.stand.at);
         }
         assert!(frames.iter().filter(|frame| !frame.moment.cut).count() > 20);
+    }
+
+    #[test]
+    fn it_rains_or_snows_only_when_it_is_told_to() {
+        let count = |weather: Weather| {
+            let episode = Episode::act(shown()[0].under(weather), 1, 1.0);
+            let of = || {
+                let shot = episode.shoot(2, [160, 90], 2);
+                Labels::of(&episode, &episode.frames[2], &shot).classes
+            };
+            let classes = of();
+            assert_eq!(classes, of(), "{weather:?}");
+            let fallen = classes.iter().filter(|c| **c == Class::Weather as u8);
+            fallen.count()
+        };
+        let [dry, rain, snow] = [Weather::Dry, Weather::Rain, Weather::Snow].map(count);
+        println!("{rain} pixels of rain, {snow} of snow");
+        assert_eq!(dry, 0);
+        assert!(rain > 0 && snow > 50, "{rain} {snow}");
+    }
+
+    #[test]
+    fn a_report_is_played_again() {
+        let tree = Tree::grow(3);
+        let fruit = &tree.fruits[0];
+        let grip = pick::Stand::holding(fruit.at, 0.1, 0.2);
+        let way = |back: f64| {
+            let at = grip.at + grip.rotation() * Vec3::Z * back;
+            [at.x, at.y, at.z, grip.turn, grip.dip]
+        };
+        let told = |grips: bool| {
+            let tries = json!([{ "ways": [way(0.4), way(0.1), way(0.0)], "grips": grips }]);
+            let report = json!({ "seed": 3, "weather": "snow", "tries": tries });
+            eye::replay(&report.to_string(), 5.0)
+        };
+        let (picked, turned) = (told(true), told(false));
+        assert_eq!(picked.setting.weather, Weather::Snow);
+        let last = |episode: &Episode| {
+            let end = &episode.frames[episode.frames.len() - 1];
+            (end.gone.clone(), end.lying.len() - end.before)
+        };
+        assert_eq!(last(&picked), (vec![picked.picks[0].fruit], 1));
+        assert_eq!(last(&turned), (vec![], 0));
     }
 
     #[test]
