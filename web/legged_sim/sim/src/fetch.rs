@@ -73,8 +73,10 @@ const BUMPS_M: [f64; 2] = [0.012, 0.005];
 const DOWN_M: f64 = 0.005;
 const DOWN_S: f64 = 0.15;
 const ON_TOP_M: f64 = 0.015;
-/// Before the arm goes out its gait has this long at most to stop stepping, in seconds.
-const STOPS_S: f64 = 2.0;
+/// Before the arm goes out its gait is to have stood still for the first of these, and has the second at most to get
+/// there, in seconds.
+const STILL_S: f64 = 0.3;
+const STOPS_S: f64 = 5.0;
 /// Fingers closer together than this hold nothing, in metres.
 const EMPTY_M: f64 = 0.006;
 /// How fast it sets it down, in m/s; how much deeper it tries than the floor should be, and how far the
@@ -323,6 +325,8 @@ pub struct Fetch {
     stand: Option<Stand>,
     /// See [`STOPS_S`].
     stops_until_s: f64,
+    /// When its gait last stepped.
+    stepped_s: f64,
     /// To which side it has what it walks up to on the floor, in metres to the left; 0 until it does.
     left_m: f64,
     /// The way on the map from what it sees to something high that it lies against, if it does; and that by which it has
@@ -396,6 +400,7 @@ impl Fetch {
             stand: None,
             left_m: 0.0,
             stops_until_s: 0.0,
+            stepped_s: f64::NEG_INFINITY,
             beside_rad: None,
             faces_rad: None,
             mapped_s: f64::NEG_INFINITY,
@@ -670,9 +675,15 @@ impl Fetch {
         if now_s < self.wait_until_s {
             return STAND;
         }
-        if senses.steps && now_s < self.stops_until_s {
-            // With the arm out to one side it would rock, and not stop stepping.
+        if senses.steps {
+            self.stepped_s = now_s;
+        }
+        if now_s - self.stepped_s < STILL_S && now_s < self.stops_until_s {
+            // With the arm out to one side it would rock, not stop stepping, and drift off.
             self.since_s = now_s;
+            if self.stage == Stage::Placing {
+                self.carry(arm);
+            }
             return STAND;
         }
         match self.stage {
@@ -784,11 +795,7 @@ impl Fetch {
                 STAND
             }
             Stage::Returning => {
-                if self.table_m.is_some() {
-                    arm.go_gently(carrying_at(self.held_rad));
-                } else {
-                    arm.go(carrying());
-                }
+                self.carry(arm);
                 if senses.gap_m < EMPTY_M {
                     // It lies somewhere behind.
                     self.near = [senses.pose.x_m, senses.pose.y_m];
@@ -1386,6 +1393,15 @@ impl Fetch {
                 }
             }
             _ => {}
+        }
+    }
+
+    /// Holds what it has before its chest.
+    fn carry(&self, arm: &mut Arm) {
+        if self.table_m.is_some() {
+            arm.go_gently(carrying_at(self.held_rad));
+        } else {
+            arm.go(carrying());
         }
     }
 

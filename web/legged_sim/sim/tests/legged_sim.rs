@@ -1485,6 +1485,53 @@ fn with_the_arm_on_it_gets_up_at_the_first_attempt() {
 }
 
 #[test]
+fn it_stands_still_while_it_puts_something_down() {
+    // Here its gait stops for a moment only as it gets to the row: with the arm out by then it rocked, kept stepping, and
+    // slid back by 27 cm with what it was to put down.
+    let mut sim = Sim::new(&Options {
+        course: Kind::House,
+        level: Some(6.0),
+        seed: 38,
+        start: [
+            -0.017180356755852697,
+            0.18163986299186946,
+            -0.049269664729945366,
+        ],
+        people: 3,
+        arm: true,
+        ..Options::default()
+    })
+    .unwrap();
+    sim.step(500).unwrap();
+    let told = [
+        [0.169, 0.027],
+        [0.097, 0.026],
+        [-0.125, 0.189],
+        [-0.073, 0.080],
+    ];
+    let near: Vec<[f64; 2]> = (sim.things().zip(told))
+        .map(|((_, thing), off)| [thing.position_m.x + off[0], thing.position_m.y + off[1]])
+        .collect();
+    assert!(sim.tidy(&near, [-7.0, 0.0], 0.5));
+    let mut from = None;
+    loop {
+        sim.step(50).unwrap();
+        let status = sim.status().unwrap();
+        assert!(status.time_s < 60.0);
+        let at = status.position_m;
+        let stage = status.arm.and_then(|arm| arm.fetch?.stage);
+        if stage == Some(fetch::Stage::Placing) {
+            from.get_or_insert(at);
+        }
+        if let (Some(from), Some(fetch::Stage::Leaving)) = (from, stage) {
+            let off_m = (at[0] - from[0]).hypot(at[1] - from[1]);
+            assert!(off_m < 0.06, "{off_m}");
+            break;
+        }
+    }
+}
+
+#[test]
 fn own_gait_has_the_legs_only_and_the_arm_stays_folded() {
     let mut sim = house_with_arm(1);
     sim.set_own(true, false).unwrap();
