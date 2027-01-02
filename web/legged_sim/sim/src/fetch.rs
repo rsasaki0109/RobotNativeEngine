@@ -1624,6 +1624,9 @@ const FLOOR_POINTS: usize = 40;
 const LEAST_POINTS: usize = 5;
 /// Points so far below a thing's highest still are of its top, in metres.
 const TOP_M: f64 = 0.010;
+/// What is thinner than this is the strip that is to be seen of the side of a box, not a thing, in metres; from further
+/// away than the second there are too few points to tell.
+const THIN_M: [f64; 2] = [0.015, 1.2];
 
 /// The table is this near to where the map has it, up or down, in metres.
 const TABLE_OFF_M: f64 = 0.03;
@@ -1698,6 +1701,7 @@ fn find(
         );
         let middle = (low + high) * 0.5;
         if group.len() < LEAST_POINTS
+            || (away(middle) < THIN_M[1] && width_m(&group) < THIN_M[0])
             || top > if beside { MOST_M - LOWER_M } else { MOST_M }
             || (high - low).truncate().max_element() > MOST_M
             || off(middle) > radius_m
@@ -1734,6 +1738,23 @@ fn find(
         beside: out,
         ..best
     })
+}
+
+/// How wide points are from above, the way they are narrowest.
+fn width_m(points: &[Vec3]) -> f64 {
+    const WAYS: u32 = 12;
+    (0..WAYS)
+        .map(|way| {
+            let (sin, cos) = (PI * f64::from(way) / f64::from(WAYS)).sin_cos();
+            let (low, high) = points
+                .iter()
+                .map(|at| at.x * cos + at.y * sin)
+                .fold((f64::INFINITY, f64::NEG_INFINITY), |(low, high), along| {
+                    (low.min(along), high.max(along))
+                });
+            high - low
+        })
+        .fold(f64::INFINITY, f64::min)
 }
 
 /// How near another thing has to be to where something is seen to be that; what stands in the row lies against nothing.
@@ -2059,6 +2080,25 @@ mod tests {
         // The box alone is nothing to take.
         let alone = seen(|x, _| side(x));
         assert!(find(&alone, false).is_none() && find(&alone, true).is_none());
+    }
+
+    #[test]
+    fn a_strip_of_the_side_of_a_box_is_not_a_thing() {
+        let wide = |x_m: f64| {
+            seen(move |x, y| {
+                if x.abs() < 0.5 * x_m && y.abs() < 0.04 {
+                    0.10
+                } else {
+                    0.0
+                }
+            })
+        };
+        let find = |points: &[Vec3], eye| find(points, Vec3::ZERO, 0.2, eye, &[], None, false);
+        let near = Vec3::new(-0.5, 0.0, 0.5);
+        assert!(find(&wide(0.012), near).is_none());
+        assert!(find(&wide(0.040), near).is_some());
+        // From further off a few points may be all that there is to see of a thing.
+        assert!(find(&wide(0.012), 3.0 * near).is_some());
     }
 
     #[test]

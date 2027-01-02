@@ -1,0 +1,1 @@
+- `web/legged_sim`: the robot no longer takes the strip that its camera sees of the side of a box for the thing it is to fetch. It used to walk up to such strips, or along them away from the thing, and could then report that the thing was not there. From nearer than 1.2 m, whatever is thinner than 1.5 cm is now no thing.
