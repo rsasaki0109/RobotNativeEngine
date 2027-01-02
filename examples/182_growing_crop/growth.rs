@@ -243,8 +243,9 @@ impl Plant {
             .collect();
         let wanted = PLANTS_M2 * wants.iter().sum::<f64>();
         let hot = (1.0 - 0.154 * (day.warm_c[0] - TOO_HOT)).clamp(0.0, 1.0);
+        let cold = (0.0625 * (c - 8.5)).clamp(0.0, 1.0);
         let first = FIRST_TRUSS as f64 + ABOVE_FLOWER;
-        let share = TO_FRUIT * hot * (1.0 - (-TURNS * (before - first).max(0.0)).exp());
+        let share = TO_FRUIT * cold * hot * (1.0 - (-TURNS * (before - first).max(0.0)).exp());
         let given = if wanted > 0.0 {
             (grown * share / wanted).min(1.0)
         } else {
