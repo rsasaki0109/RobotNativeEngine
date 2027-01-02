@@ -28,6 +28,7 @@
     --moving: #ffe14d;
     --spoofed: #ff8a1f;
     --doubted: #a98bff;
+    --recalled: #4be08a;
     --mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
     color-scheme: dark;
   }
@@ -128,9 +129,14 @@
     <span class="hint" id="platform-hint"></span></div>
   <div class="row"><label for="drive" data-i18n="drive">Driving</label>
     <select id="drive"><option value="auto" data-i18n="drive_auto">Autopilot along the route</option><option value="manual" data-i18n="drive_manual">Manual (W A S D or arrow keys)</option></select></div>
+  <div class="row"><label for="brake" data-i18n="brake">Stop for what the scan shows</label>
+    <select id="brake"><option value="" data-i18n="brake_off">No: it runs into things</option><option value="seen" data-i18n="brake_seen">For what it sees now</option><option value="wary" data-i18n="brake_wary">Also for what it saw before</option></select>
+    <span class="hint" data-i18n="brake_hint">The platform brakes for returns in its way; it does not go round. "Saw before": it remembers what stood there when a spoofer hides it (drawn in green), and crawls while much of the view ahead is suddenly gone. What was hidden before it was ever seen still gets hit. Works during a run, with RKO-LIO.</span></div>
   <div class="row"><label for="laps" data-i18n="laps">Laps</label><output id="laps-out"></output><input id="laps" type="range" min="1" max="3" step="1" value="2"></div>
   <div class="row"><label for="movers" data-i18n="movers">People and vehicles on the move</label><output id="movers-out"></output><input id="movers" type="range" min="0" max="12" step="1" value="0">
     <span class="hint" data-i18n="movers_hint">People, cars and forklifts go about in the scene. The LiDAR hits them too, so they leave trails in the map. The SLAM still has all that stands still to match, so its error changes by a few centimetres at most (in the tunnel, where there is little to match, it can grow by a metre or more). They wait for the platform where they would run into it.</span></div>
+  <div class="row check"><input id="crate" type="checkbox"><label for="crate" data-i18n="crate">A crate across the route</label>
+    <span class="hint" data-i18n="crate_hint">16 m from the start, to try the stopping and the spoofing on.</span></div>
   <div class="row" id="fittings-row" hidden><label for="fittings" data-i18n="fittings">Tunnel fittings</label><output id="fittings-out"></output><input id="fittings" type="range" min="0" max="100" step="10" value="100">
     <span class="hint" data-i18n="fittings_hint">How many of the lamps, jet fans, signs, hydrant cabinets, emergency exits, cameras and so on are there. A bare tunnel has the same shape everywhere, so the LiDAR cannot tell how far in it is, and the odometry slips along the tunnel. Take some away to see where it gives in.</span></div>
   <div class="row"><label for="model" data-i18n="model">3D model</label>
@@ -236,6 +242,7 @@
     <div class="path"><i style="background:var(--scan)"></i><span data-i18n="l_scan">Current scan</span></div>
     <div id="legend-spoofed" hidden><i style="background:var(--spoofed)"></i><span data-i18n="l_spoofed">Spoofed</span></div>
     <div id="legend-doubted" hidden><i style="background:var(--doubted)"></i><span data-i18n="l_doubted">Left out: it contradicts</span></div>
+    <div id="legend-recalled" hidden><i style="background:var(--recalled)"></i><span data-i18n="l_recalled">Remembered, not seen now</span></div>
     <div id="legend-moving" hidden><i style="background:var(--moving)"></i><span data-i18n="l_moving">Left out: it moves</span></div>
   </div>
   <div class="keys" id="keys" hidden data-i18n="keys">W/↑ forward · S/↓ back · A D/← → turn</div>

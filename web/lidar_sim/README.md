@@ -69,6 +69,8 @@ WebAssembly builds of the same C++ its ROS 2 nodes run.
 - `compare.js`: draws the scan beside itself, as it should be and as reported (below).
 - `guard.js`: finds the directions in which a scan contradicts those before, and keeps their points
   from the odometry, if asked to (below).
+- `brake.js`: stops the platform for what the scan shows, and for what it showed before, if asked to
+  (below).
 - `autopilot.js`: pure pursuit along a scene's route on the true pose. The
   platform holds still first, while RKO-LIO's initialization levels its map with
   gravity.
@@ -334,6 +336,46 @@ What it does not do:
 - A phantom hardly disturbs RKO-LIO. Taking its direction out costs more than the phantom does.
 - It cannot bring back removed returns.
 - It needs some seconds of true scans first. What is false from the start, it takes for the world.
+
+### Stop for what the scan shows
+
+The autopilot follows the route and runs into what stands on it. **Stop for what the scan shows**
+(`brake.js`, off by default) brakes for returns in the way of the speed and turn asked for, in manual
+driving too. It does not go round. **A crate across the route** puts one 16 m from the start to try it
+on, reaching 0.3 m above the sensor. The brake can be switched during a run; it needs RKO-LIO.
+
+- **For what it sees now**: only the current scan counts. A spoofer that hides the crate gets it hit.
+- **Also for what it saw before**: it remembers what stood near the way, in the odometry's frame, until
+  rays go through the place. When most of the view ahead is gone or farther away in three scans in a
+  row, it crawls at 0.2 m/s and forgets nothing until the view comes back. The page draws in green what
+  it remembers and no longer sees. Like the guard, it is not told of the spoofer.
+
+Runs up to the crate, among plain boxes, the spoofer ahead and set 4 to 10 s into the run:
+
+| | Sees now | Saw before |
+|---|---|---|
+| No spoofing | stops | stops |
+| Removal | hits it | stops |
+| Shift by 1 or 3 m | hits it | stops |
+| Phantom 1.5 m ahead, which hides the crate | hits it | stops |
+| Removal or shift from the first frame on | – | **hits it** |
+
+That is the wheeled robot in the office, three runs for each. In one run each, the handheld and the
+quadruped there and the cart on the campus do the same with removal and a shift by 3 m, from 4 to 6 s
+into the run. It stops 0.35 m before the crate without spoofing, and 0.08 to 0.47 m before it with.
+Without spoofing it neither stopped nor crawled in a lap of every scene, twelve runs with the platforms
+among them. Remembering takes 1 to 6 ms more per scan in Node.
+
+What it does not do:
+
+- It cannot know of what was hidden before it was ever seen.
+- A phantom right ahead (0.7 m) still stops it, for as long as it is there.
+- While the view stays hidden, it only crawls. Choosing another setting starts it anew.
+- It tells a hidden view only where enough returns: ten of the 5° cells ahead.
+- People wait for the platform, and the platform stops for them: face to face, neither goes on. That
+  ended the run of the office with eight people after 92 m, with both settings.
+
+It is a switch of this simulator to see what spoofing does to a robot, not a safety function.
 
 ## Add drift to the odometry
 
