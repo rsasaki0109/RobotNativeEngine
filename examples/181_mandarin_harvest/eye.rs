@@ -5,6 +5,7 @@
 use crate::arm::{station, Ride};
 use crate::episode::{shoot, Episode, Frame, Setting};
 use crate::grove::Grove;
+use crate::hand::GRIP;
 use crate::judge::Verdict;
 use crate::pick::{Moment, Outcome, Phase, Pick, Stand, Way, STEP_S};
 use crate::pile::Pile;
@@ -134,6 +135,12 @@ impl Rider {
             "reached": true, "took_s": way.took_s, "open": open,
             "shoulder": way.shoulder.map(|at| at.to_array()),
         });
+        let grip = ahead[ahead.len() - 1].pose().transform_point(GRIP);
+        if let Some((k, at, moved_m)) = self.0.swing.nearest(tree, grip) {
+            answer["truth"] = json!({
+                "fruit": k + 1, "off_m": (at - grip).length(), "moved_m": moved_m,
+            });
+        }
         if let Some((_, what)) = bump {
             answer["touched"] = json!(what);
             answer["stopped"] = words(&way.stand);

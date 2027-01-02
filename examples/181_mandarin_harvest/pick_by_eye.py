@@ -297,7 +297,7 @@ class Picker:
             if answer.get("reached", True):
                 ways.append(np.array(answer.get("stopped", stand)))
                 drives.append(answer)
-            grips = "truth" in answer
+            grips = not hit and answer.get("reached", True)
         if not grips:
             left = self.example.ask({"leave": True})
             answer |= {name: left.get(name) for name in ("struck_back", "felt")}
@@ -313,6 +313,7 @@ class Picker:
                 "took_s": [went.get("took_s", 0.8) for went in drives],
                 "shoulders": [went.get("shoulder") for went in drives],
                 "open": [went.get("open", False) for went in drives],
+                "seen_next_to": [went.get("truth") for went in drives],
                 "grips": grips,
                 "holds": holds,
                 "struck_back": answer.get("struck_back"),

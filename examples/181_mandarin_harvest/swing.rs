@@ -36,8 +36,8 @@ const FRICTION: f64 = 0.3;
 /// The fingers close until they press this hard.
 pub(crate) const GRIP_N: f64 = 5.0;
 const CLOSE_M_S: f64 = 0.06;
-/// Against a fruit, and a twig, that press back more than this the arm stops.
-const FEELS_N: [f64; 2] = [5.0, 10.0];
+/// Against a fruit or a twig that presses back more than this the arm stops.
+const FEELS_N: f64 = 5.0;
 const GRAVITY: f64 = 9.81;
 
 /// A twig that has been moved.
@@ -400,6 +400,14 @@ impl Swing {
                 scale: Vec3::ONE,
             },
         ))
+    }
+
+    /// The fruit that hangs nearest to here, and how far it is from where it grew.
+    pub(crate) fn nearest(&self, tree: &Tree, here: Vec3) -> Option<(usize, Vec3, f64)> {
+        let hang = (0..tree.fruits.len()).filter(|k| !self.gone.contains(k));
+        let at = hang.map(|k| (k, self.ball(tree, k).at));
+        let (k, at) = at.min_by(|a, b| (a.1 - here).length().total_cmp(&(b.1 - here).length()))?;
+        Some((k, at, (at - tree.fruits[k].at).length()))
     }
 
     pub(crate) fn speed(&self) -> Vec3 {
@@ -781,10 +789,10 @@ impl Swing {
         }
         self.felt.twig_n = self.felt.twig_n.max(most[0]);
         self.felt.fruit_n = self.felt.fruit_n.max(most[1]);
-        if most[1] > FEELS_N[0] {
+        if most[1] > FEELS_N {
             Some("fruit")
         } else {
-            (most[0] > FEELS_N[1]).then_some("twig")
+            (most[0] > FEELS_N).then_some("twig")
         }
     }
 
