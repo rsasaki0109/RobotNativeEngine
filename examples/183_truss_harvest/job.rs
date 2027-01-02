@@ -43,9 +43,10 @@ pub(crate) struct Snap {
 /// What became of one closing of the jaws.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Came {
-    /// The truss that was held, and whether all of it was ripe.
+    /// The truss that was held, and whether all of it was ripe, or red at least.
     pub(crate) truss: Option<usize>,
     pub(crate) ripe: bool,
+    pub(crate) red: bool,
     /// From the best place to hold that truss, as the hand sees it.
     pub(crate) off_m: Option<Vec3>,
     pub(crate) cut: bool,
@@ -444,7 +445,7 @@ impl Job {
         });
         if let Some((k, at)) = held {
             let vine = &mut farm.vines[k];
-            (came.truss, came.ripe) = (Some(k), vine.ripe());
+            (came.truss, came.ripe, came.red) = (Some(k), vine.ripe(), vine.red());
             came.off_m = Some(off_hold(vine, &stand));
             let cut = crosses(vine, &stand, BLADES_UP_M).filter(|(_, place)| within(*place));
             let at = at.min(vine.points() - 4);

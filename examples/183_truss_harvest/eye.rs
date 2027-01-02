@@ -26,6 +26,7 @@ fn told(came: &Came) -> Value {
     json!({
         "truss": came.truss.map(|k| k + 1),
         "ripe": came.ripe,
+        "red": came.red,
         "off_m": came.off_m.map(|off| off.to_array()),
         "cut": came.cut,
         "also_cut": came.also_cut,
@@ -132,10 +133,10 @@ impl Lent {
         (answer, colors.flat_map(|p| [p[0], p[1], p[2]]).collect())
     }
 
-    /// The ripe truss nearest to the grip, and how far off it is.
+    /// The red truss nearest to the grip, and how far off it is.
     fn nearest(&self, at: &Stand) -> Value {
         let ripe = self.farm.vines.iter().enumerate();
-        let ripe = ripe.filter(|(_, vine)| vine.hangs() && vine.ripe());
+        let ripe = ripe.filter(|(_, vine)| vine.hangs() && vine.red());
         ripe.map(|(k, vine)| (k, off_hold(vine, at)))
             .min_by(|a, b| a.1.length().total_cmp(&b.1.length()))
             .map_or(

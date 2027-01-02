@@ -21,6 +21,8 @@ const PEDICEL_N_M: f64 = 60.0;
 const PEEL_N_M: f64 = 3.0e3;
 const BARK_N_M: f64 = 5.0e2;
 const FRICTION: f64 = 0.4;
+/// From here on a fruit is red.
+const RED: f64 = 0.95;
 /// Slower than this for half a second, and it rests.
 const RESTS_M_S: f64 = 0.006;
 const RESTS_S: f64 = 0.5;
@@ -191,6 +193,11 @@ impl Vine {
     /// Whether all its fruits are ripe.
     pub(crate) fn ripe(&self) -> bool {
         self.truss.hung.iter().all(|h| h.ripe >= 1.0)
+    }
+
+    /// Whether it is red all over. Nobody sees whether such a truss is quite ripe.
+    pub(crate) fn red(&self) -> bool {
+        self.truss.hung.iter().all(|h| h.ripe >= RED)
     }
 
     pub(crate) fn hangs(&self) -> bool {

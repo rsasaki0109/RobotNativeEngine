@@ -78,15 +78,15 @@ fn still(farm: &Farm, chance: &mut Chance) -> (Stand, bool, Option<usize>) {
     let ripe: Vec<usize> = (0..farm.vines.len())
         .filter(|k| farm.vines[*k].ripe())
         .collect();
-    if chance.is(0.35) || ripe.is_empty() {
+    if chance.is(0.45) || ripe.is_empty() {
         let stand = Stand {
             at: Vec3::new(
-                chance.within(0.05, 0.25),
-                chance.within(0.8, 1.25),
+                chance.within(0.0, 0.25),
+                chance.within(0.72, 1.0),
                 chance.within(ZONE[0], ZONE[1]),
             ),
             turn: AHEAD + chance.within(-0.3, 0.3),
-            dip: chance.within(-0.1, 0.35),
+            dip: chance.within(0.1, 0.5),
         };
         return (stand, false, None);
     }

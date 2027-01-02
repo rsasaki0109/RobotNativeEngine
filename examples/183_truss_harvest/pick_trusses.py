@@ -39,7 +39,7 @@ AHEAD = -math.pi / 2
 # How far from the middle of the aisle stalks are held, more or less.
 ROW_M, ROW_OFF_M = 0.64, 0.06
 # The cart looks from here to there, a step at a time.
-FROM_Z, TO_Z, STEP_M = 0.5, -3.5, 0.5
+FROM_Z, TO_Z, STEP_M = 0.45, -3.45, 0.3
 SURE, SURE_CUT = 0.35, 0.30
 
 
@@ -240,7 +240,7 @@ def harvest(args: argparse.Namespace, seed: int) -> None:
     while z >= TO_Z - 1e-9:
         # Again from the same place until nothing ripe is left there.
         for _ in range(5):
-            ended = picker.attempt(np.array([0.16, 0.95, z, AHEAD, 0.15]))
+            ended = picker.attempt(np.array([0.06, 0.82, z, AHEAD, 0.28]))
             print(f"{seed} {z:5.2f} {ended}", flush=True)
             if ended in ("nothing ripe in reach", "cannot look from there"):
                 break
@@ -269,7 +269,9 @@ def summary(folder: Path) -> dict:
         "closed_the_jaws": len(came),
         "cut": len(cut),
         "cut_ripe": sum(t["ripe"] for t in cut),
-        "cut_ripe_and_in_the_tray": sum(t["ripe"] and t["in_tray"] for t in cut),
+        "cut_red_but_not_quite_ripe": sum(t["red"] and not t["ripe"] for t in cut),
+        "cut_too_early": sum(not t["red"] for t in cut),
+        "in_the_tray": sum(t["in_tray"] for t in cut),
         "blades_also_in": {
             what: sum(what in t["also_cut"] for t in came) for what in ("fruit", "other stalk", "stem")
         },

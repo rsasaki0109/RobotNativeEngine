@@ -19,6 +19,8 @@ use std::sync::Arc;
 const WEEK: usize = 7;
 /// The cart works from here to there.
 pub(crate) const ZONE: [f64; 2] = [-3.6, 0.6];
+/// Ripe trusses further from the camera than this need not be found.
+const COUNTS_M: f64 = 1.0;
 /// Plants with their wire here face the aisle.
 const WIRE_X: f64 = 0.47;
 
@@ -307,7 +309,7 @@ impl Farm {
         self.vines.iter().map(Vine::now).collect()
     }
 
-    /// Which ripe trusses a picture shows, and where to hold them.
+    /// Which red trusses a picture shows, and where to hold them.
     pub(crate) fn labels(&self, shot: &Shot, target: Option<usize>) -> Value {
         let size = [shot.camera.width, shot.camera.height];
         let f = 0.5 * f64::from(size[1]) / (0.5 * shot.camera.fov_y_rad).tan();
@@ -341,7 +343,7 @@ impl Farm {
         let mut told = Vec::new();
         for (k, vine) in self.vines.iter().chain(&self.others).enumerate() {
             let [left, top, right, low, pixels] = boxes[k];
-            if pixels < 12 || !vine.ripe() {
+            if pixels < 12 || !vine.red() {
                 continue;
             }
             // How much of it nothing hides.
@@ -359,6 +361,8 @@ impl Farm {
             }
             let whole = whole.iter().filter(|w| **w).count().max(1);
             let (u, v, deep) = on_picture(hold_at(vine));
+            // Neither right nor wrong: those that are about to be ripe, and far ones.
+            let counts = vine.ripe() && deep < COUNTS_M;
             let seen = vine.hangs()
                 && (-1..=1).any(|dy| {
                     (-1..=1).any(|dx| {
@@ -378,7 +382,7 @@ impl Farm {
             told.push(json!({
                 "number": k + 1,
                 "box_px": [left, top, right, low],
-                "shows": f64::from(pixels) / whole as f64,
+                "shows": if counts { f64::from(pixels) / whole as f64 } else { 0.0 },
                 "cut": (deep > 0.05 && vine.hangs())
                     .then(|| json!({"px": [u, v], "depth_m": deep, "seen": seen})),
             }));
