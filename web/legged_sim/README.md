@@ -482,29 +482,30 @@ Both navigations walk on the built-in gait and get the same sensors' readings, w
 
 | Task | lidar_nav.py | RNE |
 | --- | --- | --- |
-| hall | 5/5 · 23.3 s · 0.15 m · 0.01 m | 5/5 · 23.4 s · 0.15 m · 0.01 m |
-| up-2 | 5/5 · 38.8 s · 0.14 m · 0.01 m | 5/5 · 38.4 s · 0.14 m · 0.01 m |
-| up-6 | 5/5 · 40.1 s · 0.14 m · 0.01 m | 5/5 · 39.9 s · 0.14 m · 0.01 m |
-| up-8 | 5/5 · 40.6 s · 0.14 m · 0.01 m | 5/5 · 40.3 s · 0.14 m · 0.01 m |
-| up-10 | 5/5 · 40.7 s · 0.13 m · 0.01 m | 5/5 · 40.3 s · 0.14 m · 0.01 m |
-| up-12 | 5/5 · 51.6 s · 0.13 m · 0.01 m | 5/5 · 50.8 s · 0.14 m · 0.01 m |
-| up-fast | 5/5 · 23.8 s · 0.14 m · 0.01 m | 5/5 · 23.9 s · 0.14 m · 0.01 m |
-| round-trip | 5/5 · 86.6 s · 0.14 m · 0.01 m | 5/5 · 89.4 s · 0.14 m · 0.01 m |
-| people-hall | 5/5 · 24.9 s · 0.14 m · 0.01 m | 5/5 · 23.9 s · 0.15 m · 0.01 m |
-| people-up-6 | 5/5 · 51.9 s · 0.13 m · 0.01 m | 5/5 · 47.4 s · 0.13 m · 0.01 m |
-| people-up-10 | 5/5 · 53.3 s · 0.13 m · 0.01 m | 5/5 · 50.1 s · 0.13 m · 0.01 m |
-| people-round-trip | 5/5 · 110.1 s · 0.14 m · 0.01 m | 5/5 · 124.1 s · 0.14 m · 0.01 m |
+| hall | 5/5 · 23.3 s · 0.15 m · 0.01 m | 5/5 · 23.2 s · 0.16 m · 0.01 m |
+| up-2 | 5/5 · 38.8 s · 0.14 m · 0.01 m | 5/5 · 38.4 s · 0.13 m · 0.01 m |
+| up-6 | 5/5 · 40.1 s · 0.14 m · 0.01 m | 5/5 · 39.4 s · 0.13 m · 0.01 m |
+| up-8 | 5/5 · 40.6 s · 0.14 m · 0.01 m | 5/5 · 40.1 s · 0.13 m · 0.01 m |
+| up-10 | 5/5 · 40.7 s · 0.13 m · 0.01 m | 5/5 · 40.2 s · 0.13 m · 0.01 m |
+| up-12 | 5/5 · 51.6 s · 0.13 m · 0.01 m | 5/5 · 50.3 s · 0.12 m · 0.01 m |
+| up-fast | 5/5 · 23.8 s · 0.14 m · 0.01 m | 5/5 · 24.0 s · 0.14 m · 0.01 m |
+| round-trip | 5/5 · 86.6 s · 0.14 m · 0.01 m | 5/5 · 89.2 s · 0.13 m · 0.01 m |
+| people-hall | 5/5 · 24.9 s · 0.14 m · 0.01 m | 5/5 · 24.3 s · 0.14 m · 0.01 m |
+| people-up-6 | 5/5 · 51.9 s · 0.13 m · 0.01 m | 5/5 · 47.0 s · 0.14 m · 0.01 m |
+| people-up-10 | 5/5 · 53.3 s · 0.13 m · 0.01 m | 4/5 · 47.1 s · 0.13 m · 0.01 m |
+| people-round-trip | 5/5 · 110.1 s · 0.14 m · 0.01 m | 5/5 · 113.6 s · 0.14 m · 0.01 m |
 | nowhere | 5/5 · – · – · – | 5/5 · – · – · – |
-| round | 5/5 · 98.1 s · 0.16 m · 0.01 m | 5/5 · 99.2 s · 0.15 m · 0.01 m |
-| people-round | 5/5 · 116.9 s · 0.16 m · 0.01 m | 5/5 · 117.5 s · 0.16 m · 0.01 m |
-| pushed-round | 5/5 · 105.6 s · 0.18 m · 0.03 m | 5/5 · 103.7 s · 0.16 m · 0.03 m |
+| round | 5/5 · 98.1 s · 0.16 m · 0.01 m | 5/5 · 98.9 s · 0.16 m · 0.01 m |
+| people-round | 5/5 · 116.9 s · 0.16 m · 0.01 m | 5/5 · 121.2 s · 0.15 m · 0.01 m |
+| pushed-round | 5/5 · 105.6 s · 0.18 m · 0.03 m | 5/5 · 104.5 s · 0.16 m · 0.03 m |
 | field-8 | 5/5 · 39.0 s · 0.17 m · 0.05 m | 5/5 · 40.1 s · 0.13 m · 0.03 m |
 | field-14 | 5/5 · 42.2 s · 0.17 m · 0.04 m | 5/5 · 46.0 s · 0.13 m · 0.03 m |
 | field-20 | 5/5 · 49.7 s · 0.18 m · 0.05 m | 5/5 · 56.8 s · 0.14 m · 0.03 m |
 | field-fast | 5/5 · 36.2 s · 0.17 m · 0.05 m | 5/5 · 42.7 s · 0.13 m · 0.03 m |
 | pushed-field | 4/5 · 109.5 s · 0.26 m · 0.20 m | 5/5 · 97.9 s · 0.15 m · 0.08 m |
-| **All** | 104/105 · 58.6 s · 0.15 m · 0.03 m | 105/105 · 59.8 s · 0.14 m · 0.02 m |
+| **All** | 104/105 · 58.6 s · 0.15 m · 0.03 m | 104/105 · 59.4 s · 0.14 m · 0.02 m |
 
+RNE fell once, on the stairs of 10 cm among people. Of 120 more runs there at 1 m/s it fell in one.
 There is little between the two, but after a push on the field the example finds its place less often. In 16 runs there, with seeds 1 to 16, it succeeded in 13, and RNE in 15.
 Not pushed, it crossed the field in 63 of 64 runs with those seeds. RNE
 once was not where it took itself to be after it had been pushed over. With seeds 6 to 13 as well, both succeed in 24 of 24 rounds, and the example in 32 of 32 other
@@ -533,23 +534,23 @@ along x and y each), and where it starts.
 
 | Task | fetch_nav.py | RNE |
 | --- | --- | --- |
-| can | 6/6 · 62.2 s · 0.03 m · 0.01 m | 6/6 · 62.1 s · 0.06 m · 0.01 m |
-| carton | 6/6 · 57.5 s · 0.03 m · 0.01 m | 6/6 · 57.2 s · 0.04 m · 0.01 m |
-| block | 6/6 · 50.0 s · 0.03 m · 0.01 m | 6/6 · 49.1 s · 0.03 m · 0.01 m |
-| jar | 6/6 · 59.9 s · 0.02 m · 0.01 m | 6/6 · 59.1 s · 0.05 m · 0.01 m |
-| can-12 | 6/6 · 76.6 s · 0.03 m · 0.01 m | 6/6 · 73.7 s · 0.05 m · 0.01 m |
-| block-12 | 6/6 · 56.8 s · 0.02 m · 0.01 m | 6/6 · 54.8 s · 0.03 m · 0.01 m |
-| people-carton | 6/6 · 66.1 s · 0.03 m · 0.01 m | 6/6 · 65.9 s · 0.04 m · 0.01 m |
-| people-jar | 6/6 · 68.1 s · 0.02 m · 0.01 m | 6/6 · 64.9 s · 0.05 m · 0.01 m |
-| pushed-can | 6/6 · 71.1 s · 0.02 m · 0.01 m | 6/6 · 70.5 s · 0.07 m · 0.03 m |
+| can | 6/6 · 62.8 s · 0.03 m · 0.01 m | 6/6 · 62.5 s · 0.03 m · 0.01 m |
+| carton | 6/6 · 57.9 s · 0.03 m · 0.01 m | 6/6 · 58.5 s · 0.03 m · 0.01 m |
+| block | 6/6 · 50.5 s · 0.02 m · 0.01 m | 6/6 · 50.5 s · 0.03 m · 0.01 m |
+| jar | 6/6 · 60.7 s · 0.03 m · 0.01 m | 6/6 · 59.4 s · 0.03 m · 0.01 m |
+| can-12 | 6/6 · 76.6 s · 0.03 m · 0.01 m | 6/6 · 74.7 s · 0.03 m · 0.01 m |
+| block-12 | 6/6 · 56.5 s · 0.02 m · 0.01 m | 6/6 · 56.4 s · 0.03 m · 0.01 m |
+| people-carton | 6/6 · 66.5 s · 0.03 m · 0.01 m | 6/6 · 63.5 s · 0.03 m · 0.01 m |
+| people-jar | 6/6 · 68.5 s · 0.02 m · 0.01 m | 6/6 · 69.9 s · 0.03 m · 0.01 m |
+| pushed-can | 6/6 · 76.5 s · 0.03 m · 0.02 m | 6/6 · 73.6 s · 0.03 m · 0.04 m |
 | nothing | 6/6 · – · – · – | 6/6 · – · – · – |
-| table-can | 6/6 · 53.3 s · 0.03 m · 0.01 m | 6/6 · 57.7 s · 0.05 m · 0.01 m |
-| table-carton | 6/6 · 68.0 s · 0.02 m · 0.01 m | 6/6 · 67.1 s · 0.03 m · 0.01 m |
-| table-block-12 | 6/6 · 52.4 s · 0.03 m · 0.01 m | 6/6 · 52.8 s · 0.03 m · 0.01 m |
-| table-jar | 6/6 · 46.0 s · 0.02 m · 0.01 m | 6/6 · 44.6 s · 0.04 m · 0.01 m |
-| people-table-block | 5/6 · 57.6 s · 0.03 m · 0.01 m | 6/6 · 53.3 s · 0.03 m · 0.01 m |
-| pushed-table-jar | 6/6 · 57.2 s · 0.02 m · 0.01 m | 6/6 · 55.5 s · 0.05 m · 0.03 m |
-| **All** | 95/96 · 60.2 s · 0.02 m · 0.01 m | 96/96 · 59.2 s · 0.04 m · 0.01 m |
+| table-can | 6/6 · 53.7 s · 0.02 m · 0.01 m | 6/6 · 55.6 s · 0.03 m · 0.01 m |
+| table-carton | 6/6 · 68.3 s · 0.03 m · 0.01 m | 6/6 · 68.5 s · 0.03 m · 0.01 m |
+| table-block-12 | 6/6 · 52.9 s · 0.02 m · 0.01 m | 6/6 · 50.7 s · 0.03 m · 0.01 m |
+| table-jar | 6/6 · 46.3 s · 0.02 m · 0.01 m | 6/6 · 45.6 s · 0.03 m · 0.01 m |
+| people-table-block | 5/6 · 58.1 s · 0.02 m · 0.01 m | 6/6 · 57.0 s · 0.03 m · 0.01 m |
+| pushed-table-jar | 6/6 · 59.1 s · 0.03 m · 0.01 m | 6/6 · 60.2 s · 0.03 m · 0.09 m |
+| **All** | 95/96 · 61.0 s · 0.03 m · 0.01 m | 96/96 · 60.4 s · 0.03 m · 0.02 m |
 
 There is little between the two. `fetch_nav.py` failed once: among people it did not find the block on the table.
 
@@ -568,16 +569,16 @@ in the row. `--seeds 1,2,3,4,5`:
 
 | Task | fetch_nav.py | RNE |
 | --- | --- | --- |
-| tidy | 5/5 · 252.6 s · 0.03 m · 0.01 m · 20/20 things | 5/5 · 249.0 s · 0.04 m · 0.01 m · 20/20 things |
-| tidy-12 | 5/5 · 277.6 s · 0.03 m · 0.01 m · 20/20 things | 5/5 · 275.5 s · 0.04 m · 0.01 m · 20/20 things |
-| people-tidy | 4/5 · 289.3 s · 0.03 m · 0.01 m · 20/20 things | 5/5 · 291.3 s · 0.04 m · 0.01 m · 20/20 things |
-| pushed-tidy | 5/5 · 284.0 s · 0.03 m · 0.01 m · 20/20 things | 5/5 · 270.8 s · 0.05 m · 0.02 m · 20/20 things |
-| table-tidy | 5/5 · 246.0 s · 0.02 m · 0.01 m · 20/20 things | 5/5 · 235.6 s · 0.04 m · 0.01 m · 20/20 things |
-| people-table-tidy | 5/5 · 264.5 s · 0.03 m · 0.01 m · 20/20 things | 5/5 · 260.0 s · 0.05 m · 0.01 m · 20/20 things |
-| **All** | 29/30 · 268.3 s · 0.03 m · 0.01 m · 120/120 things | 30/30 · 263.7 s · 0.04 m · 0.01 m · 120/120 things |
+| tidy | 5/5 · 257.1 s · 0.03 m · 0.01 m · 20/20 things | 5/5 · 255.3 s · 0.03 m · 0.01 m · 20/20 things |
+| tidy-12 | 5/5 · 283.8 s · 0.03 m · 0.01 m · 20/20 things | 5/5 · 280.8 s · 0.03 m · 0.01 m · 20/20 things |
+| people-tidy | 5/5 · 293.1 s · 0.03 m · 0.01 m · 20/20 things | 5/5 · 301.8 s · 0.03 m · 0.01 m · 20/20 things |
+| pushed-tidy | 5/5 · 289.6 s · 0.03 m · 0.01 m · 20/20 things | 5/5 · 283.8 s · 0.03 m · 0.03 m · 20/20 things |
+| table-tidy | 5/5 · 247.1 s · 0.03 m · 0.01 m · 20/20 things | 5/5 · 242.2 s · 0.04 m · 0.01 m · 20/20 things |
+| people-table-tidy | 4/5 · 280.2 s · 0.03 m · 0.01 m · 19/20 things | 4/5 · 275.7 s · 0.04 m · 0.01 m · 19/20 things |
+| **All** | 29/30 · 275.0 s · 0.03 m · 0.01 m · 119/120 things | 29/30 · 273.2 s · 0.03 m · 0.01 m · 119/120 things |
 
-Successes, time, distance of the things from their places, error of the robot's position, and things in the row. `fetch_nav.py` failed once:
-among people it walked into someone.
+Successes, time, distance of the things from their places, error of the robot's position, and things in the row. Each failed once, with
+one thing of four among people and tables.
 
 RNE in more runs, with seeds 1 to 80, 480 in all:
 
