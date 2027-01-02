@@ -473,7 +473,10 @@ impl Grove {
             model: setting.arm.then(Model::load),
             crate_mesh: Arc::new(pierced_crate()),
         };
-        let own = grove.wood(&grove.tree, Transform3::IDENTITY);
+        let mut own = vec![grove.stiff(&grove.tree, Transform3::IDENTITY)];
+        if !setting.arm {
+            own.extend(grove.twigs(&grove.tree, Transform3::IDENTITY));
+        }
         grove.still.extend(own);
         grove.plant_others(seed);
         if !setting.arm {
@@ -517,18 +520,23 @@ impl Grove {
         things
     }
 
-    fn wood(&self, tree: &Tree, at: Transform3) -> Vec<Thing> {
-        vec![
-            thing(Arc::new(tree.wood.clone()), at, [1.0; 3], Class::Branch)
-                .painted(&self.surfaces.bark)
-                .rough(0.85, 0.0),
-            thing(
-                Arc::new(tree.green.clone()),
-                at,
-                [0.16, 0.24, 0.05],
-                Class::Branch,
-            )
-            .rough(0.5, 0.0),
+    fn bark(&self, mesh: Arc<TriangleMesh>, at: Transform3) -> Thing {
+        thing(mesh, at, [1.0; 3], Class::Branch)
+            .painted(&self.surfaces.bark)
+            .rough(0.85, 0.0)
+    }
+
+    /// Wood that does not bend.
+    fn stiff(&self, tree: &Tree, at: Transform3) -> Thing {
+        self.bark(tree.wood.clone(), at)
+    }
+
+    /// Twigs that do, if something pushes them.
+    fn twigs(&self, tree: &Tree, at: Transform3) -> [Thing; 2] {
+        let [old, green] = tree.draw_twigs().map(Arc::new);
+        [
+            self.bark(old, at),
+            thing(green, at, [0.16, 0.24, 0.05], Class::Branch).rough(0.5, 0.0),
         ]
     }
 
@@ -547,7 +555,8 @@ impl Grove {
         let drawn = kinds.each_ref().map(|tree| {
             let far = Vec3::new(50.0, 0.0, 0.0);
             let leaves = foliage(&tree.leaves, far, 0.0, 0.0, &calm);
-            let mut things = self.wood(tree, Transform3::IDENTITY);
+            let mut things = vec![self.stiff(tree, Transform3::IDENTITY)];
+            things.extend(self.twigs(tree, Transform3::IDENTITY));
             things.push(self.leafy(leaves, Transform3::IDENTITY));
             things.extend(self.on_leaves(&tree.leaves, far, 0.0, &calm));
             things
@@ -684,7 +693,7 @@ impl Grove {
 
     /// What moves, as it is at an instant, and every fruit that there is to see
     /// from `view`.
-    pub(crate) fn now(&self, frame: &Frame, view: Vec3) -> (Vec<Thing>, Vec<Seen>) {
+    pub(crate) fn now(&self, tree: &Tree, frame: &Frame, view: Vec3) -> (Vec<Thing>, Vec<Seen>) {
         let (moment, time_s) = (&frame.moment, frame.time_s);
         let eye = moment.stand.pose();
         let mut pushing = Pushing(vec![
@@ -706,10 +715,12 @@ impl Grove {
         {
             pushing.0.push((a, b, r + 0.01));
         }
-        let leaves = foliage(&self.tree.leaves, view, time_s, self.wind, &pushing);
-        let mut things = Vec::new();
-        things.push(self.leafy(leaves, Transform3::IDENTITY));
-        things.extend(self.on_leaves(&self.tree.leaves, view, time_s, &pushing));
+        let leaves = foliage(&tree.leaves, view, time_s, self.wind, &pushing);
+        let mut things = vec![self.leafy(leaves, Transform3::IDENTITY)];
+        if frame.arm.is_some() {
+            things.extend(self.twigs(tree, Transform3::IDENTITY));
+        }
+        things.extend(self.on_leaves(&tree.leaves, view, time_s, &pushing));
         if let Some(mesh) = self.weather.falling(self.seed, time_s, view) {
             let drawn = thing(Arc::new(mesh), Transform3::IDENTITY, SNOW, Class::Weather);
             things.push(drawn.shines(0.5).rough(0.5, 0.0));
@@ -720,19 +731,23 @@ impl Grove {
             let far = (at - view).length();
             usize::from(far < 1.2) + usize::from(far < 0.3)
         };
-        for (k, fruit) in self.tree.fruits.iter().enumerate() {
+        for (k, fruit) in tree.fruits.iter().enumerate() {
             let number = k as u32 + 1;
             if frame.gone.contains(&k) {
                 // What is left of its stalk.
                 let mut rest: Vec<Vec3> = fruit.stalk.clone();
-                while rest.last().is_some_and(|p| p.y < fruit.cut().y + 0.001) {
+                let up = fruit.lean * Vec3::Y;
+                while rest
+                    .last()
+                    .is_some_and(|p| (*p - fruit.cut()).dot(up) < 0.001)
+                {
                     rest.pop();
                 }
-                rest.push(fruit.cut() + Vec3::Y * 0.0008);
+                rest.push(fruit.cut() + fruit.lean * Vec3::Y * 0.0008);
                 things.push(self.stalk(number, &rest, Transform3::IDENTITY));
                 continue;
             }
-            let at = place(fruit.at, Quat::from_rotation_y(fruit.turn));
+            let at = place(fruit.at, fruit.rotation());
             let fine = fine(fruit.at);
             things.extend(self.fruit((number, fine), fruit.radius_m, fruit.tint, at, None));
             things.push(self.stalk(number, &fruit.stalk, Transform3::IDENTITY));

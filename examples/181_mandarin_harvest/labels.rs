@@ -137,26 +137,20 @@ impl Labels {
                 pixels,
                 shows: f64::from(pixels) / f64::from(of),
                 middle_m,
-                cut: Self::cut(episode, frame, number, shot, &eye),
+                cut: Self::cut(frame, number, shot, &eye),
             });
         }
         Self {
             numbers,
             classes,
             fruits,
-            cut: Self::cut(episode, frame, frame.target as u32 + 1, shot, &eye),
+            cut: Self::cut(frame, frame.target as u32 + 1, shot, &eye),
         }
     }
 
-    fn cut(
-        episode: &Episode,
-        frame: &Frame,
-        number: u32,
-        shot: &Shot,
-        eye: &Transform3,
-    ) -> Option<Cut> {
+    fn cut(frame: &Frame, number: u32, shot: &Shot, eye: &Transform3) -> Option<Cut> {
         let index = (number as usize).checked_sub(1)?;
-        let fruit = episode.grove.tree.fruits.get(index)?;
+        let fruit = shot.fruits.get(index)?;
         if frame.gone.contains(&index) {
             return None;
         }

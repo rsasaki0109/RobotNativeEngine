@@ -556,30 +556,51 @@ the leaves, none lands on the lens, and fruit in the crates has no snow on it. E
 here is rendered; no real tree has been tried.
 [source](../examples/181_mandarin_harvest/pick_by_eye.py)*
 
-![An arm on a green deck with a yellow crate, which drives up to a mandarin tree in rain, picks a fruit and puts it into the crate; in a corner what the camera on its hand sees](media/showcase-mandarin-arm.gif)
+![Close beside a mandarin tree: the hand on its arm comes up to a cluster, grips a mandarin and cuts its stalk, the twig and the other fruits sway as it draws back; then from farther off the arm puts it into a crate, first in the sun, then in rain; in a corner what the camera on the hand sees](media/showcase-mandarin-arm.gif)
 
 *The same hand on an arm: an OpenArm v2.0 with its true lengths, joint limits and joint
 speeds, 0.44 m from shoulder to wrist, on a deck that drives, lifts and carries the
 crate. Before the deck drives up, the joints for the whole way are worked out, to the fruit,
-back and into the crate; where they do not exist, the hand comes from another side. Hand,
-arm and deck stop where they touch another fruit or wood of 4 mm and more. The program
-only feels that it touched something, turns back and tries another side or another fruit.
-It goes back the way it came.*
+back and into the crate; where they do not exist, the hand comes from another side.*
 
-| trees 6001 to 6012, not seen before, 4 grips each | dry | rain | light snow |
+*Twigs bend like rods of green wood, fruits swing on their stalks, and both press back on
+hand and arm. The fingers close until they press with 5 N and hold the fruit by friction
+alone. A cut twig springs up as far as beam theory says (3.5 mm in the test). The arm stops
+at wood of 4 mm and more, and where a fruit or a twig presses back with more than 5 N. The
+program only feels that it touched something, turns back and tries another side or another
+fruit.*
+
+| trees 7001 to 7012, not seen before, 4 grips each | dry, twigs that do not bend | dry | rain |
 |---|---|---|---|
-| picked | 47 of 48 | 47 of 48 | 46 of 48 |
-| turned back before it closed the hand | 19 | 21 | 28 |
-| of those, because it touched a fruit or thick wood | 4 | 5 | 7 |
-| touched one with the fruit in its hand | 0 | 0 | 0 |
+| picked | 43 of 47 | 45 of 48 | 46 of 48 |
+| turned back before it closed the hand | 47 | 34 | 31 |
+| of those, because something stopped it | 12 | 10 | 14 |
+| pressed hard on something on its way back | 1 | 5 | 7 |
+
+*The first column is the version before, in which the hand went through thin twigs; it found
+only three fruits to grip at one tree. Of the five fruits that were lost, three were not
+where the program took them to be, one was not cut, with a blade 3.7 mm deep in its peel,
+and one was cut but did not get to the crate after the hand ran into a twig. The fingers
+squeeze a fruit by about 1.8 mm.*
+
+| trees 7001 to 7006, dry | picked | most that a fruit was squeezed |
+|---|---|---|
+| as above | 24 of 24 | 1.8 mm |
+| twigs half as stiff | 24 of 24 | 1.8 mm |
+| twigs about twice as stiff | 24 of 24 | 1.8 mm |
+| half the friction on the fingers | 23 of 23 | 2.1 mm |
+| fruits three times as soft | 24 of 24 | 7.7 mm |
+
+*How stiff green twigs and fruits are and how well the fingers grip is chosen, not measured,
+hence this second table. Mandarin flesh is said to suffer from about 8 mm on, so the softest
+fruits come close to that.*
 
 *What is left out here: the arm follows its path exactly, with no weight, motors or
-bending, and a touch stops it at once. In snow it once could not follow its own way back,
-without a fruit. The wheels do not slip, and the deck goes sideways as easily as ahead. Green twigs thinner than 4 mm do not bend, the
-hand goes through them. The program knows exactly where the hand is. Fruits below about
-0.8 m are often out of reach, as the deck gets no lower, and the program leaves alone what
-is deep in the tree.
-[source](../examples/181_mandarin_harvest/arm.rs)*
+bending, and a touch stops it at once. Twigs do not touch each other, leaves only add
+weight, and no twig breaks. The wheels do not slip, and the deck goes sideways as easily as
+ahead. The program knows exactly where the hand is. Fruits below about 0.8 m are often out
+of reach, as the deck gets no lower, and the program leaves alone what is deep in the tree.
+[source](../examples/181_mandarin_harvest/swing.rs)*
 
 ![A Unitree G1 on a snowboard: it turns down a slope between trees, jumps over a kicker, turns over backwards once over a second one, lands and rides on](media/showcase-g1-snowboard.gif)
 
