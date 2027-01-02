@@ -117,7 +117,7 @@ fn beside(episode: &Episode) -> Transform3 {
     let shoulders = episode.frames.iter().filter_map(|frame| frame.arm);
     let nearest = shoulders.min_by(|a, b| a.shoulder.z.total_cmp(&b.shoulder.z));
     let to = nearest.map_or(Vec3::new(0.0, 1.2, 1.0), |arm| arm.shoulder);
-    let to = to + Vec3::new(0.15, -0.22, -0.12);
+    let to = to + Vec3::new(-0.05, -0.17, -0.12);
     let at = to + Vec3::new(1.15, 0.55, 1.35);
     let back = (at - to).normalize();
     let right = Vec3::Y.cross(back).normalize();

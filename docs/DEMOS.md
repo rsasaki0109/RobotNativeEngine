@@ -546,14 +546,39 @@ becomes 3.1 mm, for as many pictures and as much time to learn, and dry trees ar
 as well as before (average precision 0.89). It is a little worse in photos, 0.48 instead
 of 0.49. These are one training each.*
 
-*What is left out: there is no arm, so nothing says that a robot could reach there, and no
-force between fingers and fruit. Of the 136 fruits that the last network picked, the hand
+*What is left out here: there is no arm, so nothing says that a robot could reach there, and
+no force between fingers and fruit. Of the 136 fruits that the last network picked, the hand
 came to 52 past everything; to 75 it went through green twigs thinner than 4 mm, which
 would bend but do not here, and to 9 through another fruit or thicker wood, which a real
 hand could not. It turned around 44 times before it closed. Rain and snow fall through
 the leaves, none lands on the lens, and fruit in the crates has no snow on it. Everything
 here is rendered; no real tree has been tried.
 [source](../examples/181_mandarin_harvest/pick_by_eye.py)*
+
+![An arm on a green deck with a yellow crate, which drives up to a mandarin tree in light snow, picks a fruit and puts it into the crate; in a corner what the camera on its hand sees](media/showcase-mandarin-arm.gif)
+
+*The same hand on an arm: an OpenArm v2.0 with its true lengths, joint limits and joint
+speeds, 0.44 m from shoulder to wrist, on a deck that drives, lifts and carries the
+crate. Before the deck drives up, the joints for the whole way are worked out, to the fruit,
+back and into the crate; where they do not exist, the hand comes from another side. Hand,
+arm and deck stop where they touch another fruit or wood of 4 mm and more. The program
+only feels that it touched something, turns back and tries another side or another fruit.
+It goes back the way it came.*
+
+| trees 6001 to 6012, not seen before, 4 grips each | dry | rain | light snow |
+|---|---|---|---|
+| picked | 47 of 48 | 47 of 48 | 46 of 48 |
+| turned back before it closed the hand | 19 | 21 | 28 |
+| of those, because it touched a fruit or thick wood | 4 | 5 | 7 |
+| touched one with the fruit in its hand | 0 | 0 | 0 |
+
+*What is left out here: the arm follows its path exactly, with no weight, motors or
+bending, and a touch stops it at once. Wheels and lift have no wheel slip, and the deck
+goes sideways as easily as ahead. Green twigs thinner than 4 mm do not bend, the
+hand goes through them. The program knows exactly where the hand is. Fruits below about
+0.8 m are often out of reach, as the deck gets no lower, and the program leaves alone what
+is deep in the tree.
+[source](../examples/181_mandarin_harvest/arm.rs)*
 
 ![A Unitree G1 on a snowboard: it turns down a slope between trees, jumps over a kicker, turns over backwards once over a second one, lands and rides on](media/showcase-g1-snowboard.gif)
 

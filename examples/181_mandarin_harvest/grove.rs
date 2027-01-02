@@ -285,6 +285,7 @@ fn ground(kind: Ground, seed: u64, snow: bool) -> Vec<Thing> {
         };
         0.018 * wave + 0.014 * fold
     };
+    let often = if snow { 0.15 } else { 0.6 };
     let mut form = Form::default();
     form.net(200, 200, |row, column| {
         let (x, z) = (column as f64 * 0.1 - 10.0, row as f64 * 0.1 - 13.0);
@@ -297,7 +298,7 @@ fn ground(kind: Ground, seed: u64, snow: bool) -> Vec<Thing> {
         (
             Vec3::new(x, high(x, z), z),
             normal.normalize(),
-            [x * 0.6, z * 0.6],
+            [x * often, z * often],
         )
     });
     let soil = thing(
