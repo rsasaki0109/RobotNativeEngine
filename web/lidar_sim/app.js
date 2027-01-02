@@ -9,7 +9,7 @@ import { Compare } from './compare.js';
 import { batch } from './batch.js';
 import { Robot, Crowd } from './robots.js';
 
-const { SCENES, PLATFORMS, withFittings, startOf } = self.LidarSimScenes;
+const { SCENES, PLATFORMS, withFittings, withCrate, crateFor, startOf } = self.LidarSimScenes;
 const { readGlb, writeGlb, triangulateScene } = self.LidarSimGltf;
 const { Track, compose } = self.LidarSimPipeline;
 const { sceneMovers, startStates } = self.LidarSimMovers;
@@ -21,6 +21,10 @@ const TEXT = {
     lede: 'Robot Native Engine が模擬する Livox Mid-360 と IMU を持ってシーンを移動し、lidar_slam の RKO-LIO オドメトリと graph_based_slam バックエンド（ROS 2 ノードと同じ C++ を WebAssembly にしたもの）が地図を作ります。真値と比べて誤差を見られます。',
     h_world: 'ワールド', scene: 'シーン', platform: 'プラットフォーム', drive: '移動',
     drive_auto: 'ルートを自動走行', drive_manual: '手動（W A S D または矢印キー）', laps: '周回数',
+    brake: 'スキャンに映った物の前で止まる', brake_off: '止まらない（ぶつかる）', brake_seen: 'いま見えている物で止まる', brake_wary: '前に見た物も覚えて止まる',
+    brake_hint: '進む先に点があれば、手前で止まります（よけません）。「前に見た物も覚えて」では、スプーフィングで隠されても、そこにあった物を覚えています（緑色で描きます）。前方の多くが急に見えなくなった間は、ゆっくり進みます。一度も見ていない物は防げません。走行中も変更できます（オドメトリが RKO-LIO のとき）。',
+    crate: 'ルートに箱を置く', crate_hint: '開始位置から 16 m 先です。停止とスプーフィングを試すときに使います。', l_recalled: '覚えている物（いまは見えない）',
+    s_near: 'すぐ前に物があるので、止まっています。', s_slow_view: '前方が急に見えなくなったので、ゆっくり進んでいます。',
     movers: '動く人と車',
     movers_n: (n) => (n ? `${n}` : 'なし'),
     movers_hint: 'シーンの中を人・車・フォークリフトが動き回ります。LiDAR にも当たるので、地図に通った跡が残ります。SLAM は動かないものを手がかりに位置を合わせるので、誤差は数 cm しか変わりません（手がかりの少ないトンネルでは 1 m 以上増えることもあります）。ぶつかりそうなときは、向こうが待ちます。',
@@ -90,6 +94,7 @@ const TEXT = {
   },
   en: {
     half_none: 'Nothing changed: the same as on the left', half_window: 'Narrower scan range',
+    s_near: 'Stopping: something is right ahead.', s_slow_view: 'Much of the view ahead is suddenly gone: going slowly.',
     resume: 'Resume', movers_n: (n) => (n ? `${n}` : 'none'),
     rec_info: (n, mb, full) => `${n} frames, ${mb} MB${full ? ' (full: stopped recording)' : ''}`,
     link_loaded: 'Settings from this link: press Start to run them.', link_copied: 'Copied.', link_manual: 'Copy the link above.',
@@ -148,7 +153,16 @@ let bagWaiters = [];
 // --- controls ----------------------------------------------------------------------------------
 let fitted = null;  // the last scene with fittings, as its slider had it
 /** The scene of the controls: the tunnel with its share of fittings. */
+let crated = null;
+/** The scene as it is set, with the crate if there is to be one. */
 function chosenScene() {
+  const scene = layout();
+  if (!$('crate').checked) return scene;
+  const height = crateFor(PLATFORMS[$('platform').value] ?? PLATFORMS[scene.platforms[0]]);
+  if (crated?.of !== scene || crated.height !== height) crated = { of: scene, height, scene: withCrate(scene, height) };
+  return crated.scene;
+}
+function layout() {
   const scene = SCENES[$('scene').value];
   if (scene.fittings === undefined) return scene;
   const share = Number($('fittings').value) / 100;
@@ -209,6 +223,7 @@ function updateLabels() {
 function showEstimator() {
   $('bridge-row').hidden = $('estimator').value !== 'bridge';
   $('guard-row').hidden = $('estimator').value === 'bridge';
+  $('brake').disabled = $('estimator').value === 'bridge';  // it needs every frame's pose at once
   $('skip-moving-row').hidden = $('estimator').value === 'bridge';  // that one gets every point
   const own = config ? config.estimator : null;
   const name = own ? tr('t_odom_own', own.name || tr('own')) : tr('t_odom');
@@ -385,7 +400,8 @@ $('blockout').addEventListener('click', () => {
 
 $('platform').addEventListener('change', () => {
   $('platform-hint').textContent = tr(`p_${$('platform').value}`);
-  if (!running) showRobot($('platform').value, startPose(chosenScene(), $('platform').value));
+  if (!running && $('crate').checked) buildWorld(chosenScene());  // its height is the platform's
+  else if (!running) showRobot($('platform').value, startPose(chosenScene(), $('platform').value));
 });
 for (const id of ['laps', 'movers', 'fittings', 'imu', 'range', 'drift']) $(id).addEventListener('input', updateLabels);
 for (const id of INTERFERENCE) {
@@ -400,6 +416,13 @@ for (const id of INTERFERENCE) {
     else config.interference.push({ from_s: simTime, settings });
   });
 }
+$('brake').addEventListener('change', () => {
+  if (!running || config.estimator) return;
+  const mode = $('brake').value;
+  odometryWorker.postMessage({ type: 'brake', mode });
+  config.brakes.push({ from_s: simTime, mode });
+});
+$('crate').addEventListener('change', () => { if (!running) buildWorld(chosenScene()); });
 for (const id of ['movers', 'seed']) $(id).addEventListener('change', () => { if (!running) showCrowd(chosenScene()); });
 $('lang').addEventListener('click', () => { lang = lang === 'ja' ? 'en' : 'ja'; applyLanguage(); });
 
@@ -431,7 +454,7 @@ const comparing = () => $('compare').checked;
 const COLORS = {
   floor: 0x2a2e33, ground: 0x263228, wall: 0xb9c0c7, pillar: 0x9aa3ac, cabinet: 0x8c7a62, desk: 0x7d6a52,
   slab: 0x3a3f45, ramp: 0x4a5058, parapet: 0x9aa3ac, core: 0x8e98a3, beam_concrete: 0x7f8890,
-  plant: 0x4f8a55, upright: 0x3d6fb3, beam: 0xd9822b, pallet: 0xb58b57, forklift: 0xe0b23c,
+  crate: 0xd7a84e, plant: 0x4f8a55, upright: 0x3d6fb3, beam: 0xd9822b, pallet: 0xb58b57, forklift: 0xe0b23c,
   building: 0x8e98a3, car: 0x7a8fb0, curb: 0x777777, bench: 0x8c7a62, trunk: 0x6b4f37, crown: 0x4d7f46, pole: 0xaaaaaa,
 };
 // Lines and points keep their colours whatever the light and the haze.
@@ -459,7 +482,7 @@ function buildWorld(scene) {
     if (!materials.has(kind)) {
       const ground = ['floor', 'ground', 'slab', 'ramp'].includes(kind);
       materials.set(kind, new THREE.MeshLambertMaterial({
-        color: COLORS[kind] ?? 0x999999, transparent: !ground, opacity: ground ? 1 : kind === 'wall' || kind === 'building' ? 0.16 : 0.45,
+        color: COLORS[kind] ?? 0x999999, transparent: !ground, opacity: ground ? 1 : kind === 'crate' ? 0.7 : kind === 'wall' || kind === 'building' ? 0.16 : 0.45,
         depthWrite: ground,
       }));
     }
@@ -467,7 +490,7 @@ function buildWorld(scene) {
   };
   const edges = new THREE.LineBasicMaterial({ color: 0x6d7680, transparent: true, opacity: 0.55 });
   const primitives = !model || $('model-keep').checked;
-  for (const b of primitives ? scene.boxes : []) {
+  for (const b of primitives ? scene.boxes : scene.crate ? [scene.crate] : []) {
     if (b.hidden) continue;
     const geometry = new THREE.BoxGeometry(...b.size);
     const mesh = new THREE.Mesh(geometry, material(b.kind));
@@ -531,7 +554,7 @@ function cutAbove(scene, floor) {
     const planes = scene.storey_m ? [cutPlane] : null;
     clipWith(worldGroup, planes);
     clipWith(modelGroup, planes);
-    for (const mat of [mapMaterial, scanPoints.material, movingPoints.material, spoofedPoints.material, doubtedPoints.material, ...compare.materials]) { mat.clippingPlanes = planes; mat.needsUpdate = true; }
+    for (const mat of [mapMaterial, scanPoints.material, movingPoints.material, spoofedPoints.material, doubtedPoints.material, recalledPoints.material, ...compare.materials]) { mat.clippingPlanes = planes; mat.needsUpdate = true; }
   }
   // Just under the beams of the slab above, following the platform up a ramp.
   if (scene.storey_m) {
@@ -602,6 +625,11 @@ scanPoints.add(spoofedPoints);
 const doubtedPoints = new THREE.Points(new THREE.BufferGeometry(), new THREE.PointsMaterial({ color: 0xa98bff, size: 0.06, sizeAttenuation: true, ...OVERLAY }));
 doubtedPoints.frustumCulled = false;
 scanPoints.add(doubtedPoints);
+// Those that the platform stops for though it no longer sees them (brake.js), in the map's frame.
+const recalledPoints = new THREE.Points(new THREE.BufferGeometry(), new THREE.PointsMaterial({ color: 0x4be08a, size: 0.09, sizeAttenuation: true, ...OVERLAY }));
+recalledPoints.frustumCulled = false;
+recalledPoints.matrixAutoUpdate = false;
+scene3.add(recalledPoints);
 const loopLines = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0xe05ad0, ...OVERLAY }));
 loopLines.frustumCulled = false;
 scene3.add(loopLines);
@@ -794,6 +822,7 @@ function turnCamera() {
   else resetCamera([followed.x, followed.y, followed.z], chaseYaw);
 }
 $('camera').addEventListener('change', turnCamera);
+let hitAt = -Infinity;  // the distance travelled when it last ran into something
 let lastScan = null;  // the last frame's points, to compare
 /** Switches between the whole view and the scan beside itself. */
 function showCompare() {
@@ -923,7 +952,7 @@ function clearRun() {
   lastScan = null;
   compare.clear();
   movingPoints.geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(0), 3));
-  for (const p of [spoofedPoints, doubtedPoints]) p.geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(0), 3));
+  for (const p of [spoofedPoints, doubtedPoints, recalledPoints]) p.geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(0), 3));
   for (const g of [truthLine, odomLine, slamLine]) g.clear();
   for (const cloud of submapClouds.values()) { mapRoot.remove(cloud.object); cloud.object.geometry.dispose(); }
   submapClouds.clear();
@@ -935,6 +964,7 @@ function clearRun() {
   pendingBackend = [];
   latestErrors = null;
   distance = 0;
+  hitAt = -Infinity;
   simTime = 0;
   behind = 0;
   backendMsAvg = 0;
@@ -954,6 +984,8 @@ function startRun() {
     speed: Number($('speed').value), record: $('record').checked,
     skipMoving: $('skip-moving').checked && $('estimator').value !== 'bridge',
     guard: $('guard').checked && $('estimator').value !== 'bridge',
+    crate: $('crate').checked,
+    brakes: [{ from_s: 0, mode: $('estimator').value === 'bridge' ? '' : $('brake').value }],  // and what it was changed to
     estimator: $('estimator').value === 'bridge' ? { name: '' } : null,  // null: RKO-LIO
     interference: [{ from_s: 0, settings: interference() }],  // and what it was changed to, when
     model: model ? { name: model.name, keepScene: $('model-keep').checked } : null,
@@ -975,7 +1007,7 @@ function startRun() {
   }
   const start = Object.assign({
     type: 'start', port: channel.port1, estimatorUrl: config.estimator && $('bridge-url').value.trim(),
-  }, config, { interference: config.interference[0].settings });
+  }, config, { interference: config.interference[0].settings, brake: config.brakes[0].mode });
   const transfer = [channel.port1];
   if (model) {
     // A copy: the page keeps the model for the next run.
@@ -1010,6 +1042,8 @@ function onStarted(m) {
   config.sensorHeight = m.sensorHeight;
   mapRoot.matrix.copy(matrixOf(track.startTransform));
   mapRoot.matrixWorldNeedsUpdate = true;
+  recalledPoints.matrix.copy(mapRoot.matrix);
+  recalledPoints.matrixWorldNeedsUpdate = true;
   wallStart = performance.now();
   simTime = 0;
 }
@@ -1053,6 +1087,8 @@ function onFrame(m) {
   if (m.left) movingPoints.geometry.setAttribute('position', drawn(1));
   if (m.doubted) doubtedPoints.geometry.setAttribute('position', drawn(3));
   spoofedPoints.geometry.setAttribute('position', m.spoofed ? drawn(2) : new THREE.BufferAttribute(new Float32Array(0), 3));
+  recalledPoints.geometry.setAttribute('position', new THREE.BufferAttribute(m.brake?.unseen ?? new Float32Array(0), 3));
+  $('legend-recalled').hidden = !m.brake?.unseen.length;
   scanPoints.geometry.computeBoundingSphere();
   lastScan = { scan: m.scan, plain: m.plain, spoofed: m.spoofed, doubted: m.doubted };
   if (comparing()) compare.show(lastScan, drawBelow, heightColor);
@@ -1070,8 +1106,12 @@ function onFrame(m) {
   if (m.frame % 5 === 0) refreshHud();
   if (m.warnings.length) console.warn(m.warnings.join('\n'));
   const lapOf = config.manual ? '' : ` · ${tr('lap', Math.min(m.lap + 1, config.laps), config.laps)}`;
-  if (m.collided) setStatus('s_collided', [], 'warn');
+  // Once it ran into something, that is why it stands, not the brake.
+  if (m.collided) hitAt = distance;
+  if (distance - hitAt < 0.05) setStatus('s_collided', [], 'warn');
   else if (m.t < 1.5) setStatus(config.estimator ? 's_still' : 's_init');
+  else if (m.brake?.near) setStatus('s_near', [], 'warn');
+  else if (m.brake?.slow) setStatus('s_slow_view', [], 'warn');
   else if (behind > 10) setStatus('s_backend', [behind], 'warn');
   else setStatus('raw', [tr('s_running') + lapOf]);
 }
@@ -1327,7 +1367,7 @@ updateLabels();
 // What a settings link carries: the world, the sensors, the SLAM and the speed, in the order
 // they depend on each other (a scene sets its platforms and laps). Not an estimator's address: a
 // link must not choose where the data goes.
-const SHARED = ['scene', 'platform', 'drive', 'laps', 'movers', 'fittings', 'model', 'model-keep', 'imu', 'range', 'seed', ...INTERFERENCE, 'estimator', 'skip-moving', 'guard', 'drift', 'backend', 'place', 'speed', 'compare'];
+const SHARED = ['scene', 'platform', 'drive', 'brake', 'laps', 'movers', 'crate', 'fittings', 'model', 'model-keep', 'imu', 'range', 'seed', ...INTERFERENCE, 'estimator', 'skip-moving', 'guard', 'drift', 'backend', 'place', 'speed', 'compare'];
 let linkNote = null;
 const settingsLink = () => share.link(location.href, document, 'lidar_sim', SHARED);
 function showLink(url, note) {
@@ -1343,6 +1383,8 @@ try {
     if (!('movers' in shared)) $('movers').value = 0;
     if (!('skip-moving' in shared)) $('skip-moving').checked = false;
     if (!('guard' in shared)) $('guard').checked = false;
+    if (!('brake' in shared)) $('brake').value = '';
+    if (!('crate' in shared)) $('crate').checked = false;
     if (!('compare' in shared)) $('compare').checked = false;
     // One from before there were these means the plain sensor, as the page starts with.
     for (const id of INTERFERENCE) if (!(id in shared)) shared[id] = $(id).tagName === 'SELECT' ? '' : $(id).defaultValue;
