@@ -1,7 +1,7 @@
 //! The crop in its house as a scene, pictures of it, and what is true in them.
 
 use crate::form::{Chance, Form};
-use crate::growth::{spring, Day, Plant, PLANTS_M2, TURNS_RED};
+use crate::growth::{spring, Day, Plant, TURNS_RED};
 use crate::house::{house, spots};
 use crate::paint::{bumps, mid_vein, mix, picture, rough, side_vein, times};
 use crate::plant::{parts, Kind, Part, Shapes, Spot};
@@ -46,6 +46,13 @@ impl Class {
         (Self::Turning, "turning fruit", [255, 150, 40]),
         (Self::Ripe, "ripe fruit", [235, 45, 45]),
     ];
+}
+
+impl Class {
+    /// The color that stands for it.
+    pub(crate) fn color(self) -> [u8; 3] {
+        Self::ALL[self as usize].2
+    }
 }
 
 /// A thing in the scene with what it is.
@@ -134,6 +141,7 @@ pub(crate) struct Mean {
     pub(crate) nodes: f64,
     pub(crate) leaves: f64,
     pub(crate) lai: f64,
+    pub(crate) flowers: f64,
     pub(crate) fruits: f64,
     pub(crate) ripe: f64,
     pub(crate) picked_kg_m2: f64,
@@ -178,8 +186,6 @@ fn skin(ripe: f64) -> [f32; 3] {
 fn prepare(base: Option<Arc<PreparedScene>>, things: &[Thing]) -> PreparedScene {
     let mut scene = RenderScene::new();
     scene.items = things.iter().map(|thing| thing.item.clone()).collect();
-    let first = base.as_ref().map_or(0, |_| usize::MAX);
-    let _ = first;
     match base {
         None => {
             let mut made = PreparedScene::for_paths(&scene);
@@ -243,7 +249,8 @@ impl Crop {
             nodes: of(&|p| p.nodes),
             leaves: of(&|p| p.leaves_m2.iter().filter(|a| **a > 0.0).count() as f64),
             lai: of(&|p| p.lai()),
-            fruits: of(&|p| p.fruits.len() as f64),
+            flowers: of(&|p| p.fruits.iter().filter(|f| f.flowers()).count() as f64),
+            fruits: of(&|p| p.fruits.iter().filter(|f| !f.flowers()).count() as f64),
             ripe: of(&|p| p.fruits.iter().filter(|f| f.ripe >= 1.0).count() as f64),
             picked_kg_m2: of(&|p| p.picked_g_m2) / 1000.0,
         }
@@ -321,7 +328,7 @@ impl Crop {
             sun_radius_rad: 0.02,
             zenith_rgb: mixed([0.26, 0.44, 0.82], [1.7, 1.76, 1.84]),
             horizon_rgb: mixed([0.75, 0.88, 1.05], [1.5, 1.56, 1.62]),
-            exposure: 1.25,
+            exposure: 1.0,
             lens_radius_m: 0.0008,
             focus_m: 2.0,
             seed: self.seed ^ (self.day as u64) << 24,
@@ -343,11 +350,3 @@ impl Crop {
         }
     }
 }
-
-/// Plants on a square meter as they stand in the house.
-#[cfg(test)]
-pub(crate) fn plants_m2() -> f64 {
-    1.0 / crate::house::GROUND_M2
-}
-
-const _: () = assert!(PLANTS_M2 > 0.0);

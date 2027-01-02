@@ -6,7 +6,6 @@ use crate::paint::{mix, picture, rough};
 use crate::plant::{Spot, FOOT_M, WIRE_M};
 use crate::scene::{Class, Thing};
 use rne_math::Vec3;
-use std::f64::consts::TAU;
 
 /// From the middle of a row to the next, and between plants in it.
 const ROWS_M: f64 = 1.6;
@@ -174,7 +173,6 @@ pub(crate) fn house(spots: &[Spot]) -> Vec<Thing> {
             0.0012,
         );
     }
-    let _ = TAU;
     vec![
         Thing::new(floor, [1.0; 3], Class::Floor)
             .painted(&sheet)

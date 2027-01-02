@@ -84,6 +84,11 @@ pub(crate) struct Fruit {
 }
 
 impl Fruit {
+    /// Whether it is still a flower.
+    pub(crate) fn flowers(&self) -> bool {
+        self.ripe < 0.07
+    }
+
     pub(crate) fn fresh_g(&self) -> f64 {
         let s = self.ripe.min(1.0);
         self.dry_g / (DRY[0] + (DRY[1] - DRY[0]) * (2.0 * s - s * s))
@@ -302,7 +307,7 @@ impl Plant {
             .filter(|f| f.ripe > TURNS_RED)
             .map(|f| f.truss)
             .max();
-        let bare = turns.map_or(0, |truss| leaf_below(truss));
+        let bare = turns.map_or(0, leaf_below);
         for leaf in self
             .leaves_m2
             .iter_mut()

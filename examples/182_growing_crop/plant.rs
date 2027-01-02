@@ -76,11 +76,11 @@ fn leaflet(
     wave: f64,
 ) -> f64 {
     let side = along.cross(up).normalize_or(Vec3::X);
-    let (rows, columns) = [(4, 3), (6, 3), (15, 5)][fine];
+    let (rows, columns) = [(4, 3), (6, 3), (21, 5)][fine];
     let place = |t: f64, s: f64| {
         let broad = (PI * t.powf(0.72)).sin().max(0.0).powf(0.8);
         // Lobes along the edge.
-        let lobe = 1.0 + 0.16 * (TAU * 3.5 * t + 0.6 * wave).sin();
+        let lobe = 1.0 + 0.27 * (TAU * 4.0 * t + 0.6 * wave).sin();
         let half = 0.29 * long * broad * if fine == 2 { lobe } else { 1.0 };
         let high = 0.16 * long * s.abs() * broad - 0.24 * long * t * t
             + 0.022 * long * (wave + 11.0 * t + 2.0 * s).sin() * s.abs();
@@ -451,7 +451,7 @@ fn truss_parts<'a>(
             form.tube(&[(at, 0.0009), (top, 0.0010)], [3, 3, 6][fine]);
         }
         let hangs = Quat::from_rotation_arc(-Vec3::Y, to);
-        if fruit.ripe < 0.07 {
+        if fruit.flowers() {
             let pose = placed(top, hangs, 0.011);
             all.push(Part {
                 kind: Kind::Flower,
