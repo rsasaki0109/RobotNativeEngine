@@ -573,8 +573,8 @@ It goes back the way it came.*
 | touched one with the fruit in its hand | 0 | 0 | 0 |
 
 *What is left out here: the arm follows its path exactly, with no weight, motors or
-bending, and a touch stops it at once. Wheels and lift have no wheel slip, and the deck
-goes sideways as easily as ahead. Green twigs thinner than 4 mm do not bend, the
+bending, and a touch stops it at once. In snow it once could not follow its own way back,
+without a fruit. The wheels do not slip, and the deck goes sideways as easily as ahead. Green twigs thinner than 4 mm do not bend, the
 hand goes through them. The program knows exactly where the hand is. Fruits below about
 0.8 m are often out of reach, as the deck gets no lower, and the program leaves alone what
 is deep in the tree.
